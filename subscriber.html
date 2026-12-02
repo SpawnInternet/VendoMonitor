@@ -680,6 +680,7 @@ body.simple-mode #calc-fab{display:none!important}
       <!-- v4.23 Signed agreement (Kasabutan). Hidden unless switch collect_agreement_photo is on for this collector. -->
       <div id="det-agr" style="display:none;background:#14532d;border-radius:14px;padding:14px;margin-bottom:14px">
         <div style="font-size:12px;font-weight:700;color:#86efac;text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px">📄 Signed Agreement (Kasabutan)</div>
+        <div id="det-agr-test" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px;border-radius:8px;margin-bottom:8px">🧪 TEST MODE — agreement photos get TEST numbers, nothing real is recorded</div>
         <div id="det-agr-status" style="font-size:13px;font-weight:700;color:#fff;margin-bottom:10px;padding:8px 10px;background:rgba(255,255,255,.1);border-radius:8px">No agreement photo yet</div>
         <button type="button" class="btn" id="det-agr-btn" onclick="agrStart()" style="background:#16a34a;color:#fff;font-size:14px;padding:13px;border-radius:12px;font-weight:700">📷 Take Agreement Photo</button>
         <div style="font-size:10px;color:#86efac;margin-top:6px;text-align:center">The signed paper with the ID clipped on it. Saved privately. The number (S-DIP-001…) is given by the office system.</div>
@@ -1875,10 +1876,17 @@ function agrOn(){
 }
 function agrDay(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function agrStatusText(t){ const el=document.getElementById('det-agr-status'); if(el) el.textContent=t; }
+function agrTestOn(){
+  const v=String((_agrFlags&&_agrFlags.agreement_test_mode)||'off').trim().toLowerCase();
+  if(v==='on') return true;
+  if(v==='off'||!v||!_col) return false;
+  return v.split(',').map(x=>x.trim()).includes(String(_col).trim().toLowerCase());
+}
 function agrRender(s){
   const box=document.getElementById('det-agr'); if(!box) return;
   if(!agrOn()){ box.style.display='none'; return; }
   box.style.display='block';
+  const tb=document.getElementById('det-agr-test'); if(tb) tb.style.display=agrTestOn()?'block':'none';
   const waiting=loadQ().some(i=>!i.done&&i.type==='agreement'&&i.id===s.id);
   const when=s.agreement_at?String(s.agreement_at).slice(0,10):'';
   let t='No agreement photo yet';

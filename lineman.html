@@ -125,6 +125,7 @@
       <!-- v2.1 Signed agreement (Kasabutan). Hidden unless switch jobs_agreement_photo is on for this lineman. -->
       <div id="vk-agr" class="hide" style="background:#0f2a1c;border:1px solid #1f5a3a;border-radius:12px;padding:12px;margin-bottom:14px">
         <div style="font-size:11px;font-weight:700;color:#86efac;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">📄 Signed Agreement (Kasabutan)</div>
+        <div id="vk-agr-test" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px;border-radius:8px;margin-bottom:8px">🧪 TEST MODE — agreement photos get TEST numbers, nothing real is recorded</div>
         <div id="vk-agr-status" style="font-size:13px;color:#e8edf3;margin-bottom:10px">No agreement photo yet</div>
         <button type="button" class="btn btn-start" id="vk-agr-btn" style="font-size:15px;padding:13px;background:#16a34a">📷 Take Agreement Photo</button>
         <div style="font-size:10px;color:var(--muted);margin-top:6px;text-align:center">Signed paper with the owner's ID clipped on it. Saved privately; the number (DIP-001…) is given by the office system.</div>
@@ -413,10 +414,17 @@ async function agrDel(k){ try{ const db=await agrDb(); db.transaction('agr','rea
 function agrQ(){ try{ return JSON.parse(localStorage.getItem(AGR_QKEY)||'[]'); }catch(e){ return []; } }
 function agrSaveQ(q){ localStorage.setItem(AGR_QKEY, JSON.stringify(q)); }
 function agrDay(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function agrTestOn(){
+  const v = String((_agrFlags&&_agrFlags.agreement_test_mode)||'off').trim().toLowerCase();
+  if(v==='on') return true;
+  if(v==='off'||!v||!tech) return false;
+  return v.split(',').map(x=>x.trim()).includes(String(tech).trim().toLowerCase());
+}
 function agrRender(){
   const box=$('vk-agr'); if(!box) return;
   if(!vkVendo||!agrOn()){ box.classList.add('hide'); return; }
   box.classList.remove('hide');
+  const tb=$('vk-agr-test'); if(tb) tb.style.display = agrTestOn() ? 'block' : 'none';
   const waiting = agrQ().some(i=>i.id===vkVendo.id);
   const when = vkVendo.agreement_at ? String(vkVendo.agreement_at).slice(0,10) : '';
   let t='No agreement photo yet';
