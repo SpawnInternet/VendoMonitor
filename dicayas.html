@@ -867,6 +867,16 @@ body.rail-on #railNav{display:block}
   </style>
 </head>
 <body>
+<div id="gw-login" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(10,14,20,.96);color:#e8edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
+  <div style="max-width:340px;margin:12vh auto 0;padding:22px;background:#1a212c;border:1px solid #2a3340;border-radius:16px">
+    <div style="font-size:17px;font-weight:800;margin-bottom:4px">🔒 Spawn staff sign-in</div>
+    <div style="font-size:12px;color:#8a93a3;margin-bottom:14px">Pick your name and type your Spawn Ops PIN. Stays signed in for 7 days on this device.</div>
+    <select id="gw-name" style="width:100%;padding:11px;border-radius:10px;border:1px solid #2a3340;background:#0f141b;color:#e8edf3;font-size:15px;margin-bottom:10px"><option value="">Loading names…</option></select>
+    <input id="gw-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="PIN" style="width:100%;padding:11px;border-radius:10px;border:1px solid #2a3340;background:#0f141b;color:#e8edf3;font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:12px">
+    <button id="gw-go" style="width:100%;padding:12px;border:0;border-radius:10px;background:#F5A623;color:#111;font-weight:800;font-size:15px">Sign in</button>
+    <div id="gw-msg" style="min-height:18px;font-size:12px;color:#f87171;margin-top:10px"></div>
+  </div>
+</div>
 <div class="rainbow-strip"></div>
 <div class="srvbar"></div>
 <header>
@@ -1139,7 +1149,7 @@ body.rail-on #railNav{display:block}
 /* Content revision. BUMP THIS whenever this file changes -- it is the half of
    the build pill that reports what is in the file, as opposed to when it was
    served. Format: YYYY-MM-DD plus a short tag for the change. */
-const REV = "2026-10-01-dicayas-uirefresh";
+const REV = "2026-12-02-dicayas-token-after-pin";
 
 const SERVER = {
   name:     "Dicayas Server",
@@ -1171,17 +1181,53 @@ const SB="https://cviraqfhphhsonjmrtvu.supabase.co";
    login via GW_TABLES/sbGw further down, and spawn-gw-dicayas refuses them. */
 const KEY="gw";
 const H={apikey:KEY,Authorization:"Bearer "+KEY};
+
+// ---------- Step 1 (2026-12-02): gateway token after a PIN, via spawn-staff-login ----------
+// {roster:'pc'|'staff', role?}      -> names only (no PIN)
+// {kind:'pc'|'staff', name, pin}    -> checks the PIN on the server (pc_me / spawn_staff_login) and returns the token
+const STAFF_GW_KEY = 'spawn_staff_gw';
+const STAFF_LOGIN_URL = SB + '/functions/v1/spawn-staff-login';
+const STAFF_GW_WANT = 'dicayas';
+window.spawnGwToken = function(){
+  try { const s = JSON.parse(localStorage.getItem(STAFF_GW_KEY) || 'null');
+    if (s && s.token && s.want === STAFF_GW_WANT && (Date.now() - s.ts) < 7 * 86400000) return s.token; } catch (e) {}
+  return null;
+};
+window.spawnGwClear = function(){ try { localStorage.removeItem(STAFF_GW_KEY); } catch (e) {} };
+async function staffLogin(payload){
+  let r; try { r = await fetch(STAFF_LOGIN_URL, { method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify(Object.assign({ want: STAFF_GW_WANT }, payload)) }); }
+  catch (e) { throw new Error('No signal. Try again.'); }
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok || !j || j.ok === false) {
+    const m = String((j && j.error) || '');
+    if (r.status === 429 || /too many/i.test(m)) throw new Error('Too many wrong PINs. Wait 15 minutes.');
+    if (r.status === 401 || /invalid|bad_pin/i.test(m)) throw new Error('Wrong name or PIN.');
+    throw new Error(m || ('Error ' + r.status));
+  }
+  if (j.token) { try { localStorage.setItem(STAFF_GW_KEY, JSON.stringify({ token:j.token, who:j.name || '', kind:payload.kind || '', want:STAFF_GW_WANT, ts:Date.now() })); } catch (e) {} }
+  return j;
+}
+// This page also honours the dashboard sign-in: spawn-gw-dicayas accepts the admin token too.
+const _staffGwToken = window.spawnGwToken;
+window.spawnGwToken = function(){
+  const t = _staffGwToken(); if (t) return t;
+  try { const s = JSON.parse(localStorage.getItem('spawn_admin_auth') || 'null');
+    if (s && s.ok && s.token && (Date.now() - s.ts) < 24 * 60 * 60 * 1000) return s.token; } catch (e) {}
+  return null;
+};
 (function installDicayasGateway(){
   const GW    = SB + '/functions/v1/spawn-gw-dicayas';
-  const TOKEN = 'X7mP92QaL4nVz81TkR6wHy53BcN9Df28JsM1Er5U';
   const _f    = window.fetch.bind(window);
   const RPC_RE  = /\/rest\/v1\/rpc\/([a-z_0-9]+)$/;
   const REST_RE = /\/rest\/v1\/([a-z_0-9]+)(\?([^#]*))?$/;
+  // Step 1 (2026-12-02, docs/12): NO token in this file any more. spawn-staff-login hands it out after a PIN and
+  // the page keeps it in localStorage (spawnGwToken, 7 days). A 401 from the gateway clears it and asks again.
   const post = (payload) => _f(GW, {
     method:'POST',
-    headers:{ 'Content-Type':'application/json', 'x-gw-token':TOKEN },
+    headers:{ 'Content-Type':'application/json', 'x-gw-token': (window.spawnGwToken && window.spawnGwToken()) || '' },
     body: JSON.stringify(payload)
-  });
+  }).then(r => { if (r.status === 401 && window.spawnGwExpired) { try { window.spawnGwExpired(); } catch (e) {} } return r; });
   window.fetch = function(input, init){
     try{
       const url  = (typeof input === 'string') ? input : (input && input.url) || '';
@@ -6593,6 +6639,7 @@ document.querySelectorAll('.subtab').forEach(st=>st.onclick=()=>{
 });
 
 async function boot(){
+  if (!window.spawnGwToken()) { await spawnGwPrompt(); }
   try{
     /* The build stamp was a HARDCODED string ("build 2026-08-17 07:13 UTC")
        while its own tooltip told you to reload if it looked old. It could
@@ -6763,6 +6810,33 @@ async function refreshStatus(){
 }
 setInterval(refreshStatus, 30000);
 // full reload every 15 min picks up new vendos / group changes
+let _gwPromptResolve = null;
+function spawnGwPrompt(){
+  const box = document.getElementById('gw-login'); if (!box) return Promise.resolve();
+  box.style.display = ''; document.getElementById('gw-msg').textContent = '';
+  staffLogin({ roster:'staff' }).then(j => {
+    const names = (j && j.staff) || [];
+    document.getElementById('gw-name').innerHTML = '<option value="">— Select your name —</option>' +
+      names.map(s => '<option>' + String(s.display_name || s.name || '').replace(/</g, '&lt;') + '</option>').join('');
+  }).catch(() => { document.getElementById('gw-name').innerHTML = '<option value="">⚠ No signal — reload</option>'; });
+  return new Promise(res => { _gwPromptResolve = res; });
+}
+document.getElementById('gw-go').addEventListener('click', async () => {
+  const name = document.getElementById('gw-name').value, pin = document.getElementById('gw-pin').value.trim(), msg = document.getElementById('gw-msg');
+  if (!name || !pin) { msg.textContent = 'Pick your name and type your PIN.'; return; }
+  const b = document.getElementById('gw-go'); b.disabled = true; msg.textContent = '';
+  try { await staffLogin({ kind:'staff', name, pin }); document.getElementById('gw-login').style.display = 'none'; document.getElementById('gw-pin').value = '';
+    const r = _gwPromptResolve; _gwPromptResolve = null; if (r) r(); }
+  catch (e) { msg.textContent = e.message; }
+  b.disabled = false;
+});
+document.getElementById('gw-pin').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('gw-go').click(); });
+let _gwExpiredOnce = false;
+window.spawnGwExpired = function(){
+  window.spawnGwClear();
+  if (_gwExpiredOnce) return; _gwExpiredOnce = true;
+  spawnGwPrompt().then(() => { _gwExpiredOnce = false; });
+};
 setInterval(boot, 900000);
 </script>
 </body>

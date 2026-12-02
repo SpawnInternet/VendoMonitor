@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>Spawn Ops</title>
+<!-- Spawn Ops · token after PIN (no secret in this file) · 2026-12-02 -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#1565c0">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -480,7 +481,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 // Every Supabase call below is transparently rerouted through the
 // spawn-gw-field edge function, which holds the service key server
 // side and enforces a narrow table + method allow-list.
-// The browser holds only the shared field token.
+// The browser holds NO token at rest in this file (2026-12-02): spawn-staff-login hands one
+// out after the name + PIN check and the phone keeps it for 7 days.
 //
 // NOTE: this is spawn-gw-FIELD, a separate function from spawn-gw.
 // harvest_v3 talks to spawn-gw and is untouched by this change.
@@ -489,15 +491,16 @@ const SB  = 'https://cviraqfhphhsonjmrtvu.supabase.co';
 const KEY = 'gw';
 (function installFieldGateway(){
   const GW    = SB + '/functions/v1/spawn-gw-field';
-  const TOKEN = 'X7mP92QaL4nVz81TkR6wHy53BcN9Df28JsM1Er5U';
   const _f    = window.fetch.bind(window);
   const RPC_RE  = /\/rest\/v1\/rpc\/([a-z_0-9]+)$/;
   const REST_RE = /\/rest\/v1\/([a-z_0-9]+)(\?([^#]*))?$/;
+  // Step 1 (2026-12-02, docs/12): NO token in this file any more. spawn-staff-login hands it out after a PIN and
+  // the page keeps it in localStorage (spawnGwToken, 7 days). A 401 from the gateway clears it and asks again.
   const post = (payload) => _f(GW, {
     method:'POST',
-    headers:{ 'Content-Type':'application/json', 'x-gw-token':TOKEN },
+    headers:{ 'Content-Type':'application/json', 'x-gw-token': (window.spawnGwToken && window.spawnGwToken()) || '' },
     body: JSON.stringify(payload)
-  });
+  }).then(r => { if (r.status === 401 && window.spawnGwExpired) { try { window.spawnGwExpired(); } catch (e) {} } return r; });
   window.fetch = function(input, init){
     try{
       const url  = (typeof input === 'string') ? input : (input && input.url) || '';
@@ -517,6 +520,40 @@ const KEY = 'gw';
   };
 })();
 const HDR = {'apikey':KEY,'Authorization':'Bearer '+KEY,'Content-Type':'application/json'};
+// ---------- Step 1 (2026-12-02): gateway token after a PIN, via spawn-staff-login ----------
+// {roster:'pc'|'staff', role?}      -> names only (no PIN)
+// {kind:'pc'|'staff', name, pin}    -> checks the PIN on the server (pc_me / spawn_staff_login) and returns the token
+const STAFF_GW_KEY = 'spawn_staff_gw';
+const STAFF_LOGIN_URL = SB + '/functions/v1/spawn-staff-login';
+const STAFF_GW_WANT = 'field';
+window.spawnGwToken = function(){
+  try { const s = JSON.parse(localStorage.getItem(STAFF_GW_KEY) || 'null');
+    if (s && s.token && s.want === STAFF_GW_WANT && (Date.now() - s.ts) < 7 * 86400000) return s.token; } catch (e) {}
+  return null;
+};
+window.spawnGwClear = function(){ try { localStorage.removeItem(STAFF_GW_KEY); } catch (e) {} };
+async function staffLogin(payload){
+  let r; try { r = await fetch(STAFF_LOGIN_URL, { method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify(Object.assign({ want: STAFF_GW_WANT }, payload)) }); }
+  catch (e) { throw new Error('No signal. Try again.'); }
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok || !j || j.ok === false) {
+    const m = String((j && j.error) || '');
+    if (r.status === 429 || /too many/i.test(m)) throw new Error('Too many wrong PINs. Wait 15 minutes.');
+    if (r.status === 401 || /invalid|bad_pin/i.test(m)) throw new Error('Wrong name or PIN.');
+    throw new Error(m || ('Error ' + r.status));
+  }
+  if (j.token) { try { localStorage.setItem(STAFF_GW_KEY, JSON.stringify({ token:j.token, who:j.name || '', kind:payload.kind || '', want:STAFF_GW_WANT, ts:Date.now() })); } catch (e) {} }
+  return j;
+}
+let _gwExpiredOnce = false;
+window.spawnGwExpired = function(){
+  window.spawnGwClear();
+  if (_gwExpiredOnce || !STATE || !STATE.role) return; _gwExpiredOnce = true;
+  try { alert('Your sign-in expired — please log in again.'); } catch (e) {}
+  try { doLogout(); } catch (e) {}
+  _gwExpiredOnce = false;
+};
 
 async function sb(method, path, body){
   const opts = {method, headers:HDR};
@@ -719,7 +756,7 @@ async function loadStaffForRole(role){
 
   try{
     // PINs never leave the server — this RPC returns names only.
-    const data = await sb('POST', 'rpc/spawn_staff_list', {p_role: role});
+    const data = (await staffLogin({ roster:'staff', role })).staff;
     if(Array.isArray(data) && data.length){
       _staffData = data;
       render(data.map(s=>({name:s.display_name||s.name||'Staff', id:s.id})));
@@ -769,23 +806,25 @@ async function doLogin(){
 
   // The PIN is checked on the server. Nothing here can be bypassed by
   // reading the page source, and there is no blanket default-PIN escape.
-  let ok = false;
+  let ok = false, why = '';
   try{
-    const rows = await sb('POST', 'rpc/spawn_staff_login',
-      {p_name: _selectedName, p_pin: pin});
-    if(Array.isArray(rows) && rows.length){
+    const j = await staffLogin({ kind:'staff', name:_selectedName, pin });
+    if(j && j.ok && j.staff){
       ok = true;
-      STATE.staffId = rows[0].id;
+      STATE.staffId = j.staff.id;
     }
   }catch(e){
-    errEl.textContent='⚠️ No connection — log in once while online';
-    errEl.style.display='';
-    btn.disabled=false; btn.textContent='Login →';
-    return;
+    if(/Wrong|Too many/.test(e.message)){ why = e.message; }
+    else{
+      errEl.textContent='⚠️ No connection — log in once while online';
+      errEl.style.display='';
+      btn.disabled=false; btn.textContent='Login →';
+      return;
+    }
   }
 
   if(!ok){
-    errEl.textContent='❌ Wrong PIN — try again';
+    errEl.textContent = /Too many/.test(why) ? '⏳ ' + why : '❌ Wrong PIN — try again';
     errEl.style.display='';
     btn.disabled=false; btn.textContent='Login →';
     document.getElementById('login-pin').value='';
@@ -809,6 +848,7 @@ async function doLogin(){
 
 function doLogout(){
   stopGPS();
+  window.spawnGwClear();
   STATE = {role:null,name:null,staffId:null,gpsActive:false,gpsWatcher:null,gpsCoords:null,currentJO:null,currentInstallJO:null,installPhotoTaken:false,officeType:null,_prevScreen:null,_navHistory:[]};
   _selectedRole = null; _selectedName = null;
   document.querySelectorAll('.role-btn[data-role]').forEach(b=>b.classList.remove('selected'));
