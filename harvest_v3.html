@@ -3486,14 +3486,17 @@ function renderVendoList(){
 
   if(activeTab==='sync'){
     if(!syncLog.length){document.getElementById('vendo-list').innerHTML='<div class="loading"><span>No sync activity yet.</span></div>';return;}
-    const pendingQ=offlineQueue.filter(q=>q.type==='harvest').length;
-    const hdr=pendingQ?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${pendingQ} waiting to sync</div>`:'<div style="background:var(--green-light);border:1px solid #86efac;border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803d">✅ All synced</div>';
+    // v14.2: agreement photos count as waiting too (they used to be invisible here)
+    const pendingQ=offlineQueue.filter(q=>q.type==='harvest'||q.type==='agreement').length;
+    const _syncBtn=(typeof _syncRetryOn==='function' && _syncRetryOn() && offlineQueue.length)
+      ? `<button onclick="syncNowTap()" style="margin-left:8px;padding:4px 10px;background:#025AC6;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit">🔄 Sync now</button>` : '';
+    const hdr=pendingQ?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${pendingQ} waiting to sync${_syncBtn}</div>`:(_syncBtn?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${offlineQueue.length} waiting to sync${_syncBtn}</div>`:'<div style="background:var(--green-light);border:1px solid #86efac;border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803d">✅ All synced</div>');
     document.getElementById('vendo-list').innerHTML=hdr+syncLog.map(s=>{
       const dt=new Date(s.ts),ok=s.status==='synced';
       return `<div class="vendo-item ${ok?'done':'issue'}" style="cursor:default">
         <div class="vi-seq" style="${ok?'background:#86efac;color:#15803d':'background:#fca5a5;color:var(--red)'}">${ok?'✓':'⏳'}</div>
         <div class="vi-left"><div class="vi-name">${s.name||'—'}</div>
-        <div class="vi-sub">${ok?'Saved':'Pending'} · Net: ₱${fmt(s.net)}</div>
+        <div class="vi-sub">${ok?'Saved':'Pending'} · ${s.kind==='agreement'?'Agreement photo':'Net: ₱'+fmt(s.net)}</div>
         <div class="vi-sub">${dt.toLocaleDateString('en-PH',{month:'short',day:'numeric'})} ${dt.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'})}</div></div></div>`;
     }).join('');
     return;
@@ -4387,9 +4390,11 @@ async function uploadPhoto(blob, vendoName, explicitVendoId){
 // ── SIGNED VENDO AGREEMENT PHOTO (v14.2, 2026-12-02) ──────────────
 // Switch: spawn_settings.harvest_agreement_photo (read through spawn_harvest_flags). Off = block hidden.
 // The form carries the host's government ID, face and signatures, so it goes to the PRIVATE bucket
-// vendo-agreements (spawn-gw v23), never to harvest-photos (public). vendos keeps only the path and
-// who/when. Every photo is its own file, so a renewal keeps the old one. The photo is never shown back
-// on the phone; the collector only sees "on file" / "not yet".
+// vendo-agreements (spawn-gw v23), never to harvest-photos (public). vendos keeps only the path,
+// who/when and the GPS where it was taken. Every photo is its own file, so a renewal keeps the old one.
+// The photo is never shown back on the phone; the collector sees "on file" + the Kasabutan No.
+// (DIP-014…), which the database gives when the photo reaches the server (agreement_numbers_20261202).
+// Offline: photo in IndexedDB + queue item 'agreement' + a Sync-tab row; GPS works without signal.
 const AGREEMENT_BUCKET = 'vendo-agreements';
 function _agrOn(){ return typeof hvFlag==='function' && hvFlag('harvest_agreement_photo')==='on'; }
 function _agrFmt(ts){
@@ -4400,6 +4405,10 @@ function _agrSetStatus(text, color){
   const el=document.getElementById('agreement-status');
   if(el){ el.textContent=text; el.style.color=color||'#6b7280'; }
 }
+function _agrOnFileText(no, at){
+  return no ? '✅ Agreement '+no+' on file ('+_agrFmt(at)+')'
+            : '✅ Agreement on file ('+_agrFmt(at)+') · number not given yet';
+}
 async function agreementRefresh(){
   const blk=document.getElementById('agreement-block');
   if(!blk) return;
@@ -4407,20 +4416,39 @@ async function agreementRefresh(){
   blk.style.display='';
   const vid=currentItem.vendo_id;
   if((offlineQueue||[]).some(q=>q.type==='agreement' && q.vendoId===vid)){
-    _agrSetStatus('⏳ Agreement photo saved on this phone — uploads when connected','#b45309'); return;
+    _agrSetStatus('⏳ Agreement photo saved on this phone — uploads when connected (number comes then)','#b45309'); return;
   }
-  if(currentItem._agreementAt){ _agrSetStatus('✅ Agreement on file ('+_agrFmt(currentItem._agreementAt)+')','#15803d'); return; }
-  if(!navigator.onLine){ _agrSetStatus('Offline — cannot check now. You can still take the photo.'); return; }
+  if(currentItem._agreementAt && currentItem._agreementNo){ _agrSetStatus(_agrOnFileText(currentItem._agreementNo, currentItem._agreementAt),'#15803d'); return; }
+  if(!navigator.onLine){
+    if(currentItem._agreementAt) _agrSetStatus(_agrOnFileText(currentItem._agreementNo, currentItem._agreementAt),'#15803d');
+    else _agrSetStatus('Offline — cannot check now. You can still take the photo.');
+    return;
+  }
   _agrSetStatus('Checking…');
   try{
-    const r=await fetch(`${SB}/rest/v1/vendos?id=eq.${vid}&select=agreement_at`,{headers:HDR});
+    let r=await fetch(`${SB}/rest/v1/vendos?id=eq.${vid}&select=agreement_at,agreement_no`,{headers:HDR});
+    if(!r.ok) r=await fetch(`${SB}/rest/v1/vendos?id=eq.${vid}&select=agreement_at`,{headers:HDR});   // numbering not applied yet
     const rows=r.ok ? await r.json().catch(()=>null) : null;
     if(!currentItem || currentItem.vendo_id!==vid) return;   // collector already moved to another vendo
     if(!Array.isArray(rows)){ _agrSetStatus('Could not check right now.'); return; }
-    const at=rows[0] && rows[0].agreement_at;
-    if(at){ currentItem._agreementAt=at; _agrSetStatus('✅ Agreement on file ('+_agrFmt(at)+')','#15803d'); }
+    const at=rows[0] && rows[0].agreement_at, no=rows[0] && rows[0].agreement_no;
+    if(at){ currentItem._agreementAt=at; currentItem._agreementNo=no||null; _agrSetStatus(_agrOnFileText(no, at),'#15803d'); }
     else _agrSetStatus('⚠️ No agreement photo yet','#b91c1c');
   }catch(_){ _agrSetStatus('Could not check right now.'); }
+}
+// Phone GPS (no signal needed). Best fix within 12 s, else null — the photo is never held back for GPS.
+function _agrGPS(){
+  return new Promise(resolve=>{
+    if(!navigator.geolocation) return resolve(null);
+    let best=null, done=false;
+    const finish=()=>{ if(done) return; done=true; try{ navigator.geolocation.clearWatch(wid); }catch(_){} resolve(best); };
+    const wid=navigator.geolocation.watchPosition(p=>{
+      const c=p.coords;
+      if(!best || c.accuracy<best.acc) best={lat:c.latitude, lng:c.longitude, acc:Math.round(c.accuracy)};
+      if(c.accuracy<=15) finish();
+    }, ()=>{}, {enableHighAccuracy:true, maximumAge:30000, timeout:12000});
+    setTimeout(finish, 12000);
+  });
 }
 // Phone photos are 3–12 MB. Shrink to ≤2000 px on the long side (the ID number stays readable) and
 // keep it under the bucket's 5 MB limit.
@@ -4458,11 +4486,23 @@ async function _agrSend(q, blob){
     if(!up.ok) throw new Error('upload '+up.status);
     q.path=path;
   }
+  const body={agreement_path:q.path, agreement_at:new Date(q.ts).toISOString(), agreement_by:q.by||'collector'};
+  if(q.gps && q.gps.lat!=null){ body.agreement_lat=q.gps.lat; body.agreement_lng=q.gps.lng; }
   const r=await fetch(`${SB}/rest/v1/vendos?id=eq.${q.vendoId}`,{
-    method:'PATCH', headers:{...HDR,'Prefer':'return=minimal'},
-    body:JSON.stringify({agreement_path:q.path, agreement_at:new Date(q.ts).toISOString(), agreement_by:q.by||'collector'})
+    method:'PATCH', headers:{...HDR,'Prefer':'return=minimal'}, body:JSON.stringify(body)
   });
   if(!r.ok) throw new Error('save '+r.status);
+}
+// flushQueue() ends with `offlineQueue = remaining`, so an item pushed while it runs would be lost.
+// Wait for it to finish first (max 60 s; after that push anyway — the next flush picks it up).
+async function _agrQueuePush(q){
+  for(let i=0; i<200 && typeof _flushing!=='undefined' && _flushing; i++) await new Promise(r=>setTimeout(r,300));
+  offlineQueue.push(q);
+  localStorage.setItem('hq',JSON.stringify(offlineQueue));
+  syncLog.unshift({kind:'agreement', name:'📄 Agreement — '+q.label, net:0, uid:q.uid, ts:q.ts, status:'queued'});
+  if(syncLog.length>100) syncLog=syncLog.slice(0,100);
+  localStorage.setItem('hs',JSON.stringify(syncLog));
+  try{ document.getElementById('cnt-sync').textContent=offlineQueue.length||syncLog.length; }catch(_){}
 }
 async function onAgreementPicked(inp){
   const file=inp.files && inp.files[0];
@@ -4470,28 +4510,27 @@ async function onAgreementPicked(inp){
   if(!file || !currentItem || !currentItem.vendo_id) return;
   const vid=currentItem.vendo_id;
   const btn=document.getElementById('agreement-btn');
-  btn.disabled=true; btn.textContent='Saving…';
+  btn.disabled=true; btn.textContent='Getting GPS & saving…';
   try{
-    const blob=await _agrShrink(file);
     const ts=Date.now();
+    const [blob, gps]=await Promise.all([_agrShrink(file), _agrGPS()]);
     const q={type:'agreement', uid:'a_'+ts+'_'+Math.random().toString(36).slice(2,8), vendoId:vid,
              label:currentItem.sheet_name||currentItem.tg_name||'vendo', by:selectedCollector||'collector',
-             ts, path:null, photoKey:null};
+             ts, gps, path:null, photoKey:null};
     let sent=false;
     if(navigator.onLine){
       try{ await _agrSend(q, blob); sent=true; }
       catch(e){ pwLog('error','agreement upload failed — queued',{vendo:vid,error:e.message}); }
     }
     if(sent){
-      if(currentItem && currentItem.vendo_id===vid) currentItem._agreementAt=new Date(ts).toISOString();
-      toast('✅ Agreement photo sent to the office',3000);
+      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; }  // re-read: picks up the new number
+      toast('✅ Agreement photo sent to the office'+(gps?'':' (no GPS fix)'),3000);
     } else {
       if(!q.path){
         q.photoKey='agr_'+vid+'_'+ts;
         if(!(await savePhotoOffline(q.photoKey, blob))) throw new Error('could not save on this phone — try again');
       }
-      offlineQueue.push(q);
-      localStorage.setItem('hq',JSON.stringify(offlineQueue));
+      await _agrQueuePush(q);
       toast('⚡ Agreement photo saved on phone — uploads when connected',3500);
     }
   }catch(e){
@@ -4501,6 +4540,24 @@ async function onAgreementPicked(inp){
     if(currentItem && currentItem.vendo_id===vid) agreementRefresh();
   }
 }
+// ── SYNC NOW + RETRY (v14.2, switch harvest_sync_retry, default off) ──
+// Before: the queue was sent only when the phone reported "back online" or the app opened, so a weak signal
+// that failed one upload left it waiting until the next reconnect. On: a 🔄 Sync now button on the Sync tab,
+// and a retry every 2 minutes while anything waits and the phone says it is online. flushQueue's own
+// re-entry guard stops two sends at once.
+function _syncRetryOn(){ return typeof hvFlag==='function' && hvFlag('harvest_sync_retry')==='on'; }
+async function syncNowTap(){
+  if(!navigator.onLine){ toast('📵 No signal — will sync when connected',3000); return; }
+  if(!offlineQueue.length){ toast('✅ Nothing waiting',2000); return; }
+  toast('🔄 Syncing '+offlineQueue.length+' item(s)…',2500);
+  await flushQueue();
+  try{ if(activeTab==='sync') renderVendoList(); }catch(_){}
+}
+setInterval(()=>{
+  try{
+    if(_syncRetryOn() && navigator.onLine && offlineQueue.length && !_flushing) flushQueue();
+  }catch(_){}
+}, 120000);
 
 // ── COIN CALCULATOR (optional helper for Coins Total) ─────────────
 let _calcExpr = '';
