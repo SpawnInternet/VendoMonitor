@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Spawn Jobs · Lineman app · v2.0 · login · jobs · petty cash · keys · tracking · 2026-11-21 -->
+<!-- Spawn Jobs · Lineman app · v2.1 · login · jobs · petty cash · keys · tracking · agreement photo · 2026-12-02 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -122,6 +122,14 @@
       <div id="vk-title" style="font-weight:800;font-size:16px;margin:6px 0 10px;color:var(--gold)"></div>
       <div id="vk-latest" style="margin-bottom:12px"></div>
       <div id="vk-history" style="margin-bottom:14px"></div>
+      <!-- v2.1 Signed agreement (Kasabutan). Hidden unless switch jobs_agreement_photo is on for this lineman. -->
+      <div id="vk-agr" class="hide" style="background:#0f2a1c;border:1px solid #1f5a3a;border-radius:12px;padding:12px;margin-bottom:14px">
+        <div style="font-size:11px;font-weight:700;color:#86efac;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">📄 Signed Agreement (Kasabutan)</div>
+        <div id="vk-agr-status" style="font-size:13px;color:#e8edf3;margin-bottom:10px">No agreement photo yet</div>
+        <button type="button" class="btn btn-start" id="vk-agr-btn" style="font-size:15px;padding:13px;background:#16a34a">📷 Take Agreement Photo</button>
+        <div style="font-size:10px;color:var(--muted);margin-top:6px;text-align:center">Signed paper with the owner's ID clipped on it. Saved privately; the number (DIP-001…) is given by the office system.</div>
+        <input type="file" accept="image/*" capture="environment" id="vk-agr-input" class="hide">
+      </div>
       <label>Log key / padlock change (gi-ilisan — replacement)</label>
       <select id="vk-type">
         <option value="coin_original">🪙 Coin Key — Original</option>
@@ -168,6 +176,7 @@ const KEY = 'gw';
     headers:{ 'Content-Type':'application/json', 'x-gw-token':TOKEN },
     body: JSON.stringify(payload)
   });
+  window.__fieldPost = post;   // v2.1: agreement photo upload (kind agreement_upload)
   window.fetch = function(input, init){
     try{
       const url  = (typeof input === 'string') ? input : (input && input.url) || '';
@@ -304,23 +313,24 @@ $('vk-q').addEventListener('input', ()=>{
   vkT = setTimeout(async ()=>{
     try{
       const enc = encodeURIComponent('*'+q+'*');
-      const r = await fetch(`${SB}/rest/v1/vendos?select=id,sheet_name,tg_name,owner_name,area&or=(sheet_name.ilike.${enc},tg_name.ilike.${enc},owner_name.ilike.${enc})&limit=10`,{headers:HDR});
+      const r = await fetch(`${SB}/rest/v1/vendos?select=id,sheet_name,tg_name,owner_name,area,agreement_no,agreement_at&or=(sheet_name.ilike.${enc},tg_name.ilike.${enc},owner_name.ilike.${enc})&limit=10`,{headers:HDR});
       const rows = await r.json();
       if(!Array.isArray(rows)||!rows.length){ $('vk-res').innerHTML='<div style="font-size:13px;color:var(--muted);padding:6px 2px">No vendo found</div>'; return; }
       $('vk-res').innerHTML = rows.map(v=>{
         const nm = v.sheet_name||v.tg_name||v.owner_name||('#'+v.id);
-        return `<div class="vk-hit" data-id="${v.id}" data-name="${vkEsc(nm)}" data-area="${vkEsc(v.area||'')}"
+        return `<div class="vk-hit" data-id="${v.id}" data-name="${vkEsc(nm)}" data-area="${vkEsc(v.area||'')}" data-agrno="${vkEsc(v.agreement_no||'')}" data-agrat="${vkEsc(v.agreement_at||'')}"
           style="padding:11px 12px;border:1px solid #2a3340;border-radius:10px;margin-bottom:8px;cursor:pointer;background:#0f141b;font-size:14px">
           <b>${vkEsc(nm)}</b>${v.area?` <span style="color:var(--blue);font-size:12px">· ${vkEsc(v.area)}</span>`:''}
         </div>`;
       }).join('');
-      document.querySelectorAll('.vk-hit').forEach(el=>el.addEventListener('click',()=>vkPick(el.dataset.id, el.dataset.name, el.dataset.area)));
+      document.querySelectorAll('.vk-hit').forEach(el=>el.addEventListener('click',()=>vkPick(el.dataset.id, el.dataset.name, el.dataset.area, el.dataset.agrno, el.dataset.agrat)));
     }catch(e){ $('vk-res').innerHTML='<div style="font-size:13px;color:var(--red)">Search failed (offline?)</div>'; }
   }, 300);
 });
 
-async function vkPick(id, name, area){
-  vkVendo = {id:parseInt(id,10), name, area:area||null};
+async function vkPick(id, name, area, agrNo, agrAt){
+  vkVendo = {id:parseInt(id,10), name, area:area||null, agreement_no:agrNo||null, agreement_at:agrAt||null};
+  try{ agrRender(); }catch(e){}
   $('vk-res').innerHTML=''; $('vk-q').value=name; $('vk-msg').textContent='';
   $('vk-detail').classList.remove('hide');
   $('vk-title').textContent = '🔐 '+name+(area?' · '+area:'');
@@ -368,9 +378,151 @@ $('vk-log-btn').addEventListener('click', async ()=>{
   $('vk-log-btn').disabled = false;
 });
 
+// ---------- v2.1 signed agreement photo (Kasabutan) ----------
+// Same rules as Spawn Harvest / Spawn Collect: PRIVATE bucket vendo-agreements through spawn-gw-field
+// (kind agreement_upload, base64), then PATCH vendos agreement_path/_at/_by/_lat/_lng. The number (DIP-001…)
+// comes from the database. Offline: photo in IndexedDB + one queue row; sent when signal is back.
+// Nothing shows unless switch jobs_agreement_photo is 'on' or lists this lineman's name.
+const AGR_QKEY = 'spawn_agr_queue';
+let _agrFlags = null;
+try{ _agrFlags = JSON.parse(localStorage.getItem('spawn_flags')||'null'); }catch(e){}
+async function agrLoadFlags(){
+  try{
+    const r = await fetch(`${SB}/rest/v1/rpc/spawn_agreement_flags`,{method:'POST',headers:HDR,body:'{}'});
+    if(!r.ok) return;
+    const f = await r.json();
+    if(f&&typeof f==='object'&&!Array.isArray(f)){ _agrFlags=f; localStorage.setItem('spawn_flags',JSON.stringify(f)); }
+  }catch(e){}
+}
+function agrOn(){
+  const v = String((_agrFlags&&_agrFlags.jobs_agreement_photo)||'off').trim();
+  if(v==='on') return true;
+  if(v==='off'||!v||!tech) return false;
+  return v.split(',').map(x=>x.trim().toLowerCase()).includes(String(tech).toLowerCase());
+}
+function agrDb(){
+  return new Promise((res,rej)=>{
+    const o = indexedDB.open('spawn_jobs',1);
+    o.onupgradeneeded = ()=>{ if(!o.result.objectStoreNames.contains('agr')) o.result.createObjectStore('agr'); };
+    o.onsuccess = ()=>res(o.result); o.onerror = ()=>rej(o.error);
+  });
+}
+async function agrPut(k,blob){ const db=await agrDb(); return new Promise((res,rej)=>{ const t=db.transaction('agr','readwrite'); t.objectStore('agr').put(blob,k); t.oncomplete=res; t.onerror=()=>rej(t.error); }); }
+async function agrGet(k){ try{ const db=await agrDb(); return await new Promise(res=>{ const q=db.transaction('agr','readonly').objectStore('agr').get(k); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }); }catch(e){ return null; } }
+async function agrDel(k){ try{ const db=await agrDb(); db.transaction('agr','readwrite').objectStore('agr').delete(k); }catch(e){} }
+function agrQ(){ try{ return JSON.parse(localStorage.getItem(AGR_QKEY)||'[]'); }catch(e){ return []; } }
+function agrSaveQ(q){ localStorage.setItem(AGR_QKEY, JSON.stringify(q)); }
+function agrDay(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function agrRender(){
+  const box=$('vk-agr'); if(!box) return;
+  if(!vkVendo||!agrOn()){ box.classList.add('hide'); return; }
+  box.classList.remove('hide');
+  const waiting = agrQ().some(i=>i.id===vkVendo.id);
+  const when = vkVendo.agreement_at ? String(vkVendo.agreement_at).slice(0,10) : '';
+  let t='No agreement photo yet';
+  if(waiting) t='⏳ Photo saved on this phone — waiting to sync';
+  else if(vkVendo.agreement_no) t='✅ '+vkVendo.agreement_no+' · photo saved '+when;
+  else if(vkVendo.agreement_at) t='✅ Photo saved '+when+' · number pending';
+  $('vk-agr-status').textContent = t;
+  $('vk-agr-btn').textContent = (vkVendo.agreement_at||waiting) ? '📷 Replace Agreement Photo' : '📷 Take Agreement Photo';
+}
+function agrCompress(file,maxSize,quality){
+  return new Promise((resolve,reject)=>{
+    const img=new Image(), reader=new FileReader();
+    reader.onload=e=>{ img.src=e.target.result; };
+    reader.onerror=reject;
+    img.onload=()=>{
+      let w=img.width,h=img.height;
+      if(w>h){ if(w>maxSize){ h=Math.round(h*maxSize/w); w=maxSize; } }
+      else { if(h>maxSize){ w=Math.round(w*maxSize/h); h=maxSize; } }
+      const c=document.createElement('canvas'); c.width=w; c.height=h;
+      c.getContext('2d').drawImage(img,0,0,w,h);
+      c.toBlob(b=>b?resolve(b):reject(new Error('compress failed')),'image/jpeg',quality);
+    };
+    img.onerror=reject;
+    reader.readAsDataURL(file);
+  });
+}
+function agrGps(){
+  return new Promise(res=>{
+    if(lastFix){ return res({lat:+lastFix.lat.toFixed(6), lng:+lastFix.lng.toFixed(6)}); }   // tracking already on
+    if(!navigator.geolocation) return res(null);
+    let done=false; const fin=v=>{ if(!done){ done=true; res(v); } };
+    const t=setTimeout(()=>fin(null),10000);
+    navigator.geolocation.getCurrentPosition(p=>{
+      clearTimeout(t);
+      const la=+p.coords.latitude.toFixed(6), ln=+p.coords.longitude.toFixed(6);
+      fin((la<4||la>22||ln<115||ln>128)?null:{lat:la,lng:ln});
+    },()=>{ clearTimeout(t); fin(null); },{enableHighAccuracy:true,timeout:9000,maximumAge:60000});
+  });
+}
+function agrB64(blob){
+  return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=rej; r.readAsDataURL(blob); });
+}
+async function agrSend(item){
+  const blob = await agrGet(item.key);
+  if(!blob){ return 'lost'; }
+  const b64 = await agrB64(blob);
+  const r = await window.__fieldPost({kind:'agreement_upload', path:item.path, data_base64:b64, by:item.by});
+  if(!r.ok) throw new Error('upload HTTP '+r.status);
+  const p = await fetch(`${SB}/rest/v1/vendos?id=eq.${item.id}`,{method:'PATCH',headers:{...HDR,Prefer:'return=minimal'},
+    body:JSON.stringify({agreement_path:item.path, agreement_at:item.at, agreement_by:item.by, agreement_lat:item.lat, agreement_lng:item.lng})});
+  if(!p.ok) throw new Error('PATCH HTTP '+p.status);
+  return 'ok';
+}
+let _agrFlushing=false;
+async function flushAgr(){
+  if(_agrFlushing||!navigator.onLine) return;
+  let q = agrQ(); if(!q.length) return;
+  _agrFlushing = true;
+  const keep = [];
+  for(const item of q){
+    try{
+      const res = await agrSend(item);
+      if(res==='lost'){ $('vk-msg').textContent='⚠ An agreement photo was lost from this phone — take it again'; continue; }
+      agrDel(item.key);
+      if(vkVendo&&vkVendo.id===item.id){ vkVendo.agreement_at=item.at; }
+    }catch(e){
+      item.tries=(item.tries||0)+1;
+      if(item.tries>=60){ agrDel(item.key); $('vk-msg').textContent='✗ An agreement photo could not be sent after many tries — take it again'; continue; }
+      keep.push(item);
+    }
+  }
+  agrSaveQ(keep);
+  _agrFlushing = false;
+  try{ agrRender(); }catch(e){}
+}
+$('vk-agr-btn').addEventListener('click', ()=>{ if(!vkVendo){ alert('Search and pick a vendo first'); return; } if(!tech){ alert('Set your name first (Continue button above)'); return; } $('vk-agr-input').click(); });
+$('vk-agr-input').addEventListener('change', async (ev)=>{
+  const inp = ev.target;
+  if(!inp.files||!inp.files[0]||!vkVendo) return;
+  const file = inp.files[0]; inp.value='';
+  const btn = $('vk-agr-btn'); btn.disabled = true;
+  $('vk-agr-status').textContent = '⏳ Reading photo…';
+  let blob=null;
+  try{ blob = await agrCompress(file,1600,0.82); }catch(e){ blob=file; }
+  if(blob.size>4*1024*1024){ try{ blob = await agrCompress(file,1200,0.7); }catch(e){} }
+  if(blob.size>4.5*1024*1024){ btn.disabled=false; agrRender(); alert('Photo too large — try again'); return; }
+  $('vk-agr-status').textContent = '⏳ Getting location…';
+  const g = await agrGps();
+  const now = Date.now();
+  const item = {id:vkVendo.id, key:'a_'+vkVendo.id+'_'+now, path:'vendo_'+vkVendo.id+'/'+agrDay()+'_'+now+'.jpg',
+                lat:g?g.lat:null, lng:g?g.lng:null, at:new Date(now).toISOString(), by:'jobs:'+tech, tries:0};
+  await agrPut(item.key, blob);
+  const q = agrQ(); q.push(item); agrSaveQ(q);
+  btn.disabled = false;
+  agrRender();
+  if(navigator.onLine){ $('vk-msg').textContent='📄 Sending agreement photo…'; await flushAgr(); if(!agrQ().some(i=>i.id===item.id)) $('vk-msg').textContent='✓ Agreement photo sent'; }
+  else $('vk-msg').textContent='⚡ Agreement photo saved offline — will sync';
+});
+window.addEventListener('online', flushAgr);
+setInterval(flushAgr, 30000);
+
 // init
 renderQ();
 loadTechs();
+agrLoadFlags().then(()=>{ try{ agrRender(); }catch(e){} });
+flushAgr();
 (function(){ let L = null; try { L = JSON.parse(localStorage.getItem(PCK) || 'null'); } catch (e) {} if (L && L.name && L.pin) enterApp(L); })();
 </script>
 <!-- ==================== PETTY CASH (personnel) · SPAWN Finance ==================== -->
