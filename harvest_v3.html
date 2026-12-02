@@ -465,6 +465,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <div class="offline-banner" id="offline-banner">🔴 No internet — harvests will sync when back online</div>
 
+<div id="test-banner" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px;letter-spacing:.3px">🧪 TEST MODE — agreement photos get TEST numbers, nothing real is recorded</div>
 <div class="topbar" id="v4-topbar">
   <div style="display:flex;align-items:center">
     <button class="topbar-back" id="topbar-back" onclick="topbarBack()">← Back</button>
@@ -923,6 +924,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
            vendo-agreements through spawn-gw; never harvest-photos (public). Hidden unless the switch is on. -->
       <div id="agreement-block" style="display:none;margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb">
         <div class="coin-label">📄 Agreement photo <span>Signed form + ID on top</span></div>
+        <div id="agreement-test-tag" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px;border-radius:8px;margin-bottom:8px">🧪 TEST MODE — agreement photos get TEST numbers, nothing real is recorded</div>
         <div id="agreement-status" style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:8px">Checking…</div>
         <div style="background:#eff6ff;border-left:3px solid #2563eb;border-radius:0 6px 6px 0;padding:6px 10px;margin-bottom:8px;font-size:11px;color:#1e3a8a;line-height:1.5;">
           Lay the <b>signed agreement</b> flat with the <b>ID clipped on it</b>. Fill the whole photo, no glare, every word readable. Office copy only.
@@ -1280,7 +1282,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.3';
+const APP_BUILD = 'v14.4';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -1296,6 +1298,7 @@ async function hvRefreshFlags(){
       _hvFlags = {};
       try { localStorage.removeItem('harvest_flags'); } catch (_) {}
       try { hvApplyLogin(); } catch (_) {}
+      try { hvApplyTestBanner(); } catch (_) {}
       return;
     }
     if (!r.ok) return;                       // other server trouble / no answer: keep the last flags (offline shifts)
@@ -1304,6 +1307,7 @@ async function hvRefreshFlags(){
       _hvFlags = j;
       try { localStorage.setItem('harvest_flags', JSON.stringify(j)); } catch (_) {}
       try { hvApplyLogin(); } catch (_) {}
+      try { hvApplyTestBanner(); } catch (_) {}
     }
   } catch (_) {}
 }
@@ -1322,7 +1326,22 @@ function hvApplyLogin(){
   if (tb && sc.classList.contains('active')) tb.style.display = on ? 'none' : '';
   try { v4ApplyRemembered(); } catch (_) {}
 }
-document.addEventListener('DOMContentLoaded', () => { try { hvApplyLogin(); } catch (_) {} });
+document.addEventListener('DOMContentLoaded', () => { try { hvApplyLogin(); } catch (_) {} try { hvApplyTestBanner(); } catch (_) {} });
+// v14.4: 🧪 TEST MODE strip (switch agreement_test_mode: on | off | comma list of collector names). Shows at the top of the
+// app and inside the agreement block whenever the mode applies to the collector who is logged in. Re-applied when the
+// flags arrive (every 5 min), at login, and each time the agreement block is drawn. Display only — the numbers themselves
+// are decided by the database.
+function _agrTestOn(){
+  const v = hvFlag('agreement_test_mode');
+  if (v === 'on') return true;
+  if (!v || v === 'off' || !selectedCollector) return false;
+  return v.split(',').map(x => x.trim()).includes(String(selectedCollector).trim().toLowerCase());
+}
+function hvApplyTestBanner(){
+  const on = _agrTestOn();
+  const b = document.getElementById('test-banner');       if (b) b.style.display = on ? '' : 'none';
+  const t = document.getElementById('agreement-test-tag'); if (t) t.style.display = on ? '' : 'none';
+}
 
 /* ── V4 IDENTITY GUARD: data helpers + the box on the harvest form ────── */
 const V4_BRGY_URL = SB + '/rest/v1/rpc/spawn_barangay_list';
@@ -2094,7 +2113,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.3';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.4';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -2147,6 +2166,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   const _sess = spawnGetValidSession();
   if(_sess){
     selectedCollector = _sess.name;
+    try { hvApplyTestBanner(); } catch (_) {}
     selectedTeam = _sess.team || (_sess.name==='Tandoy'?'TeamB':'TeamA');
     try{
       sessionStorage.setItem('col_id', _sess.id||'');
@@ -2179,6 +2199,7 @@ function continueSession(){
   const s = spawnGetValidSession();
   if(!s){ spawnClearSession(); showScreen('screen-collector'); return; }
   selectedCollector = s.name;
+  try { hvApplyTestBanner(); } catch (_) {}
   selectedTeam = s.team || (s.name==='Tandoy'?'TeamB':'TeamA');
   document.getElementById('topbar-sub').textContent = s.name;
   showHomeScreen();
@@ -4415,6 +4436,7 @@ async function agreementRefresh(){
   if(!blk) return;
   if(!_agrOn() || !currentItem || !currentItem.vendo_id){ blk.style.display='none'; return; }
   blk.style.display='';
+  try{ hvApplyTestBanner(); }catch(_){}
   const vid=currentItem.vendo_id;
   if((offlineQueue||[]).some(q=>q.type==='agreement' && q.vendoId===vid)){
     _agrSetStatus('⏳ Agreement photo saved on this phone — uploads when connected (number comes then)','#b45309'); return;
