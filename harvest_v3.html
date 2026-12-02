@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
+<!-- v14.2 (2026-12-02): + Agreement photo (switch harvest_agreement_photo → private bucket vendo-agreements).
+     v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
 <html lang="en">
@@ -917,6 +918,17 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <button onclick="copyGPS()" style="flex:1;padding:8px 10px;background:#f0f9ff;border:1.5px solid #bae6fd;border-radius:8px;font-size:12px;font-weight:700;color:#0369a1;cursor:pointer;font-family:inherit">📋 Copy coords</button>
         <a id="gps-verify-a" href="#" target="_blank" style="flex:1;padding:8px 10px;background:#f0fdf4;border:1.5px solid var(--green-mid);border-radius:8px;font-size:12px;font-weight:700;color:var(--green);text-decoration:none;text-align:center;display:inline-block">🗺 Verify Maps</a>
       </div>
+      <!-- Signed vendo agreement (v14.2, switch harvest_agreement_photo). Shows a government ID → PRIVATE bucket
+           vendo-agreements through spawn-gw; never harvest-photos (public). Hidden unless the switch is on. -->
+      <div id="agreement-block" style="display:none;margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb">
+        <div class="coin-label">📄 Agreement photo <span>Signed form + ID on top</span></div>
+        <div id="agreement-status" style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:8px">Checking…</div>
+        <div style="background:#eff6ff;border-left:3px solid #2563eb;border-radius:0 6px 6px 0;padding:6px 10px;margin-bottom:8px;font-size:11px;color:#1e3a8a;line-height:1.5;">
+          Lay the <b>signed agreement</b> flat with the <b>ID clipped on it</b>. Fill the whole photo, no glare, every word readable. Office copy only.
+        </div>
+        <input type="file" id="agreement-file" accept="image/*" capture="environment" style="display:none" onchange="onAgreementPicked(this)">
+        <button class="btn" id="agreement-btn" onclick="document.getElementById('agreement-file').click()" style="width:100%;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:700">📄 Take Agreement Photo</button>
+      </div>
       <!-- Pull Out — sends a job order to the dispatch board -->
       <div style="margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb">
         <button class="btn" id="pullout-open-btn" onclick="openPullOut()" style="width:100%;background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c;font-weight:700">📤 Pull Out Vendo</button>
@@ -1264,9 +1276,10 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_card_colors  on  → route cards coloured by harvest age + "not linked" note
      harvest_search       on  → floating vendo search button
      harvest_save_v2      on  → save through spawn-ops submit-harvest-v2 (v1 fallback)
+     harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.0';
+const APP_BUILD = 'v14.2';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2080,7 +2093,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.0';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.2';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -3473,14 +3486,17 @@ function renderVendoList(){
 
   if(activeTab==='sync'){
     if(!syncLog.length){document.getElementById('vendo-list').innerHTML='<div class="loading"><span>No sync activity yet.</span></div>';return;}
-    const pendingQ=offlineQueue.filter(q=>q.type==='harvest').length;
-    const hdr=pendingQ?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${pendingQ} waiting to sync</div>`:'<div style="background:var(--green-light);border:1px solid #86efac;border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803d">✅ All synced</div>';
+    // v14.2: agreement photos count as waiting too (they used to be invisible here)
+    const pendingQ=offlineQueue.filter(q=>q.type==='harvest'||q.type==='agreement').length;
+    const _syncBtn=(typeof _syncRetryOn==='function' && _syncRetryOn() && offlineQueue.length)
+      ? `<button onclick="syncNowTap()" style="margin-left:8px;padding:4px 10px;background:#025AC6;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit">🔄 Sync now</button>` : '';
+    const hdr=pendingQ?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${pendingQ} waiting to sync${_syncBtn}</div>`:(_syncBtn?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${offlineQueue.length} waiting to sync${_syncBtn}</div>`:'<div style="background:var(--green-light);border:1px solid #86efac;border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803d">✅ All synced</div>');
     document.getElementById('vendo-list').innerHTML=hdr+syncLog.map(s=>{
       const dt=new Date(s.ts),ok=s.status==='synced';
       return `<div class="vendo-item ${ok?'done':'issue'}" style="cursor:default">
         <div class="vi-seq" style="${ok?'background:#86efac;color:#15803d':'background:#fca5a5;color:var(--red)'}">${ok?'✓':'⏳'}</div>
         <div class="vi-left"><div class="vi-name">${s.name||'—'}</div>
-        <div class="vi-sub">${ok?'Saved':'Pending'} · Net: ₱${fmt(s.net)}</div>
+        <div class="vi-sub">${ok?'Saved':'Pending'} · ${s.kind==='agreement'?'Agreement photo':'Net: ₱'+fmt(s.net)}</div>
         <div class="vi-sub">${dt.toLocaleDateString('en-PH',{month:'short',day:'numeric'})} ${dt.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'})}</div></div></div>`;
     }).join('');
     return;
@@ -3995,6 +4011,7 @@ function openItem(idx){
   document.getElementById('camera-open-btn').disabled=false;
   document.getElementById('camera-open-btn').textContent='📷 Open Camera & Capture GPS';
   document.getElementById('gps-actions').style.display='none';
+  agreementRefresh();   // v14.2: hidden unless harvest_agreement_photo is on
   ['coin-total-inp','coin-total','coin-free','coin-saloy','coin-freecoins','coin-old','bugi-amount','cash-amount'].forEach(id=>{const _e=document.getElementById(id); if(_e) _e.value='';});
   { const _e=document.getElementById('note-inp'); if(_e) _e.value=''; }
   { const _e=document.getElementById('skip-note'); if(_e) _e.value=''; }
@@ -4037,6 +4054,7 @@ function toggleOwnerEdit(){
     _closeOwnerEdit();
   } else {
     ed.style.display='';dp.style.display='none';btn.textContent='✓ Done';btn.style.color='var(--green)';
+    agreementRefresh();   // v14.2
     document.getElementById('owner-name-inp').focus();
     document.getElementById('gps-status-lbl').style.display='';
   }
@@ -4368,6 +4386,178 @@ async function uploadPhoto(blob, vendoName, explicitVendoId){
     return `${SB}/storage/v1/object/public/harvest-photos/${path}`;
   } catch(e){ console.warn('Photo upload error:',e.message); return null; }
 }
+
+// ── SIGNED VENDO AGREEMENT PHOTO (v14.2, 2026-12-02) ──────────────
+// Switch: spawn_settings.harvest_agreement_photo (read through spawn_harvest_flags). Off = block hidden.
+// The form carries the host's government ID, face and signatures, so it goes to the PRIVATE bucket
+// vendo-agreements (spawn-gw v23), never to harvest-photos (public). vendos keeps only the path,
+// who/when and the GPS where it was taken. Every photo is its own file, so a renewal keeps the old one.
+// The photo is never shown back on the phone; the collector sees "on file" + the Kasabutan No.
+// (DIP-014…), which the database gives when the photo reaches the server (agreement_numbers_20261202).
+// Offline: photo in IndexedDB + queue item 'agreement' + a Sync-tab row; GPS works without signal.
+const AGREEMENT_BUCKET = 'vendo-agreements';
+function _agrOn(){ return typeof hvFlag==='function' && hvFlag('harvest_agreement_photo')==='on'; }
+function _agrFmt(ts){
+  try{ return new Date(ts).toLocaleDateString('en-US',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'}); }
+  catch(_){ return ''; }
+}
+function _agrSetStatus(text, color){
+  const el=document.getElementById('agreement-status');
+  if(el){ el.textContent=text; el.style.color=color||'#6b7280'; }
+}
+function _agrOnFileText(no, at){
+  return no ? '✅ Agreement '+no+' on file ('+_agrFmt(at)+')'
+            : '✅ Agreement on file ('+_agrFmt(at)+') · number not given yet';
+}
+async function agreementRefresh(){
+  const blk=document.getElementById('agreement-block');
+  if(!blk) return;
+  if(!_agrOn() || !currentItem || !currentItem.vendo_id){ blk.style.display='none'; return; }
+  blk.style.display='';
+  const vid=currentItem.vendo_id;
+  if((offlineQueue||[]).some(q=>q.type==='agreement' && q.vendoId===vid)){
+    _agrSetStatus('⏳ Agreement photo saved on this phone — uploads when connected (number comes then)','#b45309'); return;
+  }
+  if(currentItem._agreementAt && currentItem._agreementNo){ _agrSetStatus(_agrOnFileText(currentItem._agreementNo, currentItem._agreementAt),'#15803d'); return; }
+  if(!navigator.onLine){
+    if(currentItem._agreementAt) _agrSetStatus(_agrOnFileText(currentItem._agreementNo, currentItem._agreementAt),'#15803d');
+    else _agrSetStatus('Offline — cannot check now. You can still take the photo.');
+    return;
+  }
+  _agrSetStatus('Checking…');
+  try{
+    let r=await fetch(`${SB}/rest/v1/vendos?id=eq.${vid}&select=agreement_at,agreement_no`,{headers:HDR});
+    if(!r.ok) r=await fetch(`${SB}/rest/v1/vendos?id=eq.${vid}&select=agreement_at`,{headers:HDR});   // numbering not applied yet
+    const rows=r.ok ? await r.json().catch(()=>null) : null;
+    if(!currentItem || currentItem.vendo_id!==vid) return;   // collector already moved to another vendo
+    if(!Array.isArray(rows)){ _agrSetStatus('Could not check right now.'); return; }
+    const at=rows[0] && rows[0].agreement_at, no=rows[0] && rows[0].agreement_no;
+    if(at){ currentItem._agreementAt=at; currentItem._agreementNo=no||null; _agrSetStatus(_agrOnFileText(no, at),'#15803d'); }
+    else _agrSetStatus('⚠️ No agreement photo yet','#b91c1c');
+  }catch(_){ _agrSetStatus('Could not check right now.'); }
+}
+// Phone GPS (no signal needed). Best fix within 12 s, else null — the photo is never held back for GPS.
+function _agrGPS(){
+  return new Promise(resolve=>{
+    if(!navigator.geolocation) return resolve(null);
+    let best=null, done=false;
+    const finish=()=>{ if(done) return; done=true; try{ navigator.geolocation.clearWatch(wid); }catch(_){} resolve(best); };
+    const wid=navigator.geolocation.watchPosition(p=>{
+      const c=p.coords;
+      if(!best || c.accuracy<best.acc) best={lat:c.latitude, lng:c.longitude, acc:Math.round(c.accuracy)};
+      if(c.accuracy<=15) finish();
+    }, ()=>{}, {enableHighAccuracy:true, maximumAge:30000, timeout:12000});
+    setTimeout(finish, 12000);
+  });
+}
+// Phone photos are 3–12 MB. Shrink to ≤2000 px on the long side (the ID number stays readable) and
+// keep it under the bucket's 5 MB limit.
+function _agrShrink(file){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file);
+    const img=new Image();
+    img.onload=()=>{
+      const MAX=2000;
+      const s=Math.min(1, MAX/Math.max(img.naturalWidth,img.naturalHeight));
+      const w=Math.round(img.naturalWidth*s), h=Math.round(img.naturalHeight*s);
+      const c=document.createElement('canvas'); c.width=w; c.height=h;
+      c.getContext('2d').drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url);
+      const tryQ=(q)=>c.toBlob(b=>{
+        if(!b) return reject(new Error('could not read the photo'));
+        if(b.size>3.5*1024*1024 && q>0.5) return tryQ(q-0.15);
+        resolve(b);
+      },'image/jpeg',q);
+      tryQ(0.82);
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); reject(new Error('could not read the photo')); };
+    img.src=url;
+  });
+}
+// Upload (once — the path is remembered on the queue item) then record it on the vendo.
+// Throws on any failure so the offline queue keeps the item.
+async function _agrSend(q, blob){
+  if(!q.path){
+    if(!blob) throw new Error('photo missing');
+    const path=`vendo_${q.vendoId}/${new Date(q.ts).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'})}_${q.ts}.jpg`;
+    const up=await fetch(`${SB}/storage/v1/object/${AGREEMENT_BUCKET}/${path}`,{
+      method:'POST', headers:{...HDR,'Content-Type':'image/jpeg'}, body:blob
+    });
+    if(!up.ok) throw new Error('upload '+up.status);
+    q.path=path;
+  }
+  const body={agreement_path:q.path, agreement_at:new Date(q.ts).toISOString(), agreement_by:q.by||'collector'};
+  if(q.gps && q.gps.lat!=null){ body.agreement_lat=q.gps.lat; body.agreement_lng=q.gps.lng; }
+  const r=await fetch(`${SB}/rest/v1/vendos?id=eq.${q.vendoId}`,{
+    method:'PATCH', headers:{...HDR,'Prefer':'return=minimal'}, body:JSON.stringify(body)
+  });
+  if(!r.ok) throw new Error('save '+r.status);
+}
+// flushQueue() ends with `offlineQueue = remaining`, so an item pushed while it runs would be lost.
+// Wait for it to finish first (max 60 s; after that push anyway — the next flush picks it up).
+async function _agrQueuePush(q){
+  for(let i=0; i<200 && typeof _flushing!=='undefined' && _flushing; i++) await new Promise(r=>setTimeout(r,300));
+  offlineQueue.push(q);
+  localStorage.setItem('hq',JSON.stringify(offlineQueue));
+  syncLog.unshift({kind:'agreement', name:'📄 Agreement — '+q.label, net:0, uid:q.uid, ts:q.ts, status:'queued'});
+  if(syncLog.length>100) syncLog=syncLog.slice(0,100);
+  localStorage.setItem('hs',JSON.stringify(syncLog));
+  try{ document.getElementById('cnt-sync').textContent=offlineQueue.length||syncLog.length; }catch(_){}
+}
+async function onAgreementPicked(inp){
+  const file=inp.files && inp.files[0];
+  inp.value='';
+  if(!file || !currentItem || !currentItem.vendo_id) return;
+  const vid=currentItem.vendo_id;
+  const btn=document.getElementById('agreement-btn');
+  btn.disabled=true; btn.textContent='Getting GPS & saving…';
+  try{
+    const ts=Date.now();
+    const [blob, gps]=await Promise.all([_agrShrink(file), _agrGPS()]);
+    const q={type:'agreement', uid:'a_'+ts+'_'+Math.random().toString(36).slice(2,8), vendoId:vid,
+             label:currentItem.sheet_name||currentItem.tg_name||'vendo', by:selectedCollector||'collector',
+             ts, gps, path:null, photoKey:null};
+    let sent=false;
+    if(navigator.onLine){
+      try{ await _agrSend(q, blob); sent=true; }
+      catch(e){ pwLog('error','agreement upload failed — queued',{vendo:vid,error:e.message}); }
+    }
+    if(sent){
+      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; }  // re-read: picks up the new number
+      toast('✅ Agreement photo sent to the office'+(gps?'':' (no GPS fix)'),3000);
+    } else {
+      if(!q.path){
+        q.photoKey='agr_'+vid+'_'+ts;
+        if(!(await savePhotoOffline(q.photoKey, blob))) throw new Error('could not save on this phone — try again');
+      }
+      await _agrQueuePush(q);
+      toast('⚡ Agreement photo saved on phone — uploads when connected',3500);
+    }
+  }catch(e){
+    toast('❌ Agreement photo: '+e.message,4000);
+  }finally{
+    btn.disabled=false; btn.textContent='📄 Take Agreement Photo';
+    if(currentItem && currentItem.vendo_id===vid) agreementRefresh();
+  }
+}
+// ── SYNC NOW + RETRY (v14.2, switch harvest_sync_retry, default off) ──
+// Before: the queue was sent only when the phone reported "back online" or the app opened, so a weak signal
+// that failed one upload left it waiting until the next reconnect. On: a 🔄 Sync now button on the Sync tab,
+// and a retry every 2 minutes while anything waits and the phone says it is online. flushQueue's own
+// re-entry guard stops two sends at once.
+function _syncRetryOn(){ return typeof hvFlag==='function' && hvFlag('harvest_sync_retry')==='on'; }
+async function syncNowTap(){
+  if(!navigator.onLine){ toast('📵 No signal — will sync when connected',3000); return; }
+  if(!offlineQueue.length){ toast('✅ Nothing waiting',2000); return; }
+  toast('🔄 Syncing '+offlineQueue.length+' item(s)…',2500);
+  await flushQueue();
+  try{ if(activeTab==='sync') renderVendoList(); }catch(_){}
+}
+setInterval(()=>{
+  try{
+    if(_syncRetryOn() && navigator.onLine && offlineQueue.length && !_flushing) flushQueue();
+  }catch(_){}
+}, 120000);
 
 // ── COIN CALCULATOR (optional helper for Coins Total) ─────────────
 let _calcExpr = '';
@@ -5331,6 +5521,15 @@ async function flushQueue(){
           } else { q.photoKey=null; }
         }
         await fetch(`${SB}/rest/v1/vendos?id=eq.${q.vendoId}`,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(q.vendoUpdate)});
+      } else if(q.type==='agreement'&&q.vendoId){
+        // v14.2 signed agreement photo. Synced even if the switch was turned off since: the collector already took it.
+        const _blob = (!q.path && q.photoKey) ? await getPhotoOffline(q.photoKey) : null;
+        if(!q.path && !_blob){
+          pwLog('error','agreement photo missing on phone — dropped',{vendo:q.vendoId});
+        } else {
+          await _agrSend(q, _blob);   // throws → stays queued (path kept, so no second upload)
+          if(q.photoKey){ await deletePhotoOffline(q.photoKey); q.photoKey=null; }
+        }
       } else if(q.type==='skip'&&q.itemId){
         await fetch(`${SB}/rest/v1/harvest_group_items?id=eq.${q.itemId}`,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(q.data)});
         if(q.groupRunId){
