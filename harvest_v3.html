@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- v14.2 (2026-12-02): + Agreement photo (switch harvest_agreement_photo → private bucket vendo-agreements).
+<!-- v14.3 (2026-12-02 night): review fixes — lost photo / gave-up rows show ✗ on the Sync tab, failed queue items survive an app kill, GPS denied no longer waits 12 s.
+     v14.2 (2026-12-02): + Agreement photo (switch harvest_agreement_photo → private bucket vendo-agreements).
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1279,7 +1280,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.2';
+const APP_BUILD = 'v14.3';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2093,7 +2094,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.2';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.3';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -3492,11 +3493,11 @@ function renderVendoList(){
       ? `<button onclick="syncNowTap()" style="margin-left:8px;padding:4px 10px;background:#025AC6;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit">🔄 Sync now</button>` : '';
     const hdr=pendingQ?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${pendingQ} waiting to sync${_syncBtn}</div>`:(_syncBtn?`<div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:var(--amber)">⚡ ${offlineQueue.length} waiting to sync${_syncBtn}</div>`:'<div style="background:var(--green-light);border:1px solid #86efac;border-radius:10px;padding:8px 14px;margin-bottom:10px;font-size:12px;font-weight:700;color:#15803d">✅ All synced</div>');
     document.getElementById('vendo-list').innerHTML=hdr+syncLog.map(s=>{
-      const dt=new Date(s.ts),ok=s.status==='synced';
+      const dt=new Date(s.ts),ok=s.status==='synced',failed=s.status==='failed';
       return `<div class="vendo-item ${ok?'done':'issue'}" style="cursor:default">
-        <div class="vi-seq" style="${ok?'background:#86efac;color:#15803d':'background:#fca5a5;color:var(--red)'}">${ok?'✓':'⏳'}</div>
+        <div class="vi-seq" style="${ok?'background:#86efac;color:#15803d':'background:#fca5a5;color:var(--red)'}">${ok?'✓':failed?'✗':'⏳'}</div>
         <div class="vi-left"><div class="vi-name">${s.name||'—'}</div>
-        <div class="vi-sub">${ok?'Saved':'Pending'} · ${s.kind==='agreement'?'Agreement photo':'Net: ₱'+fmt(s.net)}</div>
+        <div class="vi-sub">${ok?'Saved':failed?'Failed':'Pending'} · ${s.kind==='agreement'?'Agreement photo':'Net: ₱'+fmt(s.net)}</div>
         <div class="vi-sub">${dt.toLocaleDateString('en-PH',{month:'short',day:'numeric'})} ${dt.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'})}</div></div></div>`;
     }).join('');
     return;
@@ -4446,7 +4447,7 @@ function _agrGPS(){
       const c=p.coords;
       if(!best || c.accuracy<best.acc) best={lat:c.latitude, lng:c.longitude, acc:Math.round(c.accuracy)};
       if(c.accuracy<=15) finish();
-    }, ()=>{}, {enableHighAccuracy:true, maximumAge:30000, timeout:12000});
+    }, err=>{ if(err && err.code===1) finish(); }, {enableHighAccuracy:true, maximumAge:30000, timeout:12000});   // permission denied → don't wait 12 s
     setTimeout(finish, 12000);
   });
 }
@@ -5404,7 +5405,7 @@ async function flushQueue(){
   if(_flushing) return;              // RE-ENTRY GUARD. The 'online' event fires
   if(!offlineQueue.length) return;   // repeatedly on flaky WiFi; without this,
   _flushing = true;                  // two flushes race and POST the same harvest twice.
-  const remaining=[],groupUpdates={};
+  const remaining=[],groupUpdates={},_synced=new Set();
   try{
   for(const q of offlineQueue){
     try {
@@ -5525,11 +5526,29 @@ async function flushQueue(){
         // v14.2 signed agreement photo. Synced even if the switch was turned off since: the collector already took it.
         const _blob = (!q.path && q.photoKey) ? await getPhotoOffline(q.photoKey) : null;
         if(!q.path && !_blob){
+          // Phone lost the photo (storage evicted). Honest Sync row: ✗ not ✓ — the office never got it.
           pwLog('error','agreement photo missing on phone — dropped',{vendo:q.vendoId});
-        } else {
-          await _agrSend(q, _blob);   // throws → stays queued (path kept, so no second upload)
-          if(q.photoKey){ await deletePhotoOffline(q.photoKey); q.photoKey=null; }
+          syncLog=syncLog.map(s=>(q.uid&&s.uid===q.uid)?{...s,status:'failed',name:(s.name||'')+' (photo lost — take again)'}:s);
+          localStorage.setItem('hq',JSON.stringify(offlineQueue.filter(x=>x!==q&&!remaining.includes(x))));
+          localStorage.setItem('hs',JSON.stringify(syncLog));
+          continue;
         }
+        try{
+          await _agrSend(q, _blob);   // throws → stays queued (path kept, so no second upload)
+        }catch(e){
+          // Give up after ~1 hour of 2-minute retries (or 30 reconnects): stop the endless "1 waiting to sync".
+          q.tries=(q.tries||0)+1;
+          if(q.tries>=30){
+            pwLog('error','agreement sync gave up after 30 tries',{vendo:q.vendoId,error:e.message});
+            syncLog=syncLog.map(s=>(q.uid&&s.uid===q.uid)?{...s,status:'failed',name:(s.name||'')+' (could not send — take again)'}:s);
+            if(q.photoKey){ await deletePhotoOffline(q.photoKey); q.photoKey=null; }
+            localStorage.setItem('hq',JSON.stringify(offlineQueue.filter(x=>x!==q&&!remaining.includes(x))));
+            localStorage.setItem('hs',JSON.stringify(syncLog));
+            continue;
+          }
+          throw e;
+        }
+        if(q.photoKey){ await deletePhotoOffline(q.photoKey); q.photoKey=null; }
       } else if(q.type==='skip'&&q.itemId){
         await fetch(`${SB}/rest/v1/harvest_group_items?id=eq.${q.itemId}`,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(q.data)});
         if(q.groupRunId){
@@ -5540,7 +5559,10 @@ async function flushQueue(){
       // Mark synced by unique id (ts alone can collide on fast taps).
       syncLog=syncLog.map(s=>((q.uid&&s.uid===q.uid)||(!q.uid&&s.ts===q.ts))?{...s,status:'synced'}:s);
       // Persist immediately: if the app dies on the NEXT item, this one is not replayed.
-      localStorage.setItem('hq',JSON.stringify(offlineQueue.filter(x=>x!==q&&!remaining.includes(x))));
+      // v14.2 fix: `remaining` holds items that FAILED earlier in this run — they must stay on the phone
+      // (before, a kill here lost them for good). Drop only what has synced.
+      _synced.add(q);
+      localStorage.setItem('hq',JSON.stringify(offlineQueue.filter(x=>!_synced.has(x))));
       localStorage.setItem('hs',JSON.stringify(syncLog));
     } catch(e) {
       remaining.push(q);
