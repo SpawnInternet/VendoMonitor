@@ -59,7 +59,7 @@
     const nm = kind === 'vendo' ? (v.sheet_name || v.tg_name || ('vendo ' + v.id)) : (v.name || ('subscriber ' + v.id));
     const name = esc(nm) + (kind === 'vendo' && v.status && v.status !== 'active' ? ` <span style="color:#b91c1c">(${esc(v.status)})</span>` : '');
     const head = v.agreement_path
-      ? `<b style="color:#15803d">✅ ${v.agreement_no ? esc(v.agreement_no) : 'On file · number not given yet'}</b> <span style="color:var(--mu,#6b7280)">${esc(fmtDate(v.agreement_at))}${who}${gps}</span>`
+      ? `${/^S?-?TEST-/.test(v.agreement_no || '') ? '<span style="background:#f59e0b;color:#111;font-weight:800;font-size:10px;padding:1px 6px;border-radius:4px;margin-right:4px">🧪 TEST</span>' : ''}<b style="color:#15803d">✅ ${v.agreement_no ? esc(v.agreement_no) : 'On file · number not given yet'}</b> <span style="color:var(--mu,#6b7280)">${esc(fmtDate(v.agreement_at))}${who}${gps}</span>`
       : `<b style="color:#b91c1c">⚠️ No agreement photo yet</b>`;
     const btn = 'padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;';
     return `<div class="agr-row" data-agr-kind="${kind}" data-agr-id="${v.id}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px;margin-bottom:6px;font-size:12px">

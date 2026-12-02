@@ -677,6 +677,16 @@ body.simple-mode #calc-fab{display:none!important}
         <input type="file" accept="image/*" capture="environment" id="photo-input" style="display:none" onchange="onPhotoSelected(this)">
       </div>
 
+      <!-- v4.23 Signed agreement (Kasabutan). Hidden unless switch collect_agreement_photo is on for this collector. -->
+      <div id="det-agr" style="display:none;background:#14532d;border-radius:14px;padding:14px;margin-bottom:14px">
+        <div style="font-size:12px;font-weight:700;color:#86efac;text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px">📄 Signed Agreement (Kasabutan)</div>
+        <div id="det-agr-test" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px;border-radius:8px;margin-bottom:8px">🧪 TEST MODE — agreement photos get TEST numbers, nothing real is recorded</div>
+        <div id="det-agr-status" style="font-size:13px;font-weight:700;color:#fff;margin-bottom:10px;padding:8px 10px;background:rgba(255,255,255,.1);border-radius:8px">No agreement photo yet</div>
+        <button type="button" class="btn" id="det-agr-btn" onclick="agrStart()" style="background:#16a34a;color:#fff;font-size:14px;padding:13px;border-radius:12px;font-weight:700">📷 Take Agreement Photo</button>
+        <div style="font-size:10px;color:#86efac;margin-top:6px;text-align:center">The signed paper with the ID clipped on it. Saved privately. The number (S-DIP-001…) is given by the office system.</div>
+        <input type="file" accept="image/*" capture="environment" id="det-agr-input" style="display:none" onchange="agrPick(this)">
+      </div>
+
       <button class="btn btn-green" id="det-save-btn" onclick="saveDet()">✓ Save Details</button>
       <button class="btn btn-gray" onclick="forceCloseDetail()" style="margin-top:8px">Cancel</button>
 
@@ -828,7 +838,7 @@ body.simple-mode #calc-fab{display:none!important}
 </div>
 
 <script>
-const APP_VERSION = 'v4.22';
+const APP_VERSION = 'v4.23';
 const SB='https://cviraqfhphhsonjmrtvu.supabase.co';
 // Public anon key. Every write goes through RLS + column grants + PIN-checked RPCs.
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2aXJhcWZocGhoc29uam1ydHZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2OTY2MTksImV4cCI6MjA5MTI3MjYxOX0.7xtCIZvwIOgYXvaj1fLokiOKXylnxhwbWC4PCwb_D1o';
@@ -1166,13 +1176,13 @@ async function hardReset(){
 }
 
 // ── DATA ──
-const SUBCOLS='id,name,area,phone,fb_name,address,due_day,monthly_amount,plan_type,plan_mbps,lat,lng,gps_place,gps_source,gps_updated_at,photo_url,acct_no,status,billing_status';
+const SUBCOLS='id,name,area,phone,fb_name,address,due_day,monthly_amount,plan_type,plan_mbps,lat,lng,gps_place,gps_source,gps_updated_at,photo_url,acct_no,status,billing_status,agreement_no,agreement_at';
 async function loadData(){
   toast('Loading...',1500);
   try{
     const r=await fetch(SB+'/rest/v1/subscribers?status=eq.active&select='+SUBCOLS+'&order=name.asc&limit=1000',{headers:HDR});
     const d=await r.json();
-    if(Array.isArray(d)){_subs=d;localStorage.setItem('sc_subs',JSON.stringify(d));}
+    if(Array.isArray(d)){_subs=d;localStorage.setItem('sc_subs',JSON.stringify(d)); agrLoadFlags();}
     else _subs=JSON.parse(localStorage.getItem('sc_subs')||'[]');
   }catch{_subs=JSON.parse(localStorage.getItem('sc_subs')||'[]');}
   const m1=thisMonth()+'-01';
@@ -1580,6 +1590,7 @@ function openDet(subId){
 
   _baseline=snapshotForm();
   document.getElementById('det-overlay').style.display='flex';
+  try{ agrRender(s); }catch(e){}
 }
 
 let _planPick=null;
@@ -1842,6 +1853,100 @@ async function saveDet(){
   }
 }
 function stamp(upd){return {...upd,last_updated_by:'collect:'+_col,last_updated_at:new Date().toISOString()};}
+
+/* ══ v4.23 ══ SIGNED AGREEMENT PHOTO (Kasabutan) — part E of the 2026-12-02 agreements work.
+   The photo goes to the PRIVATE bucket vendo-agreements through spawn-gw-sub (kind agreement_upload, base64),
+   then a PATCH on subscribers (agreement_path/_at/_by/_lat/_lng). The number (S-DIP-001…) is given by the database
+   when that row is saved — the phone never makes numbers. Offline: the photo waits in IndexedDB with one queue item
+   {type:'agreement'}; flushQ sends it when signal is back, same as payments. Nothing here runs unless switch
+   collect_agreement_photo is 'on' or lists this collector's name; the gateway checks the same switch on every upload. */
+let _agrFlags=null;
+try{ _agrFlags=JSON.parse(localStorage.getItem('sc_flags')||'null'); }catch(e){}
+async function agrLoadFlags(){
+  try{
+    const f=await rpc('spawn_agreement_flags',{});
+    if(f&&typeof f==='object'&&!Array.isArray(f)){ _agrFlags=f; try{ localStorage.setItem('sc_flags',JSON.stringify(f)); }catch(e){} }
+  }catch(e){ /* keep the cached value */ }
+}
+function agrOn(){
+  const v=String((_agrFlags&&_agrFlags.collect_agreement_photo)||'off').trim();
+  if(v==='on') return true;
+  if(v==='off'||!v||!_col) return false;
+  return v.split(',').map(x=>x.trim().toLowerCase()).includes(String(_col).toLowerCase());
+}
+function agrDay(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function agrStatusText(t){ const el=document.getElementById('det-agr-status'); if(el) el.textContent=t; }
+function agrTestOn(){
+  const v=String((_agrFlags&&_agrFlags.agreement_test_mode)||'off').trim().toLowerCase();
+  if(v==='on') return true;
+  if(v==='off'||!v||!_col) return false;
+  return v.split(',').map(x=>x.trim()).includes(String(_col).trim().toLowerCase());
+}
+function agrRender(s){
+  const box=document.getElementById('det-agr'); if(!box) return;
+  if(!agrOn()){ box.style.display='none'; return; }
+  box.style.display='block';
+  const tb=document.getElementById('det-agr-test'); if(tb) tb.style.display=agrTestOn()?'block':'none';
+  const waiting=loadQ().some(i=>!i.done&&i.type==='agreement'&&i.id===s.id);
+  const when=s.agreement_at?String(s.agreement_at).slice(0,10):'';
+  let t='No agreement photo yet';
+  if(waiting) t='⏳ Photo saved on this phone — waiting to sync';
+  else if(s.agreement_no) t='✅ '+s.agreement_no+' · photo saved '+when;
+  else if(s.agreement_at) t='✅ Photo saved '+when+' · number pending';
+  agrStatusText(t);
+  const b=document.getElementById('det-agr-btn'); if(b) b.textContent=(s.agreement_at||waiting)?'📷 Replace Agreement Photo':'📷 Take Agreement Photo';
+}
+function agrStart(){ if(!_curDet) return; document.getElementById('det-agr-input').click(); }
+// Phone GPS, best effort, never more than 10 s. null when blocked or unavailable.
+function agrGps(){
+  return new Promise(res=>{
+    if(!navigator.geolocation) return res(null);
+    let done=false; const fin=v=>{ if(!done){ done=true; res(v); } };
+    const t=setTimeout(()=>fin(null),10000);
+    navigator.geolocation.getCurrentPosition(p=>{
+      clearTimeout(t);
+      const la=+p.coords.latitude.toFixed(6), ln=+p.coords.longitude.toFixed(6);
+      fin((la<4||la>22||ln<115||ln>128)?null:{lat:la,lng:ln});
+    },()=>{ clearTimeout(t); fin(null); },{enableHighAccuracy:true,timeout:9000,maximumAge:60000});
+  });
+}
+async function agrPick(inp){
+  if(!inp.files||!inp.files[0]||!_curDet) return;
+  const file=inp.files[0]; inp.value='';
+  const s=_curDet, id=s.id;
+  const btn=document.getElementById('det-agr-btn'); if(btn) btn.disabled=true;
+  agrStatusText('⏳ Reading photo…');
+  let blob=null;
+  try{ blob=await compress(file,1600,0.82); }catch(e){ blob=file; }
+  if(blob.size>4*1024*1024){ try{ blob=await compress(file,1200,0.7); }catch(e){} }
+  if(blob.size>4.5*1024*1024){ if(btn) btn.disabled=false; agrRender(s); toast('Photo too large — try again',3000); return; }
+  agrStatusText('⏳ Getting location…');
+  const g=await agrGps();
+  const now=Date.now();
+  const item={type:'agreement',id,key:'a_'+id+'_'+now,path:'sub_'+id+'/'+agrDay()+'_'+now+'.jpg',
+              lat:g?g.lat:null,lng:g?g.lng:null,at:new Date(now).toISOString(),by:'collect:'+_col,tries:0};
+  await photoPut(item.key,blob);
+  _queue=loadQ(); _queue.push(item); saveQ(); renderQbar();
+  if(btn) btn.disabled=false;
+  agrRender(s);
+  if(navigator.onLine){ toast('📄 Sending agreement photo…',2000); flushQ(); }
+  else toast('⚡ Agreement photo saved offline — will sync',3000);
+}
+function agrB64(blob){
+  return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=rej; r.readAsDataURL(blob); });
+}
+// Upload once (the gateway treats a repeat of the same path as done), then record it on the subscriber row.
+async function agrSend(item,blob){
+  const b64=await agrB64(blob);
+  const r=await fetch(GW_URL,{method:'POST',headers:{'Content-Type':'application/json','x-gw-token':GW_TOKEN||''},
+    body:JSON.stringify({kind:'agreement_upload',path:item.path,data_base64:b64,by:item.by})});
+  if(r.status===401){ gwHandle401(); throw new Error('HTTP 401'); }
+  if(!r.ok) throw new Error('upload HTTP '+r.status);
+  const p=await fetch(SB+'/rest/v1/subscribers?id=eq.'+item.id,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},
+    body:JSON.stringify({agreement_path:item.path,agreement_at:item.at,agreement_by:item.by,agreement_lat:item.lat,agreement_lng:item.lng,
+                         last_updated_by:item.by,last_updated_at:new Date().toISOString()})});
+  if(!p.ok) throw new Error('PATCH HTTP '+p.status);
+}
 
 // ── PAYMENT MODAL ──
 function openPay(subId){
@@ -2361,6 +2466,13 @@ async function flushQ(){
       }else if(item.type==='subUpdate'){
         const r=await fetch(SB+'/rest/v1/subscribers?id=eq.'+item.id,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(item.upd)});
         if(r.ok)item.done=true;
+      }else if(item.type==='agreement'){
+        const blob=await photoGet(item.key);
+        if(!blob){ item.done=true; toast('⚠ An agreement photo was lost from this phone — please take it again',4500); continue; }
+        await agrSend(item,blob);
+        photoDel(item.key); item.done=true;
+        const ls=_subs.find(x=>x.id===item.id); if(ls){ ls.agreement_at=item.at; }
+        if(_curDet&&_curDet.id===item.id){ try{ agrRender(_curDet); }catch(e){} }
       }else if(item.type==='photo'){
         const blob=await photoGet(item.key);
         if(!blob){item.done=true;continue;}
@@ -2375,6 +2487,9 @@ async function flushQ(){
         if(m.includes('bad_pin'))item.err='pin';
         else if(/bad_amount|bad_date|bad_months?|no_subscriber|paper_used|bad_paper|bad_method|paper_required|gcash_ref_required|bad_gcash_ref|gcash_ref_used|bank_ref_required|bad_bank_ref|bank_ref_used/.test(m))item.err='rejected:'+m.match(/bad_amount|bad_date|bad_months?|no_subscriber|paper_used|bad_paper|bad_method|paper_required|gcash_ref_required|bad_gcash_ref|gcash_ref_used|bank_ref_required|bad_bank_ref|bank_ref_used/)[0];
         else item.err='net';
+      }else if(item.type==='agreement'){
+        item.tries=(item.tries||0)+1;
+        if(item.tries>=60){ item.done=true; photoDel(item.key); toast('✗ An agreement photo could not be sent after many tries — take it again',5000); }
       }else if(item.type==='editRef'||item.type==='void'){
         const m=String(e.message||'');
         const k=(m.match(/paper_used|gcash_ref_used|bank_ref_used|bad_bank_ref|already_voided|already_handed|not_yours|bad_paper|bad_gcash_ref|same_ref|reason_required|no_payment/)||[])[0];
@@ -2643,7 +2758,7 @@ function smSearch(v){ _smQ=String(v||'').trim().toLowerCase(); renderSimpleList(
 function subView(s){
   const q=loadQ().filter(i=>!i.done&&i.id===s.id);
   const v={...s};
-  q.forEach(i=>{ if(i.type==='subUpdate'&&i.upd) Object.assign(v,i.upd); if(i.type==='photo') v._photo_local=true; });
+  q.forEach(i=>{ if(i.type==='subUpdate'&&i.upd) Object.assign(v,i.upd); if(i.type==='photo') v._photo_local=true; if(i.type==='agreement') v._agr_local=true; });
   return v;
 }
 function needsDetails(s){
