@@ -69,6 +69,13 @@
       ? `<b style="color:#15803d">✅ ${v.agreement_no ? esc(v.agreement_no) : 'On file · number not given yet'}</b> <span style="color:var(--mu,#6b7280)">${esc(fmtDate(v.agreement_at))}${who}${gps}</span>`
       : `<b style="color:#b91c1c">⚠️ No agreement photo yet</b>`;
     const btn = 'padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;';
+    // 🔢 Kasabutan No. — the number on the row, or the one the database would give next (spawn_agreement_suggest, read-only);
+    // ✎ lets the office type it, letters included (spawn_agreement_set_no, switch agreement_manual_no). Filled in by fillSuggest().
+    const noLine = `<div data-agr-noline="1" style="flex-basis:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed #bfdbfe">
+        <span style="color:var(--mu,#6b7280)">🔢 Kasabutan No.:</span>
+        <span data-agr-sugg="1">${v.agreement_no ? `<b style="color:#15803d">${esc(v.agreement_no)}</b>` : suggHtml(kind + ':' + v.id)}</span>
+        <button type="button" data-agr-no="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">✎ ${v.agreement_no ? 'Edit number' : 'Set number'}</button>
+      </div>`;
     // ✍ Signed for Spawn by … (position) — typed by the office; shown only once the columns exist in the database.
     let signed = '';
     if (repCols) {
@@ -88,8 +95,75 @@
       ${v.agreement_path ? `<button type="button" data-agr-view="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">👁 View</button>` : ''}
       <button type="button" data-agr-up="1" style="${btn}background:#1d4ed8;border:none;color:#fff">⬆ ${v.agreement_path ? 'Replace' : 'Upload'}</button>
       <span data-agr-msg="1" style="font-size:11px;color:var(--mu,#6b7280)"></span>
+      ${noLine}
       ${signed}
     </div>`;
+  }
+
+  // ── Kasabutan number: suggestion + manual set (gateway v104: spawn_agreement_suggest / spawn_agreement_set_no) ──
+  const sugg = {};   // key kind:id → last suggestion answer {code, suggested, reason, manual_on} (or {error})
+  function suggHtml(key){
+    const j = sugg[key];
+    const none = '<span style="color:#b45309">not given yet</span> ';
+    if (!j) return none + '<span style="color:var(--mu,#6b7280)">· checking the next number…</span>';
+    if (j.error) return none + `<span style="color:#b91c1c">· ${esc(j.error)}</span>`;
+    return j.suggested
+      ? none + `<span style="color:var(--mu,#6b7280)">· next would be</span> <b>${esc(j.suggested)}</b>`
+      : none + `<span style="color:var(--mu,#6b7280)">· ${esc(j.reason || 'no suggestion')}</span>`;
+  }
+  async function rpc(fn, body){
+    const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (j && j.error && /rpc not allowed/i.test(j.error)) throw new Error('needs gateway v104');
+    if (j && j.error && /Could not find the function|function .* does not exist/i.test(j.error + ' ' + (j.message || ''))) throw new Error('needs migration agreement_manual_no_20261203');
+    if (!r.ok) throw new Error((j && (j.error || j.message)) || ('rpc ' + r.status));
+    return j;
+  }
+  // After a box is drawn: ask the database what number each row without a number would get next. Rows with a number: nothing to ask.
+  function fillSuggest(container){
+    if (!container || !container.querySelectorAll) return;
+    container.querySelectorAll('.agr-row').forEach(async rowEl => {
+      const kind = rowEl.getAttribute('data-agr-kind'), id = rowEl.getAttribute('data-agr-id');
+      const v = rows[kind + ':' + id]; if (!v || v.agreement_no) return;
+      const span = rowEl.querySelector('[data-agr-sugg]'); if (!span) return;
+      const key = kind + ':' + id;
+      try { sugg[key] = await rpc('spawn_agreement_suggest', { p_kind: kind, p_id: Number(id) }); }
+      catch (e) { sugg[key] = { error: e.message || String(e) }; }
+      if (span.isConnected) span.innerHTML = suggHtml(key);
+    });
+  }
+  function noForm(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    const line = rowEl.querySelector('[data-agr-noline]'); if (!line) return;
+    const s = sugg[kind + ':' + id] || {};
+    const inp = 'padding:4px 6px;border:1px solid #bfdbfe;border-radius:6px;font-size:12px;font-family:inherit;';
+    const btn = 'padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;';
+    const hint = kind === 'sub' ? 'S-DIP-015' : 'DIP-015';
+    line.innerHTML = `<span style="color:var(--mu,#6b7280)">🔢 Kasabutan No.:</span>
+      <input data-agr-no-input="1" placeholder="${hint}" maxlength="14" value="${esc(v.agreement_no || s.suggested || '')}" style="${inp}width:130px;text-transform:uppercase;font-weight:700">
+      <span style="color:var(--mu,#6b7280);font-size:11px">letters = town (DIP · DAP · ROX · POL · SIND${kind === 'sub' ? ', with S-' : ''})${s.suggested ? ' · next free: ' + esc(s.suggested) : ''}</span>
+      <button type="button" data-agr-no-save="1" style="${btn}background:#1d4ed8;border:none;color:#fff">Save</button>
+      <button type="button" data-agr-no-cancel="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">Cancel</button>`;
+    const first = line.querySelector('[data-agr-no-input]'); if (first) { first.focus(); first.select && first.select(); }
+  }
+  async function noSave(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    const inpEl = rowEl.querySelector('[data-agr-no-input]');
+    const typed = (inpEl && inpEl.value || '').trim().toUpperCase();
+    if (!typed) { msg(rowEl, 'Type the number first, e.g. DIP-015', '#b45309'); return; }
+    if (!/^(S-)?[A-Z]{2,5}-\d{1,6}$/.test(typed)) { msg(rowEl, 'Format: LETTERS-NUMBER, e.g. ' + (kind === 'sub' ? 'S-DIP-015' : 'DIP-015'), '#b45309'); return; }
+    if (v.agreement_no && v.agreement_no !== typed && !confirm('Change the Kasabutan number ' + v.agreement_no + ' → ' + typed + '?\nThe old number is logged and the counter moves forward.')) return;
+    msg(rowEl, 'Saving…');
+    try {
+      const j = await rpc('spawn_agreement_set_no', { p_kind: kind, p_id: Number(v.id), p_no: typed, p_by: 'office' });
+      if (j && j.error) throw new Error(/agreement_manual_no is off/.test(j.error) ? 'switch agreement_manual_no is off — ask Claude chat to turn it on' : j.error);
+      v.agreement_no = j.agreement_no || typed;
+      rowEl.outerHTML = rowHtml(kind, v);          // the new number shows at once; nothing else on the row changes
+    } catch (e) { msg(rowEl, e.message || String(e), '#b91c1c'); }
+  }
+  function noCancel(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    rowEl.outerHTML = rowHtml(kind, v);
   }
 
   // ✎ Fill in / Edit → two inputs in place of the ✍ line; Save PATCHes the two columns (admin gateway: vendos / subscribers PATCH).
@@ -195,7 +269,7 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target && e.target.closest && e.target.closest('[data-agr-view],[data-agr-up],[data-agr-sign],[data-agr-sign-save],[data-agr-sign-cancel]');
+    const t = e.target && e.target.closest && e.target.closest('[data-agr-view],[data-agr-up],[data-agr-sign],[data-agr-sign-save],[data-agr-sign-cancel],[data-agr-no],[data-agr-no-save],[data-agr-no-cancel]');
     if (!t) return;
     const rowEl = t.closest('.agr-row'); if (!rowEl) return;
     const kind = rowEl.getAttribute('data-agr-kind'), id = rowEl.getAttribute('data-agr-id');
@@ -203,15 +277,19 @@
     else if (t.hasAttribute('data-agr-up')) upload(rowEl, kind, id);
     else if (t.hasAttribute('data-agr-sign')) signForm(rowEl, kind, id);
     else if (t.hasAttribute('data-agr-sign-save')) signSave(rowEl, kind, id);
-    else signCancel(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-sign-cancel')) signCancel(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-no')) noForm(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-no-save')) noSave(rowEl, kind, id);
+    else noCancel(rowEl, kind, id);
   });
-  // Enter in either ✍ input = Save
+  // Enter in a ✍ or 🔢 input = Save
   document.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
-    const t = e.target && e.target.closest && e.target.closest('[data-agr-rep-name],[data-agr-rep-pos]'); if (!t) return;
+    const t = e.target && e.target.closest && e.target.closest('[data-agr-rep-name],[data-agr-rep-pos],[data-agr-no-input]'); if (!t) return;
     const rowEl = t.closest('.agr-row'); if (!rowEl) return;
     e.preventDefault();
-    signSave(rowEl, rowEl.getAttribute('data-agr-kind'), rowEl.getAttribute('data-agr-id'));
+    const kind = rowEl.getAttribute('data-agr-kind'), id = rowEl.getAttribute('data-agr-id');
+    if (t.hasAttribute('data-agr-no-input')) noSave(rowEl, kind, id); else signSave(rowEl, kind, id);
   });
 
   // ── Vendo page ──
@@ -228,6 +306,7 @@
       if (my !== vseq) return;   // another vendo was opened meanwhile
       el.innerHTML = (Array.isArray(list) && list.length) ? list.map(v => rowHtml('vendo', v)).join('')
         : `<div style="font-size:11px;color:var(--mu)">📄 Agreement: no vendo record named “${esc(name)}” (link it first).</div>`;
+      fillSuggest(el);
     } catch (e) {
       if (my !== vseq) return;
       el.innerHTML = `<div style="font-size:11px;color:#b91c1c">📄 Agreement: ${esc(e.message || e)}</div>`;
@@ -258,6 +337,7 @@
       if (my !== sseq || !box.isConnected) return;
       box.innerHTML = (Array.isArray(list) && list[0]) ? rowHtml('sub', list[0])
         : '<div style="font-size:11px;color:#6b7280">📄 Agreement: subscriber not found.</div>';
+      fillSuggest(box);
     } catch (e) {
       if (my !== sseq || !box.isConnected) return;
       box.innerHTML = `<div style="font-size:11px;color:#b91c1c">📄 Agreement: ${esc(e.message || e)}</div>`;
