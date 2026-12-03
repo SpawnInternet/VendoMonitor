@@ -55,6 +55,9 @@
   function findSub(id){
     return readRows(extra => SB + '/rest/v1/subscribers?id=eq.' + Number(id) + '&select=id,name,area,status,' + AGR_COLS + extra + '&limit=1');
   }
+  function findVendoById(id){
+    return readRows(extra => SB + '/rest/v1/vendos?id=eq.' + Number(id) + '&select=id,sheet_name,tg_name,area,status,' + AGR_COLS + extra + '&limit=1');
+  }
 
   // One row per record. `kind` = 'vendo' | 'sub'; the row keeps its kind and id for the click handler.
   const rows = {};   // key kind:id → record
@@ -261,8 +264,12 @@
         const r = await fetch(`${SB}/rest/v1/${K.table}?id=eq.${v.id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
           body: JSON.stringify({ agreement_path: path, agreement_at: new Date(ts).toISOString(), agreement_by: 'office' }) });
         if (!r.ok) throw new Error('save ' + r.status);
-        // re-read → shows the number the database just gave
-        if (kind === 'vendo') await renderVendo(vendoName); else await renderSub(rowEl.closest('#agr-sub-box'), v.id);
+        // re-read this one row → shows the number the database just gave (works in the vendo page, the vendo card and the subscriber page)
+        const fresh = await (kind === 'vendo' ? findVendoById(v.id) : findSub(v.id));
+        if (!rowEl.isConnected) return;
+        const parent = rowEl.parentElement;
+        if (Array.isArray(fresh) && fresh[0]) { rowEl.outerHTML = rowHtml(kind, fresh[0]); fillSuggest(parent); }
+        else msg(rowEl, 'Saved ✓ (reload to see it)', '#15803d');
       } catch (e) { msg(rowEl, e.message || String(e), '#b91c1c'); }
     };
     inp.click();
@@ -354,13 +361,43 @@
     card.insertAdjacentElement('afterend', box);
     renderSub(box, subId);
   }
+  // ── Vendo card pop-up (htShowVendoProfile in dash.1.harvest.js, loaded lazily — so no wrapping; we watch the DOM).
+  //    Its Info tab draws the "📷 Vendo Photo" block (#vp-photo-file) first; the agreement box goes right under it.
+  let vpSeq = 0;
+  async function placeVpBox(){
+    const body = document.getElementById('vp-body'); if (!body) return;
+    const fileInp = body.querySelector('#vp-photo-file'); if (!fileInp) return;           // Info tab is drawn
+    const vendo = window._vpVendo; if (!vendo || !vendo.id) return;
+    const have = body.querySelector('#agr-vp-box');
+    if (have && have.getAttribute('data-agr-vendo') === String(vendo.id)) return;        // already there for this vendo
+    if (have) have.remove();
+    if (!(await switchOn())) return;
+    if (!fileInp.isConnected || body.querySelector('#agr-vp-box')) return;              // redrawn while we checked the switch
+    // the photo block = the child of #vp-body that contains the file input
+    let block = fileInp; while (block.parentElement && block.parentElement !== body) block = block.parentElement;
+    const box = document.createElement('div'); box.id = 'agr-vp-box'; box.setAttribute('data-agr-vendo', String(vendo.id)); box.style.marginBottom = '14px';
+    block.insertAdjacentElement('afterend', box);
+    const my = ++vpSeq;
+    box.innerHTML = '<div style="font-size:11px;color:#6b7280;padding:4px 0">📄 Agreement: checking…</div>';
+    try {
+      const list = await findVendoById(vendo.id);
+      if (my !== vpSeq || !box.isConnected) return;
+      box.innerHTML = (Array.isArray(list) && list[0]) ? rowHtml('vendo', list[0])
+        : '<div style="font-size:11px;color:#6b7280">📄 Agreement: vendo not found.</div>';
+      fillSuggest(box);
+    } catch (e) {
+      if (my !== vpSeq || !box.isConnected) return;
+      box.innerHTML = `<div style="font-size:11px;color:#b91c1c">📄 Agreement: ${esc(e.message || e)}</div>`;
+    }
+  }
+
   const origS = window.subDetail;
   if (typeof origS === 'function') {
     window.subDetail = function(id){ subId = id; return origS.apply(this, arguments); };
-    // The Info tab is redrawn on every tab click / edit; put the box back whenever the photo card appears.
-    const mo = new MutationObserver(() => { placeSubBox().catch(() => {}); });
-    mo.observe(document.body, { childList: true, subtree: true });
   } else {
     console.warn('[agreements] subDetail not found — subscriber box disabled');
   }
+  // The subscriber Info tab and the vendo card are redrawn on every tab click / edit; put the boxes back whenever their anchors appear.
+  const mo = new MutationObserver(() => { placeSubBox().catch(() => {}); placeVpBox().catch(() => {}); });
+  mo.observe(document.body, { childList: true, subtree: true });
 })();
