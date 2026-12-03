@@ -6,6 +6,8 @@
    Switch spawn_settings.hq_agreements (read through v_hq_switches_v1), default off → both boxes stay hidden.
    Test link while off: add ?agr=1 to the dashboard URL.
    The number is given by the database when the first photo is saved (agreement_numbers_20261202, switch agreement_numbering).
+   2026-12-03: ✍ "Signed for Spawn by" name + position, typed by the office (columns agreement_rep_name / agreement_rep_position,
+   migration agreement_signer_20261203; the line hides itself until that migration is applied).
    Hooks openVendoDetail (dash.4.map.js) and subDetail (dash.15.subcol.js) without changing them. ── */
 (function(){
   const SB = window.__SPAWN_SB || 'https://cviraqfhphhsonjmrtvu.supabase.co';
@@ -34,19 +36,24 @@
   }
 
   const AGR_COLS = 'agreement_no,agreement_path,agreement_at,agreement_by,agreement_lat,agreement_lng';
+  // 2026-12-03: who signed for Spawn + their position (migration agreement_signer_20261203). Until that migration is
+  // applied the columns do not exist → PostgREST answers 400 → read again without them and hide the ✍ line.
+  const REP_COLS = ',agreement_rep_name,agreement_rep_position';
+  let repCols = true;
   const colsErr = r => new Error(r.status === 400 ? 'agreement columns not in the database yet' : 'read ' + r.status);
-  async function findVendos(name){
-    const q = '"' + String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-    const url = SB + '/rest/v1/vendos?or=' + encodeURIComponent('(tg_name.eq.' + q + ',sheet_name.eq.' + q + ')') +
-                '&status=neq.merged&select=id,sheet_name,tg_name,area,status,' + AGR_COLS + '&order=id.asc&limit=5';
-    const r = await fetch(url, { headers: H });
+  async function readRows(urlFor){
+    let r = await fetch(urlFor(repCols ? REP_COLS : ''), { headers: H });
+    if (r.status === 400 && repCols) { repCols = false; r = await fetch(urlFor(''), { headers: H }); }
     if (!r.ok) throw colsErr(r);
     return r.json();
   }
-  async function findSub(id){
-    const r = await fetch(SB + '/rest/v1/subscribers?id=eq.' + Number(id) + '&select=id,name,area,status,' + AGR_COLS + '&limit=1', { headers: H });
-    if (!r.ok) throw colsErr(r);
-    return r.json();
+  function findVendos(name){
+    const q = '"' + String(name).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+    return readRows(extra => SB + '/rest/v1/vendos?or=' + encodeURIComponent('(tg_name.eq.' + q + ',sheet_name.eq.' + q + ')') +
+                '&status=neq.merged&select=id,sheet_name,tg_name,area,status,' + AGR_COLS + extra + '&order=id.asc&limit=5');
+  }
+  function findSub(id){
+    return readRows(extra => SB + '/rest/v1/subscribers?id=eq.' + Number(id) + '&select=id,name,area,status,' + AGR_COLS + extra + '&limit=1');
   }
 
   // One row per record. `kind` = 'vendo' | 'sub'; the row keeps its kind and id for the click handler.
@@ -62,6 +69,18 @@
       ? `<b style="color:#15803d">✅ ${v.agreement_no ? esc(v.agreement_no) : 'On file · number not given yet'}</b> <span style="color:var(--mu,#6b7280)">${esc(fmtDate(v.agreement_at))}${who}${gps}</span>`
       : `<b style="color:#b91c1c">⚠️ No agreement photo yet</b>`;
     const btn = 'padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;';
+    // ✍ Signed for Spawn by … (position) — typed by the office; shown only once the columns exist in the database.
+    let signed = '';
+    if (repCols) {
+      const hasRep = !!(v.agreement_rep_name || v.agreement_rep_position);
+      const repTxt = hasRep
+        ? `<b>${esc(v.agreement_rep_name || '—')}</b>${v.agreement_rep_position ? ' · ' + esc(v.agreement_rep_position) : ''}`
+        : '<span style="color:#b45309">not filled in yet</span>';
+      signed = `<div data-agr-signed="1" style="flex-basis:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px dashed #bfdbfe">
+        <span style="color:var(--mu,#6b7280)">✍ Signed for Spawn by:</span><span>${repTxt}</span>
+        <button type="button" data-agr-sign="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">✎ ${hasRep ? 'Edit' : 'Fill in'}</button>
+      </div>`;
+    }
     return `<div class="agr-row" data-agr-kind="${kind}" data-agr-id="${v.id}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px;margin-bottom:6px;font-size:12px">
       <span style="font-weight:700;color:#1e3a8a">📄 Agreement</span>
       <span style="color:var(--mu,#6b7280)">${name}</span>
@@ -69,7 +88,41 @@
       ${v.agreement_path ? `<button type="button" data-agr-view="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">👁 View</button>` : ''}
       <button type="button" data-agr-up="1" style="${btn}background:#1d4ed8;border:none;color:#fff">⬆ ${v.agreement_path ? 'Replace' : 'Upload'}</button>
       <span data-agr-msg="1" style="font-size:11px;color:var(--mu,#6b7280)"></span>
+      ${signed}
     </div>`;
+  }
+
+  // ✎ Fill in / Edit → two inputs in place of the ✍ line; Save PATCHes the two columns (admin gateway: vendos / subscribers PATCH).
+  function signForm(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    const line = rowEl.querySelector('[data-agr-signed]'); if (!line) return;
+    const inp = 'padding:4px 6px;border:1px solid #bfdbfe;border-radius:6px;font-size:12px;font-family:inherit;';
+    const btn = 'padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;';
+    line.innerHTML = `<span style="color:var(--mu,#6b7280)">✍ Signed for Spawn by:</span>
+      <input data-agr-rep-name="1" placeholder="Name of the representative" maxlength="80" value="${esc(v.agreement_rep_name || '')}" style="${inp}min-width:180px">
+      <input data-agr-rep-pos="1" placeholder="Position (Collector / Lineman / Office)" maxlength="60" value="${esc(v.agreement_rep_position || '')}" style="${inp}min-width:200px">
+      <button type="button" data-agr-sign-save="1" style="${btn}background:#1d4ed8;border:none;color:#fff">Save</button>
+      <button type="button" data-agr-sign-cancel="1" style="${btn}background:#fff;border:1px solid #bfdbfe;color:#1d4ed8">Cancel</button>`;
+    const first = line.querySelector('[data-agr-rep-name]'); if (first) first.focus();
+  }
+  async function signSave(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    const K = KINDS[kind];
+    const nameEl = rowEl.querySelector('[data-agr-rep-name]'), posEl = rowEl.querySelector('[data-agr-rep-pos]');
+    const rep = (nameEl && nameEl.value || '').trim(), pos = (posEl && posEl.value || '').trim();
+    if (!rep && !pos) { msg(rowEl, 'Type the name (and position) first', '#b45309'); return; }
+    msg(rowEl, 'Saving…');
+    try {
+      const r = await fetch(`${SB}/rest/v1/${K.table}?id=eq.${Number(v.id)}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ agreement_rep_name: rep || null, agreement_rep_position: pos || null }) });
+      if (!r.ok) throw new Error(r.status === 400 ? 'needs migration agreement_signer_20261203' : 'save ' + r.status);
+      v.agreement_rep_name = rep || null; v.agreement_rep_position = pos || null;
+      rowEl.outerHTML = rowHtml(kind, v);        // redraw this row only — the photo, number and the other rows stay
+    } catch (e) { msg(rowEl, e.message || String(e), '#b91c1c'); }
+  }
+  function signCancel(rowEl, kind, id){
+    const v = rows[kind + ':' + id]; if (!v) return;
+    rowEl.outerHTML = rowHtml(kind, v);
   }
   function msg(rowEl, text, color){
     const m = rowEl && rowEl.querySelector('[data-agr-msg]');
@@ -142,11 +195,23 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target && e.target.closest && e.target.closest('[data-agr-view],[data-agr-up]');
+    const t = e.target && e.target.closest && e.target.closest('[data-agr-view],[data-agr-up],[data-agr-sign],[data-agr-sign-save],[data-agr-sign-cancel]');
     if (!t) return;
     const rowEl = t.closest('.agr-row'); if (!rowEl) return;
     const kind = rowEl.getAttribute('data-agr-kind'), id = rowEl.getAttribute('data-agr-id');
-    if (t.hasAttribute('data-agr-view')) view(rowEl, kind, id); else upload(rowEl, kind, id);
+    if (t.hasAttribute('data-agr-view')) view(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-up')) upload(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-sign')) signForm(rowEl, kind, id);
+    else if (t.hasAttribute('data-agr-sign-save')) signSave(rowEl, kind, id);
+    else signCancel(rowEl, kind, id);
+  });
+  // Enter in either ✍ input = Save
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const t = e.target && e.target.closest && e.target.closest('[data-agr-rep-name],[data-agr-rep-pos]'); if (!t) return;
+    const rowEl = t.closest('.agr-row'); if (!rowEl) return;
+    e.preventDefault();
+    signSave(rowEl, rowEl.getAttribute('data-agr-kind'), rowEl.getAttribute('data-agr-id'));
   });
 
   // ── Vendo page ──
