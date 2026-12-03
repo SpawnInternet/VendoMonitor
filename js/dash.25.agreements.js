@@ -181,13 +181,14 @@
     rows[kind + ':' + v.id] = v;
     const gps = (v.agreement_lat != null && v.agreement_lng != null)
       ? ` · <a href="https://maps.google.com/?q=${Number(v.agreement_lat)},${Number(v.agreement_lng)}" target="_blank" rel="noopener" style="color:#0369a1">📍 where signed</a>` : '';
-    const who = v.agreement_by ? ' · 👤 ' + esc(v.agreement_by) : '';
+    // who uploaded: shown only when it was a collector's phone — the office's own uploads need no tag (Wendell, 2026-12-03)
+    const who = v.agreement_by && String(v.agreement_by).toLowerCase() !== 'office' ? ' · 👤 ' + esc(v.agreement_by) : '';
     const nm = kind === 'vendo' ? (v.sheet_name || v.tg_name || ('vendo ' + v.id)) : (v.name || ('subscriber ' + v.id));
     const name = esc(nm) + (kind === 'vendo' && v.status && v.status !== 'active' ? ` <span style="color:#b91c1c">(${esc(v.status)})</span>` : '');
     const pill = v.agreement_path
       ? `<span style="${UI.pillOk}">✅ ${v.agreement_no ? esc(v.agreement_no) : 'On file · number not given yet'}</span>`
       : `<span style="${UI.pillNo}">⚠️ No agreement photo yet</span>`;
-    const meta = v.agreement_path ? `<span style="color:#64748b;font-size:11.5px">${esc(fmtDate(v.agreement_at))}${who}${gps}</span>` : '';
+    const meta = v.agreement_path ? `<span style="color:#64748b;font-size:11.5px">uploaded ${esc(fmtDate(v.agreement_at))}${who}${gps}</span>` : '';
     // 🔢 Kasabutan No. — the number on the row, or the one the database would give next (spawn_agreement_suggest, read-only);
     // ✎ lets the office type it, letters included (spawn_agreement_set_no, switch agreement_manual_no). Filled in by fillSuggest().
     const noLine = `<div data-agr-noline="1" style="flex-basis:100%;${UI.line}">
@@ -405,7 +406,9 @@
           throw new Error(/bucket not allowed/i.test(t) ? 'Upload needs gateway v103' : 'upload ' + up.status);
         }
         const r = await fetch(`${SB}/rest/v1/${K.table}?id=eq.${v.id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-          body: JSON.stringify({ agreement_path: path, agreement_at: new Date(ts).toISOString(), agreement_by: 'office' }) });
+          body: JSON.stringify(Object.assign({ agreement_path: path, agreement_at: new Date(ts).toISOString(), agreement_by: 'office' },
+            // signed-on date = the upload day by default (Wendell, 2026-12-03); the office can change it in ✍. Never overwrites a date already typed.
+            (dateCol && !v.agreement_signed_on) ? { agreement_signed_on: new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) } : {})) });
         if (!r.ok) throw new Error('save ' + r.status);
         // re-read this one row → shows the number the database just gave (works in the vendo page, the vendo card and the subscriber page)
         const fresh = await (kind === 'vendo' ? findVendoById(v.id) : findSub(v.id));
