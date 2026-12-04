@@ -1062,7 +1062,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div class="confirm-sheet">
     <div class="confirm-handle"></div>
     <div class="confirm-title">📄 No agreement photo yet</div>
-    <div class="confirm-sub">This vendo has no signed <b>Kasabutan</b> on file. Take it now — your coin entries are kept, then tap Submit again.</div>
+    <div class="confirm-sub" id="agr-remind-sub">This vendo has no signed <b>Kasabutan</b> on file. Take it now — your coin entries are kept, then tap Submit again.</div>
     <div style="display:flex;gap:8px;margin-bottom:10px">
       <button class="btn" type="button" style="flex:1;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:700" onclick="agrRemindPick('agreement-file')">📷 Take Photo</button>
       <button class="btn" type="button" style="flex:1;background:#f8fafc;border:1.5px solid #cbd5e1;color:#334155;font-weight:700" onclick="agrRemindPick('agreement-file-gallery')">🖼 From Gallery</button>
@@ -1301,7 +1301,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.7';
+const APP_BUILD = 'v14.8';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2132,7 +2132,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.7';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.8';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4438,6 +4438,31 @@ async function uploadPhoto(blob, vendoName, explicitVendoId){
 // Offline: photo in IndexedDB + queue item 'agreement' + a Sync-tab row; GPS works without signal.
 const AGREEMENT_BUCKET = 'vendo-agreements';
 function _agrOn(){ return typeof hvFlag==='function' && hvFlag('harvest_agreement_photo')==='on'; }
+// ── AGREEMENT v2 (v14.8, switch harvest_agreement_v2, default off) ──
+// Wendell (2026-12-04 test): the sheet re-asked three times at Maningo 2 because the first gallery upload was still
+// in flight (GPS wait up to 12 s + upload ≈ 15 s) and nothing told the sheet; a second photo went up for nothing.
+// On: (a) one upload per vendo at a time — the sheet and the buttons wait for it; (b) GPS never holds the photo
+// more than 4 s and reuses the harvest fix already taken at this vendo; (c) the sheet also shows offline, unless this
+// phone remembers the vendo already has an agreement; (d) queue retries every 30 s and on app reopen. Off: v14.7.
+function _agrV2(){ return typeof hvFlag==='function' && hvFlag('harvest_agreement_v2')==='on'; }
+const _agrInFlight = new Set();                       // vendo_ids with a photo being shrunk / sent right now
+function _agrOnFileRemember(vid){ try{ const a=JSON.parse(localStorage.getItem('agr_onfile')||'[]'); if(a.indexOf(vid)===-1){ a.push(vid); localStorage.setItem('agr_onfile', JSON.stringify(a.slice(-2000))); } }catch(_){} }
+function _agrOnFileKnown(vid){ try{ return JSON.parse(localStorage.getItem('agr_onfile')||'[]').indexOf(vid)!==-1; }catch(_){ return false; } }
+// Fast fix: the harvest GPS already taken at this vendo (any age this open), else at most 4 s of watching.
+function _agrGPSFast(){
+  if(capturedGPS && currentItem && capturedGPS.itemId===currentItem.id && capturedGPS.lat!=null) return Promise.resolve({lat:capturedGPS.lat, lng:capturedGPS.lng, acc:capturedGPS.acc});
+  return new Promise(resolve=>{
+    if(!navigator.geolocation) return resolve(null);
+    let best=null, done=false;
+    const finish=()=>{ if(done) return; done=true; try{ navigator.geolocation.clearWatch(wid); }catch(_){} resolve(best); };
+    const wid=navigator.geolocation.watchPosition(p=>{
+      const c=p.coords;
+      if(!best || c.accuracy<best.acc) best={lat:c.latitude, lng:c.longitude, acc:Math.round(c.accuracy)};
+      if(c.accuracy<=25) finish();
+    }, err=>{ if(err && err.code===1) finish(); }, {enableHighAccuracy:true, maximumAge:120000, timeout:4000});
+    setTimeout(finish, 4000);
+  });
+}
 function _agrFmt(ts){
   try{ return new Date(ts).toLocaleDateString('en-US',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric'}); }
   catch(_){ return ''; }
@@ -4475,6 +4500,7 @@ async function agreementRefresh(){
     if(!Array.isArray(rows)){ _agrSetStatus('Could not check right now.'); return; }
     const at=rows[0] && rows[0].agreement_at, no=rows[0] && rows[0].agreement_no;
     currentItem._agreementChecked=true;
+    if(at) _agrOnFileRemember(vid);
     if(at){ currentItem._agreementAt=at; currentItem._agreementNo=no||null; _agrSetStatus(_agrOnFileText(no, at),'#15803d'); }
     else _agrSetStatus('⚠️ No agreement photo yet','#b91c1c');
   }catch(_){ _agrSetStatus('Could not check right now.'); }
@@ -4552,13 +4578,16 @@ async function onAgreementPicked(inp){
   inp.value='';
   if(!file || !currentItem || !currentItem.vendo_id) return;
   const vid=currentItem.vendo_id;
+  const v2=_agrV2();
+  if(v2 && _agrInFlight.has(vid)){ toast('⏳ A photo for this vendo is still sending — wait for the ✅',2500); return; }
   const btn=document.getElementById('agreement-btn');
   const gbtn=document.getElementById('agreement-btn-gallery');
-  btn.disabled=true; btn.textContent='Getting GPS & saving…';
+  btn.disabled=true; btn.textContent=v2?'📤 Sending…':'Getting GPS & saving…';
   if(gbtn) gbtn.disabled=true;
+  if(v2){ _agrInFlight.add(vid); _agrSetStatus('📤 Sending the photo — you can keep working, tap Submit after the ✅','#1d4ed8'); }
   try{
     const ts=Date.now();
-    const [blob, gps]=await Promise.all([_agrShrink(file), _agrGPS()]);
+    const [blob, gps]=await Promise.all([_agrShrink(file), v2?_agrGPSFast():_agrGPS()]);
     const q={type:'agreement', uid:'a_'+ts+'_'+Math.random().toString(36).slice(2,8), vendoId:vid,
              label:currentItem.sheet_name||currentItem.tg_name||'vendo', by:selectedCollector||'collector',
              ts, gps, path:null, photoKey:null};
@@ -4568,6 +4597,7 @@ async function onAgreementPicked(inp){
       catch(e){ pwLog('error','agreement upload failed — queued',{vendo:vid,error:e.message}); }
     }
     if(sent){
+      _agrOnFileRemember(vid);
       if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; currentItem._agreementSent=true; }  // re-read: picks up the new number
       toast('✅ Agreement photo sent to the office'+(gps?'':' (no GPS fix)'),3000);
     } else {
@@ -4576,11 +4606,13 @@ async function onAgreementPicked(inp){
         if(!(await savePhotoOffline(q.photoKey, blob))) throw new Error('could not save on this phone — try again');
       }
       await _agrQueuePush(q);
+      _agrOnFileRemember(vid);
       toast('⚡ Agreement photo saved on phone — uploads when connected',3500);
     }
   }catch(e){
     toast('❌ Agreement photo: '+e.message,4000);
   }finally{
+    _agrInFlight.delete(vid);
     btn.disabled=false; btn.textContent='📷 Take Photo';
     if(gbtn) gbtn.disabled=false;
     if(currentItem && currentItem.vendo_id===vid) agreementRefresh();
@@ -4594,18 +4626,30 @@ async function onAgreementPicked(inp){
 // Offline or an unanswered check → no pop-up, a dead signal never blocks a harvest. Replacing stays in the block.
 function _agrRemindOn(){ return _agrOn() && typeof hvFlag==='function' && hvFlag('harvest_agreement_remind')==='on'; }
 let _agrRemindSkipped = null;   // vendo_id the collector continued without, this open only
+let _agrRemindSubDefault = '';
 function _agrRemindNeeded(){
   if(!_agrRemindOn() || !currentItem || !currentItem.vendo_id) return false;
   if(_agrRemindSkipped === currentItem.vendo_id) return false;
   if(currentItem._agreementAt || currentItem._agreementSent) return false;
-  if(currentItem._agreementChecked !== true) return false;
   const vid=currentItem.vendo_id;
+  if(_agrV2() && _agrInFlight.has(vid)){ toast('⏳ Agreement photo still sending — wait for the ✅, then Submit',3000); return 'wait'; }
+  if(currentItem._agreementChecked !== true){
+    if(!_agrV2()) return false;                                   // v14.7: unanswered check never asks
+    if(_agrOnFileKnown(vid)) return false;                         // this phone saw it on file before
+  }
   if((offlineQueue||[]).some(q=>q.type==='agreement' && q.vendoId===vid)) return false;
   return true;
 }
 function agrRemindClose(){ const o=document.getElementById('agr-remind-overlay'); if(o) o.classList.remove('show'); }
 function agrRemindOpen(){
   const o=document.getElementById('agr-remind-overlay'); if(!o) return false;
+  const sub=document.getElementById('agr-remind-sub');
+  if(sub){
+    if(!_agrRemindSubDefault) _agrRemindSubDefault=sub.innerHTML;
+    sub.innerHTML = (currentItem && currentItem._agreementChecked!==true)
+      ? 'No signal — the office copy could not be checked. If this vendo has <b>no signed Kasabutan yet</b>, take it now; it uploads when connected. Your coin entries are kept, then tap Submit again.'
+      : _agrRemindSubDefault;
+  }
   o.classList.add('show');
   try{ pwLog('agreement-remind','asked for agreement photo before submit',{vendo_id:currentItem.vendo_id, collector:selectedCollector||null, app_build:APP_BUILD}); }catch(_){}
   return true;
@@ -4640,6 +4684,19 @@ setInterval(()=>{
     if(_syncRetryOn() && navigator.onLine && offlineQueue.length && !_flushing) flushQueue();
   }catch(_){}
 }, 120000);
+// v14.8 (harvest_agreement_v2): every 30 s while anything waits, and the moment the app comes back to the front.
+setInterval(()=>{
+  try{
+    if(_agrV2() && _syncRetryOn() && navigator.onLine && offlineQueue.length && !_flushing) flushQueue();
+  }catch(_){}
+}, 30000);
+document.addEventListener('visibilitychange', ()=>{
+  try{
+    if(document.visibilityState==='visible' && _agrV2() && _syncRetryOn() && navigator.onLine && offlineQueue.length && !_flushing){
+      clearTimeout(window._flushTimer); window._flushTimer=setTimeout(()=>flushQueue(), 500);
+    }
+  }catch(_){}
+});
 
 // ── COIN CALCULATOR (optional helper for Coins Total) ─────────────
 let _calcExpr = '';
@@ -4974,7 +5031,7 @@ async function submitHarvest(){
     }
   }
   // v14.6: agreement reminder (switch harvest_agreement_remind) — coins stay on the form, Submit is tapped again after.
-  try{ if(_agrRemindNeeded() && agrRemindOpen()) return; }catch(_){}
+  try{ const _rn=_agrRemindNeeded(); if(_rn==='wait') return; if(_rn && agrRemindOpen()) return; }catch(_){}
   // ── V4 GPS GATE + IDENTITY GUARD (before anything is disabled or built) ──
   // No override, by decision. Coin entries stay on screen while the collector fixes it.
   let _v4Verdict = { ok: true, flag: null, distM: null, msg: null };
