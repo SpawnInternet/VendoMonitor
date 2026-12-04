@@ -929,8 +929,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <div style="background:#eff6ff;border-left:3px solid #2563eb;border-radius:0 6px 6px 0;padding:6px 10px;margin-bottom:8px;font-size:11px;color:#1e3a8a;line-height:1.5;">
           Lay the <b>signed agreement</b> flat with the <b>ID clipped on it</b>. Fill the whole photo, no glare, every word readable. Office copy only.
         </div>
+        <!-- v14.5: two ways in — camera (capture) or an existing photo from the gallery. Same handler, same queue. -->
         <input type="file" id="agreement-file" accept="image/*" capture="environment" style="display:none" onchange="onAgreementPicked(this)">
-        <button class="btn" id="agreement-btn" onclick="document.getElementById('agreement-file').click()" style="width:100%;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:700">📄 Take Agreement Photo</button>
+        <input type="file" id="agreement-file-gallery" accept="image/*" style="display:none" onchange="onAgreementPicked(this)">
+        <div style="display:flex;gap:8px">
+          <button class="btn" id="agreement-btn" onclick="document.getElementById('agreement-file').click()" style="flex:1;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:700">📷 Take Photo</button>
+          <button class="btn" id="agreement-btn-gallery" onclick="document.getElementById('agreement-file-gallery').click()" style="flex:1;background:#f8fafc;border:1.5px solid #cbd5e1;color:#334155;font-weight:700">🖼 From Gallery</button>
+        </div>
       </div>
       <!-- Pull Out — sends a job order to the dispatch board -->
       <div style="margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb">
@@ -1282,7 +1287,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.4';
+const APP_BUILD = 'v14.5';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2113,7 +2118,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.4';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.5';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4533,7 +4538,9 @@ async function onAgreementPicked(inp){
   if(!file || !currentItem || !currentItem.vendo_id) return;
   const vid=currentItem.vendo_id;
   const btn=document.getElementById('agreement-btn');
+  const gbtn=document.getElementById('agreement-btn-gallery');
   btn.disabled=true; btn.textContent='Getting GPS & saving…';
+  if(gbtn) gbtn.disabled=true;
   try{
     const ts=Date.now();
     const [blob, gps]=await Promise.all([_agrShrink(file), _agrGPS()]);
@@ -4559,7 +4566,8 @@ async function onAgreementPicked(inp){
   }catch(e){
     toast('❌ Agreement photo: '+e.message,4000);
   }finally{
-    btn.disabled=false; btn.textContent='📄 Take Agreement Photo';
+    btn.disabled=false; btn.textContent='📷 Take Photo';
+    if(gbtn) gbtn.disabled=false;
     if(currentItem && currentItem.vendo_id===vid) agreementRefresh();
   }
 }
