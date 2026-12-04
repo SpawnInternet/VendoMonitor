@@ -1056,6 +1056,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     </div>
   </div>
 </div>
+<!-- v14.6: agreement reminder before submit (switch harvest_agreement_remind, default off). Shown once per vendo open,
+     only when the server said "no agreement photo yet" and nothing is waiting on the phone. -->
+<div class="confirm-overlay" id="agr-remind-overlay">
+  <div class="confirm-sheet">
+    <div class="confirm-handle"></div>
+    <div class="confirm-title">📄 No agreement photo yet</div>
+    <div class="confirm-sub">This vendo has no signed <b>Kasabutan</b> on file. Take it now — your coin entries are kept, then tap Submit again.</div>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <button class="btn" type="button" style="flex:1;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:700" onclick="agrRemindPick('agreement-file')">📷 Take Photo</button>
+      <button class="btn" type="button" style="flex:1;background:#f8fafc;border:1.5px solid #cbd5e1;color:#334155;font-weight:700" onclick="agrRemindPick('agreement-file-gallery')">🖼 From Gallery</button>
+    </div>
+    <button class="btn btn-gray" type="button" style="width:100%" onclick="agrRemindSkip()">Continue without — submit harvest</button>
+  </div>
+</div>
 <!-- V4: floating vendo search — find any vendo and jump to its card -->
 <button class="v4-fab" id="v4-fab" type="button" onclick="v4SearchOpen()" aria-label="Search vendo">🔍</button>
 <div class="confirm-overlay" id="v4-srch-overlay" onclick="if(event.target===this)v4SearchClose()">
@@ -1287,7 +1301,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.5';
+const APP_BUILD = 'v14.6';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2118,7 +2132,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.5';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.6';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4460,6 +4474,7 @@ async function agreementRefresh(){
     if(!currentItem || currentItem.vendo_id!==vid) return;   // collector already moved to another vendo
     if(!Array.isArray(rows)){ _agrSetStatus('Could not check right now.'); return; }
     const at=rows[0] && rows[0].agreement_at, no=rows[0] && rows[0].agreement_no;
+    currentItem._agreementChecked=true;
     if(at){ currentItem._agreementAt=at; currentItem._agreementNo=no||null; _agrSetStatus(_agrOnFileText(no, at),'#15803d'); }
     else _agrSetStatus('⚠️ No agreement photo yet','#b91c1c');
   }catch(_){ _agrSetStatus('Could not check right now.'); }
@@ -4553,7 +4568,7 @@ async function onAgreementPicked(inp){
       catch(e){ pwLog('error','agreement upload failed — queued',{vendo:vid,error:e.message}); }
     }
     if(sent){
-      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; }  // re-read: picks up the new number
+      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; currentItem._agreementSent=true; }  // re-read: picks up the new number
       toast('✅ Agreement photo sent to the office'+(gps?'':' (no GPS fix)'),3000);
     } else {
       if(!q.path){
@@ -4570,6 +4585,37 @@ async function onAgreementPicked(inp){
     if(gbtn) gbtn.disabled=false;
     if(currentItem && currentItem.vendo_id===vid) agreementRefresh();
   }
+}
+// ── AGREEMENT REMINDER before submit (v14.6, switch harvest_agreement_remind, default off) ──
+// Wendell (2026-12-04): "a pop up before the submission of harvest so the collector remembers to upload the agreement or
+// take a photo — but once an agreement is uploaded it should not be repeated again unless it changed."
+// Shows only when: switch on, agreement block on, the server answered "no photo yet" this open, nothing queued on the
+// phone, nothing sent this open, and the collector has not already chosen "continue without" for this vendo.
+// Offline or an unanswered check → no pop-up, a dead signal never blocks a harvest. Replacing stays in the block.
+function _agrRemindOn(){ return _agrOn() && typeof hvFlag==='function' && hvFlag('harvest_agreement_remind')==='on'; }
+let _agrRemindSkipped = null;   // vendo_id the collector continued without, this open only
+function _agrRemindNeeded(){
+  if(!_agrRemindOn() || !currentItem || !currentItem.vendo_id) return false;
+  if(_agrRemindSkipped === currentItem.vendo_id) return false;
+  if(currentItem._agreementAt || currentItem._agreementSent) return false;
+  if(currentItem._agreementChecked !== true) return false;
+  const vid=currentItem.vendo_id;
+  if((offlineQueue||[]).some(q=>q.type==='agreement' && q.vendoId===vid)) return false;
+  return true;
+}
+function agrRemindClose(){ const o=document.getElementById('agr-remind-overlay'); if(o) o.classList.remove('show'); }
+function agrRemindOpen(){
+  const o=document.getElementById('agr-remind-overlay'); if(!o) return false;
+  o.classList.add('show');
+  try{ pwLog('agreement-remind','asked for agreement photo before submit',{vendo_id:currentItem.vendo_id, collector:selectedCollector||null, app_build:APP_BUILD}); }catch(_){}
+  return true;
+}
+function agrRemindPick(id){ agrRemindClose(); const i=document.getElementById(id); if(i) i.click(); }
+function agrRemindSkip(){
+  if(currentItem) _agrRemindSkipped = currentItem.vendo_id;
+  try{ pwLog('agreement-remind','continued without agreement photo',{vendo_id:currentItem&&currentItem.vendo_id, collector:selectedCollector||null, app_build:APP_BUILD}); }catch(_){}
+  agrRemindClose();
+  submitHarvest();
 }
 // ── SYNC NOW + RETRY (v14.2, switch harvest_sync_retry, default off) ──
 // Before: the queue was sent only when the phone reported "back online" or the app opened, so a weak signal
@@ -4922,6 +4968,8 @@ async function submitHarvest(){
       _dupConfirmed = true;
     }
   }
+  // v14.6: agreement reminder (switch harvest_agreement_remind) — coins stay on the form, Submit is tapped again after.
+  try{ if(_agrRemindNeeded() && agrRemindOpen()) return; }catch(_){}
   // ── V4 GPS GATE + IDENTITY GUARD (before anything is disabled or built) ──
   // No override, by decision. Coin entries stay on screen while the collector fixes it.
   let _v4Verdict = { ok: true, flag: null, distM: null, msg: null };
