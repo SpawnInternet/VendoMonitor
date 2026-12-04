@@ -1301,7 +1301,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.6';
+const APP_BUILD = 'v14.7';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2132,7 +2132,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.6';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.7';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4623,6 +4623,11 @@ function agrRemindSkip(){
 // and a retry every 2 minutes while anything waits and the phone says it is online. flushQueue's own
 // re-entry guard stops two sends at once.
 function _syncRetryOn(){ return typeof hvFlag==='function' && hvFlag('harvest_sync_retry')==='on'; }
+// ── HIDE VOIDED / TEST HARVESTS (v14.7, switch harvest_hide_voided, default off) ──
+// Wendell (2026-12-04): "why is the 750 still in Rendell's account? it is just a test". The office already skips rows
+// with is_test = true or status = 'duplicate'; the phone's Home, History, EOD and receipt reads filtered by collector
+// name only, so a voided row still showed. On: those five reads add the same two conditions. Off: exactly as before.
+function _hvVoidFilter(){ return (typeof hvFlag==='function' && hvFlag('harvest_hide_voided')==='on') ? '&is_test=eq.false&status=neq.duplicate' : ''; }
 async function syncNowTap(){
   if(!navigator.onLine){ toast('📵 No signal — will sync when connected',3000); return; }
   if(!offlineQueue.length){ toast('✅ Nothing waiting',2000); return; }
@@ -5886,7 +5891,7 @@ const HIST_LIMIT = 120;   // a collector never scrolls past ~4 months of their o
 function _histKey(){ return 'hist_cache_'+(selectedCollector||''); }
 async function _fetchHistory(){
   const r=await fetch(
-    `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(selectedCollector)}&select=id,harvest_date,vendo_name,sheet_name,area,route_code,coins_total,coins_free_time,coins_free_coins,coins_old,coins_saloy,net_collectible,spawn_share,collector_note,harvested_at&order=harvest_date.desc,harvested_at.desc&limit=${HIST_LIMIT}`,
+    `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(selectedCollector)}${_hvVoidFilter()}&select=id,harvest_date,vendo_name,sheet_name,area,route_code,coins_total,coins_free_time,coins_free_coins,coins_old,coins_saloy,net_collectible,spawn_share,collector_note,harvested_at&order=harvest_date.desc,harvested_at.desc&limit=${HIST_LIMIT}`,
     {headers:HDR}
   );
   const d=await r.json();
@@ -6117,7 +6122,7 @@ async function _refreshHomeLater(collectorName, today, cacheKey){
   _homeRefreshing = true;
   try{
     const r = await fetch(
-      `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collectorName)}&harvest_date=eq.${today}`+
+      `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collectorName)}${_hvVoidFilter()}&harvest_date=eq.${today}`+
       `&select=vendo_id,sheet_name,tg_name,vendo_name,spawn_share,coins_total,harvested_at`+
       `&order=harvested_at.desc`, {headers:HDR});
     const d = await r.json();
@@ -6205,7 +6210,7 @@ async function loadHomeStats(){
       // select= only the 7 fields this screen renders. Without it PostgREST returns all
       // 37 columns of `harvests` — including notes, admin_notes, photo_url, recon_gap.
       const rToday = await fetch(
-        `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collectorName)}&harvest_date=eq.${today}`+
+        `${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collectorName)}${_hvVoidFilter()}&harvest_date=eq.${today}`+
         `&select=vendo_id,sheet_name,tg_name,vendo_name,spawn_share,coins_total,harvested_at`+
         `&order=harvested_at.desc`,
         {headers:HDR}
@@ -6789,7 +6794,7 @@ async function renderEod(){
   let harvests = [], packs = [], expenses = [];
   console.log('[EOD] Fetching for collector:', collector, 'today:', today);
   try {
-    const hResp = await fetch(`${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collector)}&harvest_date=eq.${today}&select=id,vendo_name,sheet_name,area,coins_total,net_collectible,spawn_share,harvested_at`,{headers:HDR});
+    const hResp = await fetch(`${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collector)}${_hvVoidFilter()}&harvest_date=eq.${today}&select=id,vendo_name,sheet_name,area,coins_total,net_collectible,spawn_share,harvested_at`,{headers:HDR});
     const hData = await hResp.json();
     console.log('[EOD] Harvest response:', hData);
     harvests = Array.isArray(hData) ? hData : [];
@@ -6898,7 +6903,7 @@ async function generateEodReceipt(){
   let harvests=[], packs=[], expenses=[];
   try {
     const [hR,pR,eR] = await Promise.all([
-      fetch(`${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collector)}&harvest_date=eq.${today}&select=id,vendo_name,sheet_name,area,coins_total,spawn_share,harvested_at`,{headers:HDR}),
+      fetch(`${SB}/rest/v1/harvests?collector=eq.${encodeURIComponent(collector)}${_hvVoidFilter()}&harvest_date=eq.${today}&select=id,vendo_name,sheet_name,area,coins_total,spawn_share,harvested_at`,{headers:HDR}),
       fetch(`${SB}/rest/v1/harvest_pack_items?collector=eq.${encodeURIComponent(collector)}&harvest_date=eq.${today}&select=harvest_id,pack_type,amount`,{headers:HDR}),
       fetch(`${SB}/rest/v1/collector_expenses?collector=eq.${encodeURIComponent(collector)}&expense_date=eq.${today}&select=category,description,amount`,{headers:HDR})
     ]);
