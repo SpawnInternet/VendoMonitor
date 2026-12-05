@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <link rel="preconnect" href="https://cviraqfhphhsonjmrtvu.supabase.co" crossorigin>
-<link rel="preload" href="js/dash.4.map.js?v=ui-1206a" as="script">
+<link rel="preload" href="js/dash.4.map.js?v=sj1206a" as="script">
 <script defer src="js/vendor/chart.umd.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';s.defer=true;document.head.appendChild(s);"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -32,12 +32,36 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .nav-bar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:5px 3px;border:none;border-bottom:3px solid transparent;background:transparent;cursor:pointer;flex:1;font-family:inherit;transition:background .12s;position:relative;min-width:0}
 .nav-bar button .ni{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:6px}
 .nav-bar button .nl{font-size:8px;font-weight:600;color:#6b7394;text-transform:uppercase;letter-spacing:.03em;text-align:center;line-height:1.2;white-space:nowrap}
+.nav-bar button.sub{display:none!important}
 .nav-bar button.active{border-bottom-color:#025AC6;background:#eef2fb}
 .nav-grp{display:flex;align-items:stretch;flex:1;position:relative;padding-top:9px;border-right:1.5px solid #e8eeff}.nav-grp:last-child{border-right:0}
 .nav-gl{position:absolute;top:1px;left:0;right:0;text-align:center;font-size:7px;font-weight:800;color:#9aa3bd;text-transform:uppercase;letter-spacing:.1em;pointer-events:none}
 @media (max-width:1560px){.nav-bar .dt-box{display:none}}   /* 2026-11-13: on narrower screens the date box gives its room to the tabs */
 .nav-bar button.active .nl{color:#025AC6}
 .nav-bar button:hover:not(.active){background:#f5f8ff;border-bottom-color:#c7d9f5}
+
+/* ── BRAND NAV (2026-11-19): Spawn palette — yellow #F5A623 · green #0E8A5F · blue #1B6BE0 · indigo #3B2DB5 · magenta #B3188C · red #D81E2C ── */
+.nav-bar{background:#fff;border-bottom:0;box-shadow:0 1px 0 #e6ebf5;gap:0;padding:0 8px}
+.nav-bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:linear-gradient(90deg,#F5A623,#0E8A5F,#1B6BE0,#3B2DB5,#B3188C,#D81E2C)}
+.nav-grp{flex:0 0 auto;padding:14px 6px 4px;margin:0 2px;border-right:0}
+.nav-grp::before{content:"";position:absolute;left:0;top:18px;bottom:10px;width:1px;background:#e9edf6}
+.nav-grp:first-of-type::before{display:none}
+.nav-gl{top:4px;font-size:7.5px;letter-spacing:.14em;color:#8a93ad}
+.nav-bar button{flex:0 0 auto;min-width:78px;padding:4px 8px 6px;margin:0 1px;border-radius:12px 12px 0 0;border-bottom:3px solid transparent;transition:background .15s,transform .15s}
+.nav-bar button .ni{width:34px;height:34px;border-radius:11px;background:var(--tint,#f3f5fa);color:var(--c,#334155);transition:transform .15s,box-shadow .15s}
+.nav-bar button .ni svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.nav-bar button .nl{font-size:9px;font-weight:700;color:#5b6480;letter-spacing:.06em;margin-top:1px}
+.nav-bar button.active{background:linear-gradient(180deg,rgba(255,255,255,0),var(--tint,#eef2fb));border-bottom-color:var(--c,#025AC6)}
+.nav-bar button.active .ni{background:var(--c,#025AC6);color:#fff;box-shadow:0 6px 14px -6px var(--c,#025AC6)}
+.nav-bar button.active .nl{color:var(--c,#025AC6)}
+.nav-bar button:hover:not(.active){background:var(--tint,#f5f8ff);border-bottom-color:transparent}
+.nav-bar button:hover:not(.active) .ni{transform:translateY(-1px)}
+.nbadge,.nav-bar button [id$="-badge"],.nav-bar button [id$="-badge2"]{top:6px;right:8px;font-size:8px;line-height:14px;min-width:16px;padding:0 4px;border-radius:999px;box-shadow:0 0 0 2px #fff}
+.nav-bar .dt-box{margin-left:auto}
+@media (max-width:1500px){#nav-ticker{display:none!important}}
+#subnav{padding:7px 14px;gap:6px;background:#fbfcfe;border-bottom:1px solid #e9edf6}
+#subnav .subnav-btn{border-radius:999px;font-weight:700;font-size:12px;padding:5px 13px;border:1px solid #dfe5f1;background:#fff;color:#3b4461}
+#subnav .subnav-btn.on{background:linear-gradient(135deg,#1B6BE0,#3B2DB5);border-color:transparent;color:#fff;box-shadow:0 4px 10px -4px #3B2DB5}
 .nbadge{position:absolute;top:3px;right:4px;font-size:7px;font-weight:700;padding:1px 3px;border-radius:5px;min-width:12px;text-align:center;line-height:1.4}
 .nbadge.r{background:#dc2626;color:#fff}
 .nbadge.am{background:#d97706;color:#fff}
@@ -173,6 +197,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 .rc-chip{padding:4px 12px;border-radius:20px;background:#eef2ff;color:#1e3cb8;font-size:11px;font-weight:700;display:flex;align-items:center;gap:4px;}
 </style>
 <link rel="stylesheet" href="css/polish.css?v=pl1031c">
+<style>.vi-kc-sel{padding:6px 6px;border:1.5px solid #e5e7eb;border-radius:7px;font-size:12px;font-weight:800;font-family:inherit;width:104px;background:#fff;}</style>
 </head>
 <body>
 
@@ -196,14 +221,63 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 .sl-error{background:#fef2f2;color:#dc2626;border:1px solid #fca5a5;border-radius:7px;padding:9px 12px;font-size:12px;font-weight:600;margin-top:10px;display:none;text-align:center;}
 .sl-error.show{display:block;}
 .sl-footer{text-align:center;font-size:10px;color:#9ca3af;margin-top:18px;}
+/* SPAWN INTERNET OS sign-in (same design as the SPAWN Finance login) */
+@font-face{font-family:'Jakarta';src:url(fonts/jakarta-500.woff2) format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:'Jakarta';src:url(fonts/jakarta-600.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:'Jakarta';src:url(fonts/jakarta-700.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Jakarta';src:url(fonts/jakarta-800.woff2) format('woff2');font-weight:800;font-display:swap}
+#spawn-login-screen{font-family:'Jakarta',system-ui,-apple-system,'Segoe UI',sans-serif;overflow:hidden;gap:64px;padding:24px 40px;
+  background:radial-gradient(620px 460px at 8% 12%,rgba(255,183,37,.30),transparent 60%),radial-gradient(640px 520px at 96% 92%,rgba(192,17,118,.42),transparent 60%),
+    radial-gradient(520px 420px at 92% 6%,rgba(2,136,103,.26),transparent 60%),linear-gradient(135deg,#0B1A4F 0%,#0D3BA8 48%,#311A8E 78%,#5E1478 100%)}
+#spawn-login-screen *{font-family:inherit}
+#spawn-login-screen::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(255,255,255,.16) 1.2px,transparent 1.2px);background-size:22px 22px;
+  -webkit-mask:radial-gradient(ellipse at 50% 50%,transparent 30%,#000 80%);mask:radial-gradient(ellipse at 50% 50%,transparent 30%,#000 80%)}
+#spawn-login-screen::after{content:"";position:absolute;width:620px;height:620px;left:-170px;bottom:-230px;border-radius:50%;background:url(spawn-brand-512.png) center/cover no-repeat;opacity:.07;pointer-events:none}
+.sl-brand{position:relative;z-index:1;color:#fff;max-width:520px;flex:1 1 0}
+.sl-brand .gl{width:min(26vw,48vh,400px);height:min(26vw,48vh,400px);border-radius:50%;padding:12px;background:conic-gradient(#FFB725,#028867,#025AC6,#311A8E,#C01176,#DF1A35,#FFB725);box-shadow:0 14px 32px -10px rgba(0,0,0,.5)}
+.sl-brand .gl img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;background:#fff}
+.sl-brand h1{margin:26px 0 0;font-weight:800;font-size:46px;line-height:1.02;letter-spacing:-.03em}
+.sl-brand .os{margin-top:6px;font-weight:600;font-size:15px;letter-spacing:.32em;text-transform:uppercase;color:rgba(255,255,255,.75)}
+.sl-brand p{margin:12px 0 0;font-weight:500;font-size:17px;color:rgba(255,255,255,.85);line-height:1.5}
+.sl-brand i{display:block;width:240px;height:6px;border-radius:3px;margin-top:26px;background:linear-gradient(90deg,#FFB725,#028867,#025AC6,#311A8E,#C01176,#DF1A35)}
+#spawn-login-screen .sl-card{position:relative;z-index:1;overflow:hidden;width:min(420px,92vw);border-radius:28px;padding:34px 32px 24px;box-shadow:0 40px 80px -30px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.6)}
+#spawn-login-screen .sl-card::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:linear-gradient(90deg,#FFB725,#028867,#025AC6,#311A8E,#C01176,#DF1A35)}
+#spawn-login-screen .sl-logo{margin-bottom:22px}
+.sl-kicker{font-weight:800;font-size:12px;letter-spacing:.14em;color:#5d6b86;text-transform:uppercase}
+#spawn-login-screen .sl-logo-title{font-weight:800;font-size:34px;color:#0B1A4F;letter-spacing:-.02em;margin-top:4px}
+#spawn-login-screen .sl-logo-sub{font-weight:500;font-size:13.5px;color:#6b7590;margin-top:4px}
+#spawn-login-screen .sl-field label{font-weight:800;font-size:11.5px;color:#4a5468;letter-spacing:.08em}
+#spawn-login-screen .sl-field input{height:50px;border-radius:14px;border:1.5px solid #e2e7f1;background:#f6f8fc;font-weight:600;font-size:16px;color:#0B1A4F;padding:0 16px}
+#spawn-login-screen .sl-field input:focus{background:#fff;border-color:#025AC6;box-shadow:0 0 0 4px rgba(2,90,198,.14)}
+#spawn-login-screen .sl-btn{height:52px;border-radius:14px;font-weight:800;font-size:16px;background:linear-gradient(110deg,#025AC6,#311A8E);box-shadow:0 12px 24px -12px rgba(2,90,198,.9);margin-top:8px}
+#spawn-login-screen .sl-btn:hover{filter:brightness(1.08)}
+#spawn-login-screen .sl-btn:active{transform:scale(.99)}
+#spawn-login-screen .sl-error{border-radius:12px}
+#spawn-login-screen .sl-footer{font-size:12px;color:#8a93a8}
+#sl-pending-view .sl-logo-icon{font-size:44px}
+#sl-pending-view #sl-device-info,#sl-pending-view #sl-device-info+div{color:#4a5468 !important}
+#sl-pending-view>div[style*="rgba(255,255,255,.1)"]{background:#f1f5fd !important;color:#4a5468 !important}
+#sl-pending-view #sl-pending-status{color:#8a5a00 !important}
+@media (max-width:900px){
+  #spawn-login-screen{flex-direction:column;gap:18px;padding:20px 14px;justify-content:center}
+  .sl-brand{flex:0 0 auto;display:flex;align-items:center;gap:14px;max-width:none}
+  .sl-brand{flex-direction:column;text-align:center;gap:10px}
+  .sl-brand .gl{width:150px;height:150px;padding:7px;flex:0 0 auto}
+  .sl-brand h1{margin:0;font-size:26px}.sl-brand .os{font-size:11px;letter-spacing:.28em;margin-top:4px}
+  .sl-brand p,.sl-brand i{display:none}
+  #spawn-login-screen .sl-card{padding:28px 22px 20px}
+  #spawn-login-screen .sl-logo-title{font-size:28px}
+}
 </style>
 <div id="spawn-login-screen">
+  <div class="sl-brand"><div class="gl"><img src="spawn-brand-512.png" alt="Spawn"></div>
+    <div><h1>SPAWN INTERNET</h1><div class="os">Operating System</div><p>Admin access</p><i></i></div></div>
   <!-- Login view -->
   <div class="sl-card" id="sl-login-view">
     <div class="sl-logo">
-      <div class="sl-logo-icon">🌐</div>
-      <div class="sl-logo-title">Spawn Internetan</div>
-      <div class="sl-logo-sub">Vendo Monitor — Admin Access</div>
+      <div class="sl-kicker">Sign in</div>
+      <div class="sl-logo-title">Welcome back</div>
+      <div class="sl-logo-sub">Admin access</div>
     </div>
     <div class="sl-field">
       <label>Username</label>
@@ -233,8 +307,12 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     <div class="sl-footer" id="sl-device-id-display"></div>
   </div>
 </div>
+<script>
+/* One-time sign-out so every device sees the new SPAWN INTERNET OS login (bump the value to force it again). */
+try { if (localStorage.getItem('sl_login_v') !== '2') { localStorage.removeItem('spawn_admin_auth'); localStorage.setItem('sl_login_v', '2'); } } catch (e) {}
+</script>
 <script defer src="js/dash.5.fmt.js?v=split123"></script>
-<script defer src="js/dash.0.core.js?v=ui-1020b"></script>
+<script defer src="js/dash.0.core.js?v=vp1126f"></script>
 
 <!-- GLOBAL FLOATING BACK BUTTON -->
 <style>
@@ -276,7 +354,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
   </div>
   <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
     <div style="position:relative">
-      <input type="text" id="global-search" placeholder="🔍 Search vendo name..."
+      <input type="text" id="global-search" placeholder="🔍 Search vendo or subscriber..."
         style="padding:6px 12px;border-radius:7px;border:2px solid rgba(255,255,255,.5);background:white;color:#1a1d2e;font-size:12px;outline:none;width:210px;font-weight:500;"
         oninput="globalSearch(this.value)" onfocus="showSearchDrop()" onblur="setTimeout(hideSearchDrop,200)">
       <div id="search-drop" style="display:none;position:absolute;top:36px;right:0;background:white;border:1px solid var(--bd);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.2);width:320px;max-height:350px;overflow-y:auto;z-index:100;"></div>
@@ -300,110 +378,139 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 <div class="nav-bar">
   <!-- 2026-11-13: tabs grouped (Money · Vendos · Subscribers); every button, onclick and data-panel unchanged -->
   <div class="nav-grp"><span class="nav-gl">Money</span>
-    <button class="active" onclick="showP('dash',this)" data-panel="dash">
-      <div class="ni" style="background:#dbeafe">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="8" height="8" rx="2" fill="#1565c0"/><rect x="13" y="3" width="8" height="8" rx="2" fill="#1565c0" opacity=".4"/><rect x="3" y="13" width="8" height="8" rx="2" fill="#1565c0" opacity=".4"/><rect x="13" y="13" width="8" height="8" rx="2" fill="#1565c0"/></svg>
-      </div>
+    <button style="--c:#1B6BE0;--tint:#e8f0fd" class="active" onclick="showP('dash',this)" data-panel="dash">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg></div>
       <span class="nl">Dashboard</span>
     </button>
-    <button data-panel="harvest" onclick="showP('harvest',this)">
-      <div class="ni" style="background:#d1fae5">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3 C8 3 4 7 4 12 C4 16 8 20 12 20 C16 20 20 16 20 12" stroke="#16a34a" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M12 3 C14 6 18 6 20 3" stroke="#16a34a" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M12 8 L12 16 M9 13 L12 16 L15 13" stroke="#16a34a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-      </div>
+    <button style="--c:#0E8A5F;--tint:#e6f4ee" data-panel="harvest" onclick="showP('harvest',this)">
+      <div class="ni"><svg viewBox="0 0 24 24"><path d="M12 21V12"/><path d="M12 12c-4 0-7-3-7-7 4 0 7 3 7 7z"/><path d="M12 12c4 0 7-3 7-7-4 0-7 3-7 7z"/><path d="M5 21h14"/></svg></div>
       <span class="nl">Harvest</span>
     </button>
-    <button onclick="showP('analytics',this)" data-panel="analytics">
-      <div class="ni" style="background:#fef9c3">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="14" width="4" height="7" rx="1" fill="#ca8a04"/><rect x="9" y="9" width="4" height="12" rx="1" fill="#ca8a04" opacity=".6"/><rect x="15" y="4" width="4" height="17" rx="1" fill="#ca8a04"/><path d="M3 12 L9 8 L15 5 L21 3" stroke="#ca8a04" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>
-      </div>
+        <button style="--c:#F5A623;--tint:#fff4e0" onclick="showP('reports',this);reportsInit()" data-panel="reports" data-hub="reports">
+      <div class="ni"><svg viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg></div>
+      <span class="nl">Reports</span>
+    </button>
+<button style="--c:#CA8A04;--tint:#fef9c3" onclick="showP('analytics',this)" data-panel="analytics">
+      <div class="ni"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 17l5-6 4 3 5-8"/><circle cx="19" cy="6" r="1.5"/></svg></div>
       <span class="nl">Analytics</span>
     </button>
-    <button onclick="showP('reports',this);reportsInit()" data-panel="reports">
+    <button class="sub" onclick="showP('reports',this);reportsInit()" data-panel="reports">
       <div class="ni" style="background:#e8f0ff">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="2" width="16" height="20" rx="2" stroke="#025AC6" stroke-width="2" fill="none"/><path d="M8 7h8M8 11h8" stroke="#025AC6" stroke-width="1.5" stroke-linecap="round"/><rect x="8" y="14.5" width="2.5" height="4" fill="#025AC6"/><rect x="12" y="15.5" width="2.5" height="3" fill="#FFB725"/><rect x="16" y="13" width="0" height="0" fill="none"/></svg>
       </div>
       <span class="nl">Reports</span>
     </button>
-    <button onclick="showP('spawnfinance',this)" data-panel="spawnfinance">
-      <div class="ni" style="background:#ecfdf5">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="6" width="18" height="12" rx="2" stroke="#028867" stroke-width="2"/><circle cx="12" cy="12" r="2.5" stroke="#028867" stroke-width="2"/></svg>
-      </div>
-      <span class="nl" style="color:#028867">Finance</span>
+    <button style="--c:#0E8A5F;--tint:#e6f4ee" onclick="showP('spawnfinance',this)" data-panel="spawnfinance">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/></svg></div>
+      <span class="nl">Finance</span>
     </button>
   </div>
   <div class="nav-grp"><span class="nav-gl">Vendos</span>
-    <button onclick="showP('vendos',this)" data-panel="vendos">
+    <button onclick="showP('vendos',this)" data-panel="vendos" data-hub="vendos" style="--c:#1B6BE0;--tint:#e8f0fd;position:relative">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M8 8h8M8 12h5"/></svg></div>
+      <span class="nl">Vendos</span>
+      <span id="hub-vendos-badge" style="display:none;position:absolute;top:2px;right:6px;min-width:16px;padding:0 4px;border-radius:999px;background:#dc2626;color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center"></span>
+    </button>
+    <!-- 🆕 New installs top-bar button (2026-12-05; js/dash.26.installgaps.js shows it only while hq_install_gaps = on) -->
+    <button id="nav-newinstalls" onclick="showP('newvendos',this)" data-panel="newvendos" style="--c:#0E8A5F;--tint:#e6f4ee;position:relative;display:none" title="New vendos and subscribers, and what each is still missing">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg></div>
+      <span class="nl">New installs</span>
+    </button>
+    <button class="sub" onclick="showP('vendos',this)" data-panel="vendos">
       <div class="ni" style="background:#ede9fe">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="3" width="7" height="10" rx="1.5" fill="#7c3aed"/><rect x="13" y="3" width="7" height="10" rx="1.5" fill="#7c3aed" opacity=".4"/><rect x="3" y="15" width="18" height="6" rx="1.5" fill="#7c3aed"/><circle cx="8" cy="22" r="1.2" fill="#7c3aed"/><circle cx="16" cy="22" r="1.2" fill="#7c3aed"/></svg>
       </div>
       <span class="nl">Vendos</span>
     </button>
-    <button onclick="showP('vmap-top',this);vmTopLoad()" data-panel="vmap-top">
+    <button class="sub" onclick="showP('vmap-top',this);vmTopLoad()" data-panel="vmap-top">
       <div class="ni" style="background:#e0f2fe">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" fill="#0369a1" opacity=".3"/><circle cx="12" cy="9" r="2.5" fill="#0369a1"/></svg>
       </div>
       <span class="nl" style="color:#0369a1">Map</span>
     </button>
-    <button onclick="showP('spawncloud',this)" data-panel="spawncloud">
+    <button class="sub" onclick="showP('spawncloud',this)" data-panel="spawncloud">
       <div class="ni" style="background:#f0fdf4">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 18a4 4 0 0 1 0-8 5.5 5.5 0 0 1 10.6-1.5A4 4 0 0 1 18 18H6Z" stroke="#028867" stroke-width="2" stroke-linejoin="round"/></svg>
       </div>
       <span class="nl" style="color:#028867">Cloud</span>
     </button>
-    <button data-panel="suspicious" onclick="showP('suspicious',this)">
+    <button class="sub" data-panel="suspicious" onclick="showP('suspicious',this)">
       <span class="nbadge r" id="nav-sus-badge"></span>
       <div class="ni" style="background:#fee2e2">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3 L22 20 H2 Z" fill="#fee2e2" stroke="#dc2626" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="9" x2="12" y2="14" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.5" r="1" fill="#dc2626"/></svg>
       </div>
       <span class="nl" style="color:#dc2626">Suspicious</span>
     </button>
-    <button onclick="showP('notsus',this)" data-panel="notsus">
+    <button class="sub" onclick="showP('notsus',this)" data-panel="notsus">
       <div class="ni" style="background:#dcfce7">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/><path d="M8 12 L11 15 L16 9" stroke="#16a34a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
       <span class="nl" style="color:#16a34a">Not Sus</span>
     </button>
-    <button onclick="showP('skipped',this)" data-panel="skipped">
+    <button class="sub" onclick="showP('skipped',this)" data-panel="skipped">
       <span class="nbadge am" id="nav-skipped-badge"></span>
       <div class="ni" style="background:#fef3c7">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#d97706" stroke-width="2" fill="none"/><path d="M8 12 L16 12 M13 9 L16 12 L13 15" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="8" x2="8" y2="16" stroke="#d97706" stroke-width="2" stroke-linecap="round"/></svg>
       </div>
       <span class="nl" style="color:#d97706">Skipped</span>
     </button>
-    <button onclick="showP('status',this)" data-panel="status">
+    <button class="sub" onclick="showP('status',this)" data-panel="status">
       <div class="ni" style="background:#e0f2fe">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="2" y="5" width="20" height="13" rx="2" stroke="#0369a1" stroke-width="2" fill="none"/><rect x="4" y="7" width="16" height="9" rx="1" fill="#e0f2fe"/><line x1="8" y1="20" x2="16" y2="20" stroke="#0369a1" stroke-width="2" stroke-linecap="round"/><line x1="12" y1="18" x2="12" y2="20" stroke="#0369a1" stroke-width="1.8"/><circle cx="8" cy="11" r="1.3" fill="#0369a1"/><line x1="7" y1="14" x2="17" y2="14" stroke="#0369a1" stroke-width="1.2" stroke-linecap="round"/></svg>
       </div>
       <span class="nl">System</span>
     </button>
   </div>
+  <div class="nav-grp"><span class="nav-gl">System</span>
+    <button style="--c:#3B2DB5;--tint:#ebe9f8" onclick="showP('status',this)" data-panel="status" data-hub="system">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="12" rx="2"/><path d="M6 20h12"/><path d="M12 16v4"/><path d="M6 10l3-3 3 3 3-3 3 3"/></svg></div>
+      <span class="nl">System</span>
+    </button>
+  </div>
   <div class="nav-grp"><span class="nav-gl">Subscribers</span>
-    <button onclick="showP('subscribers',this);subscribersInit()" data-panel="subscribers">
-      <span class="ni" style="background:#e7f6f1">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#028867" stroke-width="2" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      </span>
-      <span class="nl" style="color:#028867">Subscribers</span>
+    <button style="--c:#0E8A5F;--tint:#e6f4ee" onclick="showP('subscribers',this);subscribersInit()" data-panel="subscribers">
+      <div class="ni"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.5a5 5 0 0 1 6 5"/></svg></div>
+      <span class="nl">Subscribers</span>
     </button>
-    <button onclick="showP('joborders',this)" data-panel="joborders">
-      <div class="ni" style="background:#f0fdf4">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#16a34a" stroke-width="2"/><path d="M12 7v1m0 8v1M9.5 9.5C9.5 8.67 10.67 8 12 8s2.5.67 2.5 1.5S13.33 11 12 11s-2.5.67-2.5 1.5S10.67 14 12 14s2.5-.67 2.5-1.5" stroke="#16a34a" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </div>
-      <span class="nl" style="color:#16a34a">Collections</span>
+    <button style="--c:#F5A623;--tint:#fff4e0" onclick="showP('joborders',this)" data-panel="joborders">
+      <div class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v10"/><path d="M15 9.5c0-1.2-1.3-2-3-2s-3 .8-3 2 1.3 2 3 2 3 .8 3 2-1.3 2-3 2-3-.8-3-2"/></svg></div>
+      <span class="nl">Collections</span>
     </button>
-    <button onclick="showP('spawntext',this)" data-panel="spawntext">
-      <div class="ni" style="background:#eff6ff">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 5h16v11H8l-4 4V5z" stroke="#025ac6" stroke-width="2" stroke-linejoin="round"/></svg>
-      </div>
-      <span class="nl" style="color:#025ac6">Spawn Text</span>
+    <button style="--c:#B3188C;--tint:#f8e6f3" onclick="showP('spawntext',this)" data-panel="spawntext">
+      <div class="ni"><svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 12h5"/></svg></div>
+      <span class="nl">Spawn Text</span>
     </button>
-    <button onclick="showP('spawnjobs',this)" data-panel="spawnjobs">
-      <div class="ni" style="background:#eff6ff">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="#2563eb" stroke-width="2"/><path d="M3 9h18M8 4v3m8-3v3" stroke="#2563eb" stroke-width="2" stroke-linecap="round"/></svg>
+    <!-- 🧾 Needs you (2026-11-24; js/dash.23.needsyou.js): hidden nav button so the sub-bar + role hiding work; shown only when hq_needs_you = on -->
+    <button class="sub" onclick="showP('needsyou',this)" data-panel="needsyou" id="nav-needsyou" style="position:relative;display:none"></button>
+    <button class="sub" onclick="showP('employees',this)" data-panel="employees" id="nav-employees" style="position:relative">
+      <div class="ni" style="background:#fdf4ff">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="7" width="16" height="12" rx="3" stroke="#7c3aed" stroke-width="2"/><circle cx="9" cy="13" r="1.5" fill="#7c3aed"/><circle cx="15" cy="13" r="1.5" fill="#7c3aed"/><path d="M12 3v4" stroke="#7c3aed" stroke-width="2"/></svg>
       </div>
-      <span class="nl" style="color:#2563eb">Spawn Jobs</span>
+      <span class="nl" style="color:#7c3aed">Employees</span>
+      <span id="nav-employees-badge" style="display:none;position:absolute;top:2px;right:6px;min-width:16px;padding:0 4px;border-radius:999px;background:#dc2626;color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center"></span>
+    </button>
+    <button style="--c:#3B2DB5;--tint:#ebe9f8" onclick="showP('spawnjobs',this)" data-panel="spawnjobs">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/></svg></div>
+      <span class="nl">Spawn Jobs</span>
+    </button>
+  </div>
+  <div class="nav-grp"><span class="nav-gl">Employees</span>
+    <button onclick="showP('employees',this)" data-panel="employees" data-hub="employees" style="--c:#D81E2C;--tint:#fdeaec;position:relative">
+      <div class="ni"><svg viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><circle cx="9" cy="13.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="13.5" r="1.3" fill="currentColor" stroke="none"/><path d="M12 4v4M9 4h6"/><path d="M2 12v4M22 12v4"/></svg></div>
+      <span class="nl">Employees</span>
+      <span id="nav-employees-badge2" style="display:none;position:absolute;top:2px;right:6px;min-width:16px;padding:0 4px;border-radius:999px;background:#dc2626;color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center"></span>
     </button>
   </div>
 
+  <!-- Live agent ticker (2026-11-19): latest message from the digital employees; click → Employees chat -->
+  <div id="nav-ticker" onclick="showP('employees')" title="Open the Employees chat" style="flex:1;min-width:220px;display:none;align-items:center;gap:10px;margin:14px 10px 6px;padding:0 14px;border-radius:12px;background:linear-gradient(90deg,#f6f8fd,#fbf7fd);border:1px solid #e9edf6;cursor:pointer;overflow:hidden">
+    <span id="nav-ticker-dot" style="width:9px;height:9px;border-radius:50%;background:#0E8A5F;box-shadow:0 0 0 0 rgba(14,138,95,.5);animation:pulse 2s infinite;flex:0 0 auto"></span>
+    <div style="min-width:0;flex:1">
+      <div id="nav-ticker-who" style="font-size:9px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#8a93ad"></div>
+      <div id="nav-ticker-text" style="font-size:12px;font-weight:600;color:#2b3350;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .35s"></div>
+    </div>
+    <span id="nav-ticker-n" style="font-size:10px;font-weight:800;color:#fff;background:linear-gradient(135deg,#B3188C,#D81E2C);border-radius:999px;padding:1px 8px;flex:0 0 auto"></span>
+  </div>
   <!-- Date + Time box -->
   <div class="dt-box">
     <div>
@@ -418,6 +525,9 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 <!-- HEALTH STRIP (read-only): Telegram reader · sheet bridge · MikroTik pollers. Filled by dash.0.core.js after sign-in. -->
 <div id="health-strip" style="display:none;gap:12px;align-items:center;flex-wrap:wrap;padding:5px 12px;background:#f8fafc;border-bottom:1px solid #e8eeff;font-size:11px;color:#475569"></div>
 
+<!-- SUB-TABS of a merged nav tab (2026-11-19) -->
+<div id="subnav" style="display:none;gap:4px;padding:6px 12px;background:#fff;border-bottom:1px solid #e8eeff;overflow-x:auto;position:sticky;top:98px;z-index:48"></div>
+
 <!-- BREADCRUMB -->
 <div class="breadbar" id="breadbar">
   <button class="back-btn" onclick="goBack()">← Back</button>
@@ -431,7 +541,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
       <div class="modal-title">📊 Active Vendos</div>
       <button class="modal-close" onclick="closeVendoModal()" style="font-size:28px;line-height:1;color:#dc2626;font-weight:700;">✕</button>
     </div>
-    <input type="text" id="modal-search" placeholder="🔍 Search vendo name..."
+    <input type="text" id="modal-search" placeholder="🔍 Search vendo or subscriber..."
       style="width:100%;padding:9px 14px;border:1.5px solid var(--bd);border-radius:8px;font-size:13px;outline:none;margin-bottom:8px;"
       oninput="filterModalVendos(this.value)">
     <div id="modal-vendo-stats" style="display:flex;gap:8px;margin-bottom:8px;font-size:12px;color:var(--mu);align-items:center;justify-content:space-between;">
@@ -608,6 +718,8 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
       <div style="font-size:18px;font-weight:700;color:#1565c0" id="vtxn-title">—</div>
       <div style="font-size:12px;color:var(--mu);margin-top:2px" id="vtxn-sub">—</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px" id="vtxn-stats"></div>
+      <!-- 📄 Signed agreement (2026-12-02; js/dash.25.agreements.js; switch hq_agreements; gateway v103). Hidden while off. -->
+      <div id="agr-box" style="display:none;margin-top:10px"></div>
     </div>
     <div class="tab-row">
       <button class="tab-btn active" onclick="showVTab('txns',this)">📝 Transactions</button>
@@ -982,6 +1094,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
       <button class="hv-hvtab"    id="hbtn-settings" onclick="hvNewTab('settings',this)">⚙️ Settings</button>
       <button class="hv-hvtab"    id="hbtn-perf" onclick="hvNewTab('perf',this);if(!document.getElementById('perf-month').value){const n=new Date();document.getElementById('perf-month').value=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0');}perfLoad()">🏅 Perf</button>
       <button class="hv-hvtab"    id="hbtn-ledger" onclick="hvNewTab('ledger',this);elLoad()">📒 Ledger</button>
+      <button class="hv-hvtab"    id="hbtn-vbook" onclick="hvNewTab('vbook',this);if(window.vbLoad)vbLoad()">📗 Vendo book</button>
 <button class="hv-hvtab"    id="hbtn-gps" onclick="hvNewTab('gps',this);gpsTraceLoad()">📍 GPS</button>
       <button class="hv-hvtab"    id="hbtn-keys" onclick="hvNewTab('keys',this);klLoad()">🔑 Keys</button>
       <button class="hv-hvtab"    id="hbtn-harveststats" onclick="hvNewTab('harveststats',this);hstLoad()">📊 Harvest Stats</button>
@@ -1366,7 +1479,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
   </div>
 </div>
 </div>
-<script defer src="js/dash.2.ledger.js?v=split123"></script>
+<script defer src="js/dash.2.ledger.js?v=card1126c"></script>
 
 <div id="hvt-gps" style="display:none;padding:12px;overflow-y:auto;height:calc(100vh - 88px);">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
@@ -1384,10 +1497,12 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     </select>
     <select id="gps-status" onchange="gpsTraceFilter()" style="padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;">
       <option value="">All Status</option>
+      <option value="check">⚠ Check pin (looks wrong)</option>
       <option value="missing">❌ Missing GPS</option>
-      <option value="old">🔴 Old (&gt;90d)</option>
-      <option value="aging">🟡 Aging (30-90d)</option>
-      <option value="fresh">🟢 Fresh (&lt;30d)</option>
+      <option value="has">📍 Has GPS</option>
+      <option value="fresh">Saved in the last 30 days</option>
+      <option value="aging">Saved 30–90 days ago</option>
+      <option value="old">Saved over 90 days ago</option>
       <option value="nophoto">📷 No Photo</option>
     </select>
     <select id="gps-sort" onchange="gpsTraceFilter()" style="padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;">
@@ -1535,7 +1650,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
                 </div>
                 <div>
                   <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;">VLAN</label>
-                  <input id="vi-vlan" type="number" min="1" placeholder="e.g. 32" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
+                  <input id="vi-vlan" type="number" min="1" placeholder="e.g. 32" oninput="if(typeof viCompile==='function')viCompile();" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
                 </div>
               </div>
               <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;">Harvest Group</label>
@@ -1550,6 +1665,22 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
               </div>
               <button type="button" id="vi-notg-btn" onclick="viToggleNoTg()" style="width:100%;padding:8px;background:#fff;color:#C01176;border:1.5px solid #C01176;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;">🚫 No TG name yet — use the sheet name</button>
               <div id="vi-tg-state" style="font-size:11px;margin-top:7px;font-weight:700;color:#6b7280;"></div>
+
+              <!-- 2026-11-25: SpawnFi line — links the panel's sales to this vendo for the sales audit -->
+              <div style="border:1.5px solid #311A8E;background:#f8f7ff;border-radius:8px;padding:9px;margin-top:11px;">
+                <div style="font-size:11px;font-weight:800;color:#311A8E;margin-bottom:6px;">⚡ SpawnFi — server + SpawnFi vendo name (links its sales to the audit)</div>
+                <select id="vi-sfi-srv" onchange="viSfiInput()" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;box-sizing:border-box;background:#fff;margin-bottom:6px;">
+                  <option value="">🖥️ All SpawnFi servers</option>
+                </select>
+                <div style="position:relative;margin-bottom:5px;">
+                  <div style="display:flex;gap:6px;">
+                    <input id="vi-sfiq" placeholder="🔍 SpawnFi vendo name / owner / VLAN..." oninput="viSfiInput()" onfocus="viSfiInput()" autocomplete="off" style="flex:1;min-width:0;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
+                    <button type="button" onclick="viSfiClear()" title="Clear" style="padding:8px 11px;background:#fff;color:#6b7280;border:1.5px solid #e5e7eb;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;">✕</button>
+                  </div>
+                  <div id="vi-sfires" style="position:absolute;top:100%;left:0;right:0;background:#fff;border:1.5px solid #311A8E;border-radius:8px;max-height:240px;overflow-y:auto;z-index:57;display:none;box-shadow:0 8px 20px rgba(0,0,0,.15);"></div>
+                </div>
+                <div id="vi-sfi-state" style="font-size:11px;font-weight:700;color:#9ca3af;">Leave empty if this vendo is JuanFi / Telegram only. SpawnFi VLANs are separate from the VLAN box above.</div>
+              </div>
 
               <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin:11px 0 4px;">🖥️ Server Name (search, or type a new one)</label>
               <div style="position:relative;margin-bottom:5px;">
@@ -1569,6 +1700,10 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
               <input id="vi-addr" placeholder="e.g. Purok Santan 2, Sitio Balabag, Gulayon, Dipolog City" oninput="viCompile()" autocomplete="off" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
               <div id="vi-addr-state" style="font-size:11px;margin-top:5px;font-weight:700;color:#9ca3af;">Optional — shown to collectors on the route.</div>
 
+              <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin:11px 0 4px;">📱 Owner cellphone</label>
+              <input id="vi-phone" type="tel" inputmode="numeric" placeholder="09XX XXX XXXX" oninput="viPhoneInput()" autocomplete="off" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
+              <div id="vi-phone-state" style="font-size:11px;margin-top:5px;font-weight:700;color:#9ca3af;">Optional — the vendo owner’s number (09XX XXX XXXX).</div>
+
               <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin:11px 0 4px;">📍 GPS — paste from Conota camera stamp / Google Maps</label>
               <div style="display:flex;gap:6px;">
                 <input id="vi-gps" placeholder="e.g. 8.59408, 123.35089" oninput="viGpsParse()" autocomplete="off" style="flex:1;min-width:0;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
@@ -1579,14 +1714,27 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
               <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin:11px 0 4px;">📷 Vendo photo</label>
               <input id="vi-photo" type="file" accept="image/*" onchange="viPhotoPick(this)" style="width:100%;padding:7px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:12px;font-family:inherit;box-sizing:border-box;background:#fff;">
               <div id="vi-photo-state" style="font-size:11px;margin-top:5px;font-weight:700;color:#9ca3af;">Optional — uploaded after the vendo is created.</div>
-              <img id="vi-photo-prev" style="display:none;margin-top:8px;width:100%;max-height:150px;object-fit:cover;border-radius:8px;border:1.5px solid #e5e7eb;">
+              <img id="vi-photo-prev" onclick="viPhotoView()" title="Click to view full size" style="display:none;margin-top:8px;width:100%;max-height:150px;object-fit:cover;border-radius:8px;border:1.5px solid #e5e7eb;cursor:zoom-in;">
             </div>
 
-            <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;">Keys received (check all that were received)</label>
+            <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;">Keys received (check all that were received) — scan the fob + pick the holder colour</label>
             <div style="border:1.5px solid #e5e7eb;border-radius:8px;padding:10px;background:#fafafa;margin-bottom:10px;display:flex;flex-direction:column;gap:7px;">
-              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;"><input type="checkbox" id="vi-k-co" style="width:15px;height:15px;cursor:pointer;">🪙 Coin Key — Original</label>
-              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;"><input type="checkbox" id="vi-k-cd" style="width:15px;height:15px;cursor:pointer;">🪙 Coin Key — Duplicate</label>
-              <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;"><input type="checkbox" id="vi-k-bd" style="width:15px;height:15px;cursor:pointer;">🔌 Board Key</label>
+              <div style="display:flex;align-items:center;gap:7px;">
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;flex:1;min-width:0;"><input type="checkbox" id="vi-k-co" style="width:15px;height:15px;cursor:pointer;">🪙 PUNGPUNG KEY</label>
+                <select id="vi-c-co" class="vi-kc-sel" onchange="viKcPick(this)" style="display:none;"><option value="">colour…</option></select>
+                <input id="vi-f-co" placeholder="scan fob" maxlength="5" autocomplete="off" oninput="viFobScan(this,'pungpung')" style="width:92px;padding:6px 8px;border:1.5px solid #e5e7eb;border-radius:7px;font-family:monospace;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:1px;display:none;">
+              </div>
+              <div style="display:flex;align-items:center;gap:7px;">
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;flex:1;min-width:0;"><input type="checkbox" id="vi-k-cd" style="width:15px;height:15px;cursor:pointer;">🪙 COINS DUPLICATE KEY</label>
+                <select id="vi-c-cd" class="vi-kc-sel" onchange="viKcPick(this)" style="display:none;"><option value="">colour…</option></select>
+                <input id="vi-f-cd" placeholder="scan fob" maxlength="5" autocomplete="off" oninput="viFobScan(this,'duplicate')" style="width:92px;padding:6px 8px;border:1.5px solid #e5e7eb;border-radius:7px;font-family:monospace;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:1px;display:none;">
+              </div>
+              <div style="display:flex;align-items:center;gap:7px;">
+                <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#374151;cursor:pointer;flex:1;min-width:0;"><input type="checkbox" id="vi-k-bd" style="width:15px;height:15px;cursor:pointer;">🔌 BOARD KEY</label>
+                <select id="vi-c-bd" class="vi-kc-sel" onchange="viKcPick(this)" style="display:none;"><option value="">colour…</option></select>
+                <input id="vi-f-bd" placeholder="scan fob" maxlength="5" autocomplete="off" oninput="viFobScan(this,'board')" style="width:92px;padding:6px 8px;border:1.5px solid #e5e7eb;border-radius:7px;font-family:monospace;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:1px;display:none;">
+              </div>
+              <div id="vi-fob-state" style="font-size:11px;font-weight:700;color:#9ca3af;display:none;"></div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
               <div>
@@ -1920,6 +2068,8 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     <label style="font-size:11.5px;font-weight:700;color:#311A8E;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
       <input type="checkbox" id="ovd-never" onchange="ovdRenderTable()" style="cursor:pointer;"> Never harvested only
     </label>
+      <label style="font-size:11.5px;font-weight:700;color:#047857;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" onchange="ovdToggleOnline(this)" style="cursor:pointer;"> ● Online on router only</label>
+      <label style="font-size:11.5px;font-weight:700;color:#991b1b;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" onchange="ovdToggleFlag(this)" style="cursor:pointer;"> ⚑ Flagged / with note only</label>
     <input type="text" id="ovd-search" placeholder="🔍 Vendo, owner, code, VLAN, barangay…" oninput="ovdRenderTable()"
       style="padding:5px 9px;border:1px solid var(--bd);border-radius:7px;font-size:12px;font-family:inherit;width:260px;height:30px;">
     <span style="flex:1"></span>
@@ -1951,7 +2101,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
             <th style="padding:8px;text-align:center;font-size:10px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em;">VLAN</th>
             <th onclick="ovdSort('lhd')" style="padding:8px;text-align:left;font-size:10px;color:#6b7280;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:.04em;">Last harvest ⇅</th>
             <th onclick="ovdSort('days')" style="padding:8px;text-align:center;font-size:10px;color:#6b7280;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:.04em;">Overdue ⇅</th>
-            <th style="padding:8px;text-align:center;font-size:10px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Status</th>
+            <th style="padding:8px;text-align:center;font-size:10px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em;" title="Live from the MikroTik router (VLAN on Dicayas / Dapitan server)">Router</th>
           </tr>
         </thead>
         <tbody id="ovd-tbody"></tbody>
@@ -2003,6 +2153,9 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 <div id="hvt-spawnkeys" style="display:none;padding:14px;overflow-y:auto;height:calc(100vh - 88px);">
   <div id="sk-body"></div>
 </div>
+<!-- ══ TAB: VENDO BOOK (2026-11-26) — app + BASHANG per vendo per month, like SPAWN VENDOS (Auto) — js/dash.24.vendobook.js ══ -->
+<div id="hvt-vbook" style="display:none;padding:12px;overflow-y:auto;height:calc(100vh - 88px);"></div>
+
 <div id="hvt-harveststats" style="display:none;padding:14px;overflow-y:auto;height:calc(100vh - 88px);">
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
     <div style="font-size:16px;font-weight:800;color:#025AC6;">📊 Harvest Stats — Group Comparison</div>
@@ -2473,6 +2626,31 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     style="width:100%;height:calc(100vh - 130px);border:none;display:block;background:#fff;"
     title="Spawn Jobs"></iframe>
 </div>
+
+<!-- ══ EMPLOYEES → Needs you: one ranked queue of open questions + red lights (2026-11-24; js/dash.23.needsyou.js) ══ -->
+<div id="panel-needsyou" class="panel" style="padding:0"><div id="needsyou-host" style="background:#fff;min-height:420px"><p style="color:var(--mu,#6b7280);font-size:12px;padding:12px">Loading…</p></div></div>
+
+<!-- ══ EMPLOYEES — the digital employees' chat with the owner (2026-11-19; js/dash.19.employee.js) ══ -->
+<div id="panel-employees" class="panel" style="padding:0;">
+  <div id="emp-chat" style="display:flex;height:calc(100vh - 130px);min-height:420px;background:#fff;">
+    <div id="emp-chat-list" style="width:240px;flex:0 0 240px;border-right:1px solid var(--line,#e5e7eb);overflow-y:auto;background:var(--bg2,#f8fafc)"></div>
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+      <div id="emp-chat-head" style="padding:8px 14px;border-bottom:1px solid var(--line,#e5e7eb);font-weight:800;font-size:14px"></div>
+      <div id="emp-chat-msgs" style="flex:1;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px"></div>
+      <form id="emp-chat-form" style="display:flex;gap:8px;padding:8px 12px;border-top:1px solid var(--line,#e5e7eb)" onsubmit="return false">
+        <input id="emp-chat-input" placeholder="Write a note… (saved to the thread; nobody acts on it)" style="flex:1;padding:9px 12px;border:1.5px solid var(--bd,#e5e7eb);border-radius:9px;font-size:13px;outline:none">
+        <button id="emp-chat-send" type="submit" style="padding:8px 16px;border:0;border-radius:9px;background:#7c3aed;color:#fff;font-weight:700;cursor:pointer">Send</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ══ EMPLOYEES → Agents roll call (2026-11-19; js/dash.19.employee.js) ══ -->
+<!-- ══ VENDOS → SpawnFi sales (2026-11-19; js/dash.19.employee.js; gateway v86). v2 layout 2026-11-26: js/dash.24.spawnfi.js, switch spawnfi_tab_v2, gateway v101 ══ -->
+<!-- ══ VENDOS → 🆕 New installs: what each new vendo is still missing (2026-12-05; js/dash.26.installgaps.js; switch hq_install_gaps) ══ -->
+<div id="panel-newvendos" class="panel"><div id="newvendos-host" style="padding:4px 0"></div></div>
+<div id="panel-spawnfi" class="panel"><div id="spawnfi-root" style="padding:4px 0"><p style="color:var(--mu,#6b7280);font-size:12px;padding:8px 12px">Loading…</p></div></div>
+<div id="panel-agents" class="panel"><div id="agents-roll" style="padding:6px 0"><p style="color:var(--mu,#6b7280);font-size:12px">Loading…</p></div></div>
 
 <!-- ══ SPAWN CLOUD PANEL ══ -->
 <div id="panel-spawncloud" class="panel">
@@ -3559,7 +3737,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     <!-- Add vendo -->
     <div style="background:#f0fdf4;border:1.5px solid #bbf7d0;border-radius:10px;padding:12px 14px;">
       <div style="font-size:10px;font-weight:700;color:#15803d;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">➕ Add vendo to route</div>
-      <input id="hrep-add-search" type="text" placeholder="🔍 Search vendo name..." oninput="hrepSearchVendo(this.value)"
+      <input id="hrep-add-search" type="text" placeholder="🔍 Search vendo or subscriber..." oninput="hrepSearchVendo(this.value)"
         style="width:100%;padding:8px 10px;border:1.5px solid #bbf7d0;border-radius:7px;font-size:12px;font-family:inherit;outline:none;box-sizing:border-box;">
       <div id="hrep-add-results" style="border:1px solid #e5e7eb;border-radius:6px;max-height:160px;overflow-y:auto;background:#fff;margin-top:4px;"></div>
       <!-- TBF unnamed vendo form -->
@@ -3858,25 +4036,33 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
 <!-- dash.4.map.js also defines showP() and apiLoad(), which the whole dashboard
      depends on, so it must load eagerly. Do not lazy-load until those are
      extracted into dash.0.core.js. -->
-<script defer src="js/dash.4.map.js?v=ui-1206a"></script>
+<script defer src="js/gps-reader.js?v=gps1126d"></script>
+<script defer src="js/dash.4.map.js?v=sj1206a"></script>
 <script defer src="js/dash.6.overview.js?v=ui-1031"></script>
 
 <!-- ── HARVEST TAB SUMMARY (from tabs/harvest.js) ── -->
 <script defer src="js/dash.7.harvest_summary.js?v=split123"></script>
 <script defer src="js/dash.8.spawnkeys.js?v=fob45-08260845"></script>
-<script defer src="js/dash.9.overdue.js?v=split123"></script>
+<script defer src="js/dash.9.overdue.js?v=ovd1116i"></script>
 <script defer src="js/dash.16.groupdue.js?v=gd1031c"></script>
 <script defer src="js/dash.17.health.js?v=dh1113a"></script>
 <script defer src="js/dash.18.finchart.js?v=anf1103b"></script>
 <script defer src="js/dash.10.backup.js?v=split133"></script>
-<script defer src="js/dash.11.reports.js?v=fob45-08260830"></script>
+<script defer src="js/dash.11.reports.js?v=card1126c"></script>
 <script defer src="js/dash.12.subscribers.js?v=sub08101505"></script>
 <script defer src="js/dash.13.financial.js?v=fin08110120"></script>
 <script defer src="js/dash.14.cash.js?v=cash1"></script>
-<script defer src="js/dash.15.subcol.js?v=sd1125sq"></script>
-<script defer src="js/dash.19.employee.js?v=emp1113c"></script>
+<script defer src="js/dash.15.subcol.js?v=card1205a"></script>
+<script defer src="js/dash.19.employee.js?v=emp1205a"></script>
 <script defer src="js/dash.20.exceptions.js?v=exc1114b"></script>
 <script defer src="js/dash.21.paycheck.js?v=pck1114i"></script>
+<script defer src="js/dash.24.vendobook.js?v=vb1126b"></script>
+<script defer src="js/dash.22.nav.js?v=nav1124a"></script>
+<script defer src="js/dash.23.needsyou.js?v=ny1124a"></script>
+<script defer src="js/dash.24.spawnfi.js?v=sfi1126a"></script>
+<script defer src="js/dash.25.agreements.js?v=agr1203e"></script>
+<!-- 🆕 New installs: save first, fill in later (2026-12-05; switch hq_install_gaps; test ?gaps=1) — Vendos → 🆕 New installs, Subscribers → 🆕 New -->
+<script defer src="js/dash.26.installgaps.js?v=ig1205d"></script>
 <script defer src="js/dash.16.apps.js?v=ap1109r"></script>
 <script>(function(){
   /* Single loader. dash.0.core.js owns dash.1.harvest.js via window.ensureHarvest().
@@ -3888,7 +4074,7 @@ tr:hover td{background:#f8f9ff;cursor:pointer}
     if (typeof window.ensureHarvest === 'function') return window.ensureHarvest();
     if (window.__hvLoaded) return; window.__hvLoaded = 1;   // fallback: core failed to load
     var s = document.createElement("script");
-    s.src = "js/dash.1.harvest.js?v=rules-10183"; s.async = false;
+    s.src = "js/dash.1.harvest.js?v=vp1126j"; s.async = false;
     document.head.appendChild(s);
   };
   if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",window.ensureHarvestJs);}else{window.ensureHarvestJs();}

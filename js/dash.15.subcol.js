@@ -322,7 +322,7 @@
         // harvest from the financial pack (app + BASHANG book, each once; cached, refreshed every 15 min)
         const [mp, mt, pk] = await Promise.all([
           allRows('sub_months', `paid_date=gte.${m1}&paid_date=lte.${d}&select=amount`),
-          allRows('sub_months', `paid_date=eq.${d}&select=amount,received_by,source`),
+          allRows('sub_months', `paid_date=eq.${d}&select=subscriber_id,amount,received_by,source`),
           fetch(`${_SB}/rest/v1/rpc/spawn_financial_pack`, {method:'POST', headers:Object.assign({}, _HDR, {'Content-Type':'application/json'}), body:JSON.stringify({p_from: m1.slice(0,4)+'-01-01'})}).then(r=>r.json()).catch(()=>null)]);
         const hc = pk && Array.isArray(pk.harvest_check) ? pk.harvest_check.find(h => h.ym === d.slice(0,7)) : null;
         month = { m1, subs: sumF(mp,'amount'), subsN: mp.length, subsToday: sumF(mt,'amount'), subsTodayN: mt.length, todayRows: mt,
@@ -411,7 +411,8 @@
   let gcrOk;   // undefined = not asked yet, null = asking, true/false = answer
   const ST_TABS_REVIEW = ST_TABS_OLD;
   const ST_MORE_REVIEW = [['gcr','🔍 GCash review'],['gca','💳 GCash audit (all)'],['gcu','💰 Not on record (all)'],['gcd','📅 GCash per day'],['book','📒 Old book']];
-  const stTabs = () => gcrOk === true ? ST_TABS_REVIEW : ST_TABS_OLD;
+  // 2026-12-05: 🆕 New (new subscribers + what each is still missing, js/dash.26.installgaps.js) only while hq_install_gaps = on
+  const stTabs = () => (gcrOk === true ? ST_TABS_REVIEW : ST_TABS_OLD).concat(window.__installGapsOn === true ? [['new', '🆕 New']] : []);
   const stMore = () => gcrOk === true ? ST_MORE_REVIEW : ST_MORE_OLD;
   let stMoreOpen = false;
   let stTab = (()=>{ try { return localStorage.getItem('sub_tab') || 'pck'; } catch(e){ return 'pck'; } })();   // 2026-11-14: the book opens first
@@ -525,6 +526,7 @@
     else if (k === 'gca') gcaLoad();
     else if (k === 'gcu') gcuLoad();
     else if (k === 'gcd') gcdLoad();
+    else if (k === 'new') { if (typeof window.newSubsTabLoad === 'function') window.newSubsTabLoad(body); else body.innerHTML = '<div class="sc-empty">🆕 The new-installs script is not loaded.</div>'; }
   }
   async function bookLoad(force){
     if (book && !force && Date.now() - bookAt < 60000) return;
@@ -542,7 +544,16 @@
   // 👥 Subscribers — who paid TODAY first (live), then late, partly paid, due soon…
   function paidToday(){
     const m = {}; live.forEach(p => { if (!p.subscriber_id || isVd(p)) return; const x = m[p.subscriber_id] = m[p.subscriber_id] || {amt:0, at:'', who:whoOf(p), how:methodOf(p)};
-      x.amt += Number(p.amount||0); if (String(p.created_at||'') > x.at) x.at = String(p.created_at||''); }); return m;
+      x.amt += Number(p.amount||0); if (String(p.created_at||'') > x.at) x.at = String(p.created_at||''); });
+    // 2026-11-26: also everyone recorded today in BASHANG / the payment log (sub_months) — the same rows the
+    // header above counts. Spawn Collect payments already listed above are not added twice.
+    ((month && month.todayRows) || []).forEach(r => {
+      if (!r.subscriber_id || m[r.subscriber_id] && m[r.subscriber_id].fromCollect) return;
+      const x = m[r.subscriber_id] = m[r.subscriber_id] || {amt:0, at:'', who:r.received_by || 'BASHANG', how:'', fromBook:true};
+      if (x.fromBook) x.amt += Number(r.amount||0);
+    });
+    live.forEach(p => { if (p.subscriber_id && m[p.subscriber_id]) m[p.subscriber_id].fromCollect = true; });
+    return m;
   }
   function drawBook(){
     const body = document.getElementById('st-body'); if (!body || !book) return;
@@ -679,6 +690,58 @@
     } catch (e) { pg.innerHTML = `<div class="sd-win"><div style="padding:24px;color:#d91934">Could not load: ${esc(e.message)}</div></div>`; return; }
     if (!sub) { pg.innerHTML = '<div class="sd-win"><div style="padding:24px;color:#d91934">Subscriber not found.</div></div>'; return; }
     const hasGps = sub.lat != null && sub.lng != null, gmaps = hasGps ? `https://www.google.com/maps?q=${sub.lat},${sub.lng}` : '';
+    // 2026-11-26: add / fix a subscriber's GPS from the office — shared reader (js/gps-reader.js)
+    const gpsBtn = ` <button type="button" class="sd-gps-btn" style="margin-left:6px;height:24px;padding:0 10px;background:#eef2ff;color:#311A8E;border:1px solid #c7d2fe;border-radius:999px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit">📍 ${hasGps ? 'Check / fix GPS' : 'Add GPS'}</button>`;
+    // 2026-11-26: subscriber photo, like the vendo card — upload / change / remove / zoom; a new photo goes
+    // straight into the GPS reader (its stamp or camera GPS can become the subscriber's pin)
+    const photoBlock = () => `<div class="sd-card" style="display:flex;align-items:center;gap:14px">
+        ${sub.photo_url ? `<img src="${esc(sub.photo_url)}" class="sd-ph-zoom" style="width:76px;height:76px;border-radius:12px;object-fit:cover;flex-shrink:0;border:1px solid #e5e7eb;cursor:zoom-in" alt="Subscriber photo">`
+                        : `<div style="width:76px;height:76px;border-radius:12px;background:#eef2ff;display:flex;align-items:center;justify-content:center;font-size:30px;flex-shrink:0;border:1px solid #e5e7eb">🏠</div>`}
+        <div style="flex:1;min-width:0"><div style="font-size:12px;color:#6b7280;font-weight:700;margin-bottom:6px">📷 Subscriber photo <span style="font-weight:500">· house / modem / stamp photo</span></div>
+          <input type="file" accept="image/*" class="sd-ph-file" style="display:none">
+          <button type="button" class="sd-ph-up" style="height:32px;padding:0 14px;background:#025ac6;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">${sub.photo_url ? 'Change photo' : 'Upload photo'}</button>
+          ${sub.photo_url ? `<button type="button" class="sd-ph-rm" style="height:32px;padding:0 12px;margin-left:6px;background:#fff;color:#d91934;border:1px solid #fca5a5;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">Remove</button>` : ''}
+          <span class="sd-ph-msg" style="margin-left:8px;font-size:12px;color:#6b7280"></span></div></div>`;
+    const photoWire = () => {
+      const up = pg.querySelector('.sd-ph-up'), fi = pg.querySelector('.sd-ph-file'), rm = pg.querySelector('.sd-ph-rm'), zm = pg.querySelector('.sd-ph-zoom'), m = pg.querySelector('.sd-ph-msg');
+      if (zm) zm.onclick = () => { const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:100005;display:flex;align-items:center;justify-content:center;cursor:zoom-out';
+        ov.innerHTML = `<img src="${esc(sub.photo_url)}" style="max-width:96vw;max-height:96vh;object-fit:contain;border-radius:6px">`; ov.onclick = () => ov.remove(); document.body.appendChild(ov); };
+      if (up && fi) { up.onclick = () => fi.click(); fi.onchange = async () => {
+        const f = fi.files && fi.files[0]; if (!f) return;
+        if (!/^image\//.test(f.type)) { m.style.color = '#d91934'; m.textContent = 'Not an image'; return; }
+        m.style.color = '#6b7280'; m.textContent = 'Uploading…';
+        try {
+          const path = 'subscriber-photos/sub_' + sub.id + '_' + Date.now() + '.jpg';
+          const r = await fetch(`${_SB}/storage/v1/object/harvest-photos/${path}`, { method:'POST', headers:{ apikey:_KEY, Authorization:'Bearer ' + _KEY, 'Content-Type': f.type || 'image/jpeg', 'x-upsert':'true' }, body:f });
+          const t = await r.text(); if (!r.ok) throw new Error('upload failed');
+          let url = `${_SB}/storage/v1/object/public/harvest-photos/${path}`; try { const j = JSON.parse(t); if (j && j.public_url) url = j.public_url; } catch (_) {}
+          const p2 = await fetch(`${_SB}/rest/v1/subscribers?id=eq.${sub.id}`, { method:'PATCH', headers:Object.assign({}, _HDR, { 'Content-Type':'application/json', Prefer:'return=minimal' }), body:JSON.stringify({ photo_url:url }) });
+          if (!p2.ok) throw new Error('save failed');
+          sub.photo_url = url; window._sdGpsFile = f;          // read its GPS right away
+          if (typeof toast === 'function') toast('✅ Photo saved — reading its GPS…');
+          draw('info');
+        } catch (e) { m.style.color = '#d91934'; m.textContent = 'Error: ' + e.message; }
+      }; }
+      if (rm) rm.onclick = async () => {
+        const ok = typeof window.askConfirm === 'function' ? await window.askConfirm({ title:'Remove photo?', body:'The subscriber photo is removed from this page. GPS is not changed.', ok:'Remove', danger:true }) : confirm('Remove this photo?');
+        if (!ok) return;
+        const r = await fetch(`${_SB}/rest/v1/subscribers?id=eq.${sub.id}`, { method:'PATCH', headers:Object.assign({}, _HDR, { 'Content-Type':'application/json', Prefer:'return=minimal' }), body:JSON.stringify({ photo_url:null }) });
+        if (r.ok) { sub.photo_url = null; draw('info'); } else if (typeof toast === 'function') toast('Remove failed');
+      };
+      // a just-uploaded photo opens the GPS reader on that file
+      if (window._sdGpsFile) { const f = window._sdGpsFile; window._sdGpsFile = null;
+        const b = pg.querySelector('.sd-gps-btn'); const host = b && b.closest('.sd-row') && b.closest('.sd-row').nextElementSibling;
+        if (host && host.classList.contains('sd-gps-tool') && window.SpawnGps) window.SpawnGps.panel(host, {kind:'subscriber', id:sub.id, name:sub.name, area:sub.area, lat:sub.lat, lng:sub.lng, photoUrl:sub.photo_url, file:f, onSaved: () => { close(); subDetail(sub.id); }}); }
+    };
+    const gpsWire = () => pg.querySelectorAll('.sd-gps-btn').forEach(b => b.onclick = ev => {
+      ev.stopPropagation();
+      const host = b.closest('.sd-row') && b.closest('.sd-row').nextElementSibling;
+      if (!host || !host.classList.contains('sd-gps-tool')) return;
+      if (host.innerHTML) { host.innerHTML = ''; return; }
+      if (!window.SpawnGps) { host.innerHTML = '<div style="color:#d91934;font-size:12px">GPS reader did not load — refresh the page.</div>'; return; }
+      window.SpawnGps.panel(host, {kind:'subscriber', id:sub.id, name:sub.name, area:sub.area, lat:sub.lat, lng:sub.lng, photoUrl:sub.photo_url,
+        onSaved: () => { close(); subDetail(sub.id); }});
+    });
     const textNo = (nums.find(n => n.is_primary) || nums[0] || {}).address || '';   // the number Spawn Text actually uses
     const stt = STATE[bk.state] || null;
     const row = (k, v) => `<div class="sd-row"><span>${k}</span><span>${v == null || v === '' ? '<span style="color:#9ca3af;font-weight:500">—</span>' : v}</span></div>`;
@@ -794,7 +857,7 @@
           : '<div style="color:#9ca3af;font-size:13px;padding:6px 0">No GCash ref texted to Spawn Text yet.</div>'}</div>
         ${sysPays.length ? `<div class="sd-card"><div class="sd-h green">🤖 Payments the system recorded from GCash</div>${sysPays.map(x => row(short(String(x.payment_date).slice(0,10)), peso(x.amount) + (x.coverage_from ? ' · for ' + mon(x.coverage_from) + (x.coverage_months > 1 ? ' + ' + (x.coverage_months - 1) + ' more' : '') : '') + (x.gcash_ref ? ' · ref …' + esc(String(x.gcash_ref).slice(-4)) : ''))).join('')}</div>` : ''}`;
     };
-    const info = () => `<div class="sd-card"><div class="sd-grid">
+    const info = () => photoBlock() + `<div class="sd-card"><div class="sd-grid">
         <div><div class="sd-h">Identity</div>
           ${row('Subscriber', esc(sub.name))}${row('Account no.', esc(sub.acct_no))}${row('Area', esc(sub.area))}${row('Plan', [sub.plan_type, sub.plan_mbps ? sub.plan_mbps + ' Mbps' : ''].filter(Boolean).map(esc).join(' · '))}
           ${row('Status', esc([sub.status, sub.billing_status].filter(Boolean).join(' · ')) + (sub.billing_note ? ' <span style="color:#6b7280;font-weight:500">' + esc(sub.billing_note) + '</span>' : ''))}
@@ -803,7 +866,7 @@
           ${row('Vendo owner', sub.is_vendo_owner ? 'yes' : '')}${notesRow(sub.notes)}
           <div class="sd-h pink" style="margin-top:14px">📍 Location &amp; contact</div>
           ${row('Address', esc(sub.address) + cpy(sub.address))}${row('Contact', (textNo ? esc(textNo) + ' <span style="color:#0146a0;font-weight:500" title="the number Spawn Text uses">📱 Spawn Text</span>' + cpy(textNo) + (sub.phone && sub.phone !== textNo ? '<br><span style="font-weight:500;color:#6b7280">record: ' + esc(sub.phone) + '</span>' + cpy(sub.phone) : '') : esc(sub.phone) + cpy(sub.phone)))}${row('Facebook', esc(sub.fb_name) + cpy(sub.fb_name))}
-          ${row('GPS', hasGps ? `${sub.lat}, ${sub.lng}${cpy(sub.lat + ',' + sub.lng)} <a href="${gmaps}" target="_blank" rel="noopener" style="color:#025ac6">Maps ↗</a>${sub.gps_place ? ' <span style="color:#6b7280;font-weight:500">· ' + esc(sub.gps_place) + '</span>' : ''}` : '<span style="color:#b45309">none yet — pin it in Spawn Collect</span>')}
+          ${row('GPS', (hasGps ? `${sub.lat}, ${sub.lng}${cpy(sub.lat + ',' + sub.lng)} <a href="${gmaps}" target="_blank" rel="noopener" style="color:#025ac6">Maps ↗</a>${sub.gps_place ? ' <span style="color:#6b7280;font-weight:500">· ' + esc(sub.gps_place) + '</span>' : ''}` : '<span style="color:#b45309">none yet</span>') + gpsBtn)}<div class="sd-gps-tool"></div>
         </div>
         <div><div class="sd-h green">💳 Billing</div>
           ${row('Monthly', sub.monthly_amount ? peso(sub.monthly_amount) : '')}${row('Due', esc(dd))}${row('Pays by', esc(howOf(sub)) + (sub.usual_collector ? ' · ' + esc(sub.usual_collector) : ''))}
@@ -812,7 +875,56 @@
           ${row('Last paid', bk.last_paid ? `${short(bk.last_paid)} · ${peso(bk.last_amount)}${bk.last_for ? ' <span style="color:#6b7280;font-weight:500">for ' + mon(bk.last_for) + '</span>' : ''}${bk.last_or ? ' · OR ' + esc(bk.last_or) : ''}${bk.last_by ? ' · ' + esc(bk.last_by) : ''}` : '')}
           ${row('Installed', [sub.date_installed ? short(String(sub.date_installed).slice(0,10)) : '', sub.installer].filter(Boolean).map(esc).join(' · '))}
           <div class="sd-kpi"><div><small>Lifetime paid (${live.length} payment${live.length===1?'':'s'})</small><b style="color:#025ac6">${peso(lifetime)}</b></div><div><small>Months on record</small><b>${months.length}</b></div><div><small>Linked numbers</small><b>${nums.length}</b></div></div>
-        </div></div></div>`;
+        </div></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px"><button type="button" class="sd-edit-open" style="height:32px;padding:0 16px;background:#fff;color:#025ac6;border:1px solid #bfd4fb;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">✏️ Edit info</button></div></div>`;
+    // 2026-11-26: edit the subscriber's details in place (admin password; spawn_sub_details_set checks + logs every change).
+    // Plan / monthly amount and cut-off keep their own flows, so they are not in this form.
+    let editing = false;
+    const SD_AREAS = ['DIPOLOG','DAPITAN','ROXAS','POLANCO','SINDANGAN','MINAOG','SINAMAN','UNKNOWN'];
+    const SD_PAY = [['','—'],['gcash','GCash'],['cash','Cash (collector)'],['office','Office'],['mixed','Mixed'],['unknown','Not sure']];
+    const ein = (label, key, val, type, ph) => `<label style="display:block;margin-bottom:10px"><span style="display:block;font-size:12px;color:#374151;font-weight:700;margin-bottom:3px">${label}</span>`
+      + (type === 'textarea' ? `<textarea data-k="${key}" rows="3" placeholder="${ph||''}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit;resize:vertical">${esc(val == null ? '' : val)}</textarea>`
+        : type === 'area' ? `<select data-k="${key}" style="width:100%;height:36px;padding:0 8px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit;background:#fff">${SD_AREAS.map(a => `<option value="${a}"${String(val||'UNKNOWN').toUpperCase()===a?' selected':''}>${a==='UNKNOWN'?'Not set':a.charAt(0)+a.slice(1).toLowerCase()}</option>`).join('')}</select>`
+        : type === 'pay' ? `<select data-k="${key}" style="width:100%;height:36px;padding:0 8px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit;background:#fff">${SD_PAY.map(([v,l]) => `<option value="${v}"${(val||'')===v?' selected':''}>${l}</option>`).join('')}</select>`
+        : `<input data-k="${key}" type="${type||'text'}" value="${esc(val == null ? '' : String(val))}" placeholder="${ph||''}"${type==='number'?' inputmode="numeric" min="1" max="31"':''} style="width:100%;box-sizing:border-box;height:36px;padding:0 9px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit">`)
+      + `</label>`;
+    const editForm = () => `<div class="sd-card"><div class="sd-h">✏️ Edit subscriber info</div><div class="sd-grid">
+        <div>${ein('Name', 'name', sub.name)}${ein('Area', 'area', sub.area, 'area')}${ein('Address', 'address', sub.address, 'text', 'purok, barangay, town')}
+          ${ein('Phone', 'phone', sub.phone, 'tel', '09xx xxx xxxx')}${ein('Facebook name', 'fb_name', sub.fb_name)}</div>
+        <div>${ein('Due day (of the month)', 'due_day', sub.due_day, 'number', '1 to 31')}${ein('Usually pays on day', 'pay_pref_day', sub.pay_pref_day, 'number', '1 to 31')}
+          ${ein('Pays by', 'pay_mode', sub.pay_mode, 'pay')}${ein('Usual collector', 'usual_collector', sub.usual_collector)}
+          ${ein('Installed', 'date_installed', sub.date_installed ? String(sub.date_installed).slice(0,10) : '', 'date')}${ein('Installer', 'installer', sub.installer)}</div></div>
+        ${ein('Notes', 'notes', sub.notes, 'textarea', 'anything to remember')}
+        <div style="font-size:12px;color:#6b7280;margin:-2px 0 10px">Plan / monthly amount and cut-off have their own buttons, so they are not here.</div>
+        <div style="display:flex;gap:8px;align-items:center"><button type="button" class="sd-edit-save" style="height:36px;padding:0 20px;background:#025ac6;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">Save</button>
+          <button type="button" class="sd-edit-cancel" style="height:36px;padding:0 14px;background:#fff;color:#374151;border:1px solid #d1d5db;border-radius:8px;font-size:14px;cursor:pointer;font-family:inherit">Cancel</button>
+          <span class="sd-edit-msg" style="font-size:13px"></span></div></div>`;
+    const editWire = () => {
+      const op = pg.querySelector('.sd-edit-open'); if (op) op.onclick = () => { editing = true; draw('info'); };
+      const cn = pg.querySelector('.sd-edit-cancel'); if (cn) cn.onclick = () => { editing = false; draw('info'); };
+      const sv = pg.querySelector('.sd-edit-save'); if (!sv) return;
+      sv.onclick = async () => {
+        const m = pg.querySelector('.sd-edit-msg'); const say = (t, bad) => { m.style.color = bad ? '#d91934' : '#6b7280'; m.textContent = t; };
+        const patch = {};
+        pg.querySelectorAll('[data-k]').forEach(el => { const k = el.dataset.k; const nv = el.value.trim();
+          let ov = sub[k] == null ? '' : String(sub[k]); if (k === 'date_installed') ov = ov.slice(0,10); if (k === 'area' && !ov) ov = 'UNKNOWN';
+          if (nv !== ov) patch[k] = nv; });
+        if (!Object.keys(patch).length) { editing = false; draw('info'); return; }
+        if (patch.name !== undefined && !patch.name) { say('Name cannot be blank', true); return; }
+        const pw = typeof askAdminPw === 'function' ? await askAdminPw('Enter admin password to save ' + Object.keys(patch).length + ' change(s).') : prompt('Admin password');
+        if (pw === null) return;
+        if (pw !== '101510') { if (typeof markAdminPwWrong === 'function') markAdminPwWrong(); say('Wrong password', true); return; }
+        sv.disabled = true; say('Saving…');
+        try {
+          const r = await fetch(`${_SB}/rest/v1/rpc/spawn_sub_details_set`, { method:'POST', headers:Object.assign({}, _HDR, { 'Content-Type':'application/json' }), body:JSON.stringify({ p_sub_id:sub.id, p_patch:patch, p_pw:pw }) });
+          let j = null; try { j = await r.json(); } catch (_) {}
+          if (!r.ok || !j || j.ok === false) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
+          if (j.sub) { Object.assign(sub, j.sub); if (bk && bk.id === sub.id) { if (j.sub.name) bk.name = j.sub.name; if (j.sub.area) bk.area = j.sub.area; } }
+          if (typeof toast === 'function') toast('✅ Saved');
+          close(); subDetail(sub.id);
+        } catch (e) { sv.disabled = false; say('Not saved: ' + e.message, true); }
+      };
+    };
     const ledger = () => `<div class="sd-card"><div class="sd-h">📅 Month ledger <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#6b7280">· from BASHANG, the payment sheet and Spawn Collect</span></div>
         <div class="sc-scroll"><table class="sc-tbl"><thead><tr><th>For</th><th>Paid on</th><th class="n">Amount</th><th>OR / ref</th><th>Received by</th><th>Source</th></tr></thead><tbody>${months.map(m => `<tr><td><b>${mon(m.ym)}</b></td><td>${m.paid_date ? short(m.paid_date) : '<span style="color:#d91934">unpaid</span>'}</td><td class="n">${m.amount != null ? peso(m.amount) : '—'}</td><td>${esc(m.or_no || '—')}</td><td>${esc(m.received_by || '—')}</td><td style="color:#6b7280">${esc(srcL[m.source] || m.source || '')}${m.check_flag ? ' · <span style="color:#b45309">' + esc(String(m.check_flag).replace('_',' ')) + '</span>' : ''}${Number(m.balance) > 0 ? ' · <span style="color:#d91934">balance ' + peso(m.balance) + '</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="6" style="color:#9ca3af">No months on record.</td></tr>'}</tbody></table></div></div>
       <div class="sd-card"><div class="sd-h">🧾 Payments <span style="font-weight:500;text-transform:none;letter-spacing:0;color:#6b7280">· ${live.length} · ${peso(lifetime)}${vd.length ? ' · ' + vd.length + ' voided' : ''}</span></div>
@@ -820,7 +932,7 @@
       ${deds.length ? `<div class="sd-card"><div class="sd-h">📶 No-internet deductions</div><div class="sc-scroll"><table class="sc-tbl"><thead><tr><th>For</th><th class="n">Days</th><th class="n">Amount</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${deds.map(d=>`<tr${d.voided_at?' style="opacity:.5;text-decoration:line-through"':''}><td>${mon(d.ym)}</td><td class="n">${d.days}</td><td class="n">−${peso(d.amount)}</td><td>${esc(d.reason||'')}</td><td>${esc(d.approved_by||'')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
     const contact = () => `<div class="sd-card"><div class="sd-grid"><div><div class="sd-h pink">📍 Location</div>
           ${row('Address', esc(sub.address) + cpy(sub.address))}${row('Area', esc(sub.area))}
-          ${row('GPS', hasGps ? `${sub.lat}, ${sub.lng}${cpy(sub.lat + ',' + sub.lng)}` : '<span style="color:#b45309">none yet — pin it in Spawn Collect</span>')}${hasGps ? row('Pinned', [sub.gps_updated_at ? dt(sub.gps_updated_at) : '', sub.gps_source, sub.gps_place].filter(Boolean).map(esc).join(' · ')) : ''}
+          ${row('GPS', (hasGps ? `${sub.lat}, ${sub.lng}${cpy(sub.lat + ',' + sub.lng)}` : '<span style="color:#b45309">none yet</span>') + gpsBtn)}<div class="sd-gps-tool"></div>${hasGps ? row('Pinned', [sub.gps_updated_at ? dt(sub.gps_updated_at) : '', sub.gps_source, sub.gps_place].filter(Boolean).map(esc).join(' · ')) : ''}
           ${hasGps ? `<a href="${gmaps}" target="_blank" rel="noopener" style="display:inline-block;margin-top:4px;background:#025ac6;color:#fff;text-decoration:none;font-weight:800;font-size:13px;padding:9px 14px;border-radius:10px">📍 Open in Google Maps</a>` : ''}
         </div><div><div class="sd-h">Contact</div>
           ${row('Phone', sub.phone ? `<a href="tel:${esc(sub.phone)}" style="color:#025ac6">${esc(sub.phone)}</a>` + cpy(sub.phone) : '')}${row('Facebook', esc(sub.fb_name) + cpy(sub.fb_name))}${row('Usual collector', esc(sub.usual_collector))}
@@ -837,13 +949,15 @@
       </div>`; };
     const draw = k => { pg.querySelectorAll('.sd-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === k));
       if (k === 'gcash' && !gcLoaded) { pg.querySelector('.sd-body').innerHTML = '<div class="sd-card" style="color:#6b7280">Checking their GCash refs against the statements…</div>'; gcLoad().then(() => { if (document.getElementById('sd-page') === pg && pg.querySelector('.sd-tabs button.on') && pg.querySelector('.sd-tabs button.on').dataset.t === 'gcash') pg.querySelector('.sd-body').innerHTML = gcashT(); }); return; }
-      pg.querySelector('.sd-body').innerHTML = k === 'ledger' ? ledger() : k === 'contact' ? contact() : k === 'text' ? text() : k === 'gcash' ? gcashT() : info(); };
+      if (k !== 'info') editing = false;
+      pg.querySelector('.sd-body').innerHTML = k === 'ledger' ? ledger() : k === 'contact' ? contact() : k === 'text' ? text() : k === 'gcash' ? gcashT() : editing ? editForm() : info(); gpsWire(); photoWire(); editWire(); };
     pg.innerHTML = `<div class="sd-win"><div class="sd-top"><div style="flex:1;min-width:0"><b>${esc(sub.name)}${sub.acct_no ? ' <span style="opacity:.8;font-weight:600">#' + esc(sub.acct_no) + '</span>' : ''}</b><small>${esc(sub.area || '—')}${sub.monthly_amount ? ' · ' + peso(sub.monthly_amount) + '/mo' : ''}${dd ? ' · due ' + esc(dd) : ''}${stt ? ' · ' + esc(stt.l) : ''}${Number(bk.owed) > 0 ? ' · <b>owes ' + peso(bk.owed) + '</b>' : ''}</small></div>
-        <a class="sd-btn" href="#" id="sd-chat">💬 Open chat</a>${hasGps ? `<a class="sd-btn" href="${gmaps}" target="_blank" rel="noopener">📍 Maps</a>` : ''}<button type="button" class="sd-x" id="sd-x" aria-label="Close">✕</button></div>
+        <a class="sd-btn" href="#" id="sd-edit" style="background:#fff;color:#025ac6">✏️ Edit info</a><a class="sd-btn" href="#" id="sd-chat">💬 Open chat</a>${hasGps ? `<a class="sd-btn" href="${gmaps}" target="_blank" rel="noopener">📍 Maps</a>` : ''}<button type="button" class="sd-x" id="sd-x" aria-label="Close">✕</button></div>
       <div class="sd-tabs">${tabs.map(([k, l]) => `<button type="button" data-t="${k}">${l}</button>`).join('')}</div><div class="sd-scroll"><div class="sd-body"></div></div></div>`;
     pg.querySelector('#sd-x').onclick = close;
     { const oc = pg.querySelector('#sd-chat'); if (oc) oc.onclick = ev => { ev.preventDefault(); close(); if (typeof window.spawnOpenChat === 'function') window.spawnOpenChat(sub.id); }; }   // 2026-11-07: opens their chat in the 💬 Spawn Text tab
     pg.querySelectorAll('.sd-tabs button').forEach(b => b.onclick = () => draw(b.dataset.t));
+    { const eb = pg.querySelector('#sd-edit'); if (eb) eb.onclick = ev => { ev.preventDefault(); editing = true; draw('info'); const sc = pg.querySelector('.sd-scroll'); if (sc) sc.scrollTop = 0; }; }   // 2026-11-26: always visible, no scrolling to find it
     draw('info');
   }
 
@@ -1282,6 +1396,8 @@
   }
 
   // The tab button calls subscribersInit(); route it through the sections.
-  window.subscribersInit = function(){ stGo(stTab); };
+  window.subscribersInit = function(){ if (stTab === 'new' && window.__installGapsOn !== true) stTab = 'pck'; stGo(stTab); };
+  window.stBarRefresh = () => { if (document.getElementById('st-bar')) stShell(false); };   // 2026-12-05: dash.26 adds/removes 🆕 New once it knows the switch
+  window.subGoTab = k => stGo(k);   // 2026-11-20: deep links / "Fix it" (dash.22.nav.js) open a sub-tab, e.g. 'exc'
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', liveStart); else liveStart();
 })();

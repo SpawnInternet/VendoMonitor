@@ -190,8 +190,13 @@ function _gpsAgeDays(updatedAt){
   if(!updatedAt) return null;
   return Math.floor((Date.now() - new Date(updatedAt).getTime())/86400000);
 }
+/* 2026-11-26: a pin does not go bad with age — a vendo does not move. 'check' = the pin
+   looks wrong (shared with another vendo, or listed in a different area from every vendo
+   around it); age (fresh / aging / old) is only shown as information. */
+let _gpsSuspect = {};
 function _gpsStatus(v){
   if(v.lat==null||v.lng==null) return 'missing';
+  if(_gpsSuspect[v.id]) return 'check';
   const age=_gpsAgeDays(v.gps_updated_at);
   if(age==null) return 'old';
   if(age<30) return 'fresh';
@@ -199,7 +204,7 @@ function _gpsStatus(v){
   return 'old';
 }
 function _gpsColor(status){
-  return status==='fresh'?'#16a34a':status==='aging'?'#d97706':status==='missing'?'#9ca3af':'#dc2626';
+  return status==='check'?'#dc2626':status==='missing'?'#9ca3af':status==='fresh'?'#16a34a':'#475569';
 }
 
 async function gpsTraceLoad(){
@@ -207,27 +212,47 @@ async function gpsTraceLoad(){
   if(!listEl) return;
   listEl.innerHTML='<div style="text-align:center;padding:40px;color:#6b7280;font-size:13px;">⏳ Loading vendos…</div>';
   try{
-    const rows = await sbAll('vendos', 'select=id,sheet_name,tg_name,owner_name,area,address,lat,lng,gps,gps_updated_at,photo_url,status&status=eq.active&order=area.asc');
+    // read every page or fail loudly — a half-loaded list would show wrong counts
+    const q='select=id,sheet_name,tg_name,owner_name,area,address,lat,lng,gps,gps_updated_at,photo_url,status&status=eq.active&order=id.asc';
+    const rows = await _gpsFetchAll('vendos', q);
     _gpsAllVendos = Array.isArray(rows)?rows:[];
+    _gpsSuspect = (window.SpawnGps && SpawnGps.suspects) ? SpawnGps.suspects(_gpsAllVendos) : {};
 
     // Summary
     const total=_gpsAllVendos.length;
     const hasGps=_gpsAllVendos.filter(v=>v.lat!=null&&v.lng!=null).length;
     const missing=total-hasGps;
-    const old=_gpsAllVendos.filter(v=>_gpsStatus(v)==='old'&&v.lat!=null).length;
-    const fresh=_gpsAllVendos.filter(v=>_gpsStatus(v)==='fresh').length;
+    const check=Object.keys(_gpsSuspect).length;
     const pct=total>0?Math.round(hasGps/total*100):0;
-    document.getElementById('gps-summary').innerHTML=`
-      <div class="stat" style="border-bottom-color:#16a34a"><div class="sl">GPS Coverage</div><div class="sv" style="color:#16a34a">${pct}%</div></div>
-      <div class="stat"><div class="sl">Has GPS</div><div class="sv">${hasGps}</div></div>
-      <div class="stat" style="border-bottom-color:#dc2626"><div class="sl">Missing GPS</div><div class="sv" style="color:#dc2626">${missing}</div></div>
-      <div class="stat" style="border-bottom-color:#d97706"><div class="sl">Old / Recheck</div><div class="sv" style="color:#d97706">${old}</div></div>`;
+    const card=(lbl,val,col,st,tip)=>`<div class="stat" title="${tip}" onclick="gpsQuick('${st}')" style="cursor:pointer;border-bottom-color:${col}"><div class="sl">${lbl}</div><div class="sv" style="color:${col}">${val}</div></div>`;
+    document.getElementById('gps-summary').innerHTML=
+        card('GPS Coverage',pct+'%','#16a34a','','Active vendos with a pin')
+      + card('Has GPS',hasGps,'#1e293b','has','Show vendos with a pin')
+      + card('Missing GPS',missing,'#dc2626','missing','Show vendos with no pin')
+      + card('⚠ Check pin',check,'#d97706','check','Pins that look wrong: shared with another vendo, or listed in a different area from every vendo around it');
 
     gpsInitMap();
     gpsTraceFilter();
   }catch(e){
     listEl.innerHTML='<div style="color:#dc2626;text-align:center;padding:40px 0;">Error: '+e.message+'</div>';
   }
+}
+
+async function _gpsFetchAll(table, query){
+  const all=[];
+  for(let off=0;;off+=1000){
+    const r=await fetch(`${SB_URL}/rest/v1/${table}?${query}&limit=1000&offset=${off}`,{headers:HDR});
+    if(!r.ok) throw new Error(table+' read failed ('+r.status+') — counts not shown so they are not wrong');
+    const rows=await r.json();
+    if(!Array.isArray(rows)) throw new Error(table+' read failed');
+    all.push(...rows);
+    if(rows.length<1000) break;
+  }
+  return all;
+}
+function gpsQuick(st){
+  const sel=document.getElementById('gps-status'); if(sel) sel.value=st;
+  gpsTraceFilter();
 }
 
 function gpsInitMap(){
@@ -276,9 +301,10 @@ function gpsTraceFilter(){
     if(area&&v.area!==area) return false;
     const st=_gpsStatus(v);
     if(status==='nophoto'){ if(v.photo_url) return false; }
+    else if(status==='has'){ if(st==='missing') return false; }
     else if(status&&st!==status) return false;
     if(q){
-      const hay=((v.sheet_name||'')+(v.tg_name||'')+(v.owner_name||'')+(v.address||'')).toLowerCase();
+      const hay=((v.sheet_name||'')+' '+(v.tg_name||'')+' '+(v.owner_name||'')+' '+(v.address||'')+' '+(_gpsSuspect[v.id]||'')).toLowerCase();
       if(!hay.includes(q)) return false;
     }
     return true;
@@ -286,6 +312,9 @@ function gpsTraceFilter(){
 
   rows.sort((a,b)=>{
     if(sort==='name') return (a.sheet_name||a.tg_name||'').localeCompare(b.sheet_name||b.tg_name||'');
+    // pins to check first, then missing, then by age
+    const pa=_gpsSuspect[a.id]?0:1, pb=_gpsSuspect[b.id]?0:1;
+    if(sort==='oldest' && pa!==pb) return pa-pb;
     const aa=a.gps_updated_at?new Date(a.gps_updated_at).getTime():0;
     const bb=b.gps_updated_at?new Date(b.gps_updated_at).getTime():0;
     // missing GPS (0) should sort to top for 'oldest'
@@ -304,7 +333,8 @@ function gpsTraceRender(rows){
     const color=_gpsColor(st);
     const age=_gpsAgeDays(v.gps_updated_at);
     const name=v.sheet_name||v.tg_name||'—';
-    const statusLabel=st==='missing'?'❌ No GPS':st==='fresh'?'🟢 '+age+'d':st==='aging'?'🟡 '+age+'d':(age!=null?'🔴 '+age+'d':'🔴 unknown');
+    const statusLabel=st==='missing'?'❌ No GPS':st==='check'?'⚠ Check pin':(age!=null?'📍 saved '+age+'d ago':'📍 date unknown');
+    const why=_gpsSuspect[v.id]?`<div style="font-size:10px;color:#b45309;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String(_gpsSuspect[v.id]).replace(/</g,'&lt;')}</div>`:'';
     const photoThumb=v.photo_url
       ? `<img src="${v.photo_url}" onclick="event.stopPropagation();collectorPhotoFullviewUrl('${v.photo_url}','${(name||'').replace(/'/g,'')}')" style="width:38px;height:38px;border-radius:8px;object-fit:cover;cursor:pointer;flex-shrink:0;border:1px solid #e5e7eb;">`
       : `<div style="width:38px;height:38px;border-radius:8px;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">📷</div>`;
@@ -313,6 +343,7 @@ function gpsTraceRender(rows){
       <div style="flex:1;min-width:0;">
         <div style="font-weight:700;font-size:13px;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${name}</div>
         <div style="font-size:10px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${v.area||'—'} · ${v.address||'no address'}</div>
+        ${why}
       </div>
       <div style="text-align:right;flex-shrink:0;">
         <div style="font-size:11px;font-weight:700;color:${color};">${statusLabel}</div>
@@ -360,15 +391,27 @@ function gpsOpenEditor(vendoId){
           <button onclick="gpsUploadPhoto(${v.id})" style="padding:7px 14px;background:#1565c0;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;">📷 ${v.photo_url?'Change':'Add'} Photo</button>
         </div>
       </div>
-      <!-- GPS input -->
-      <label style="font-size:11px;color:#6b7280;font-weight:600;">GPS Coordinates (lat, lng)</label>
-      <input id="gps-edit-coords" value="${v.lat!=null?v.lat+', '+v.lng:''}" placeholder="8.59709, 123.35454"
-        style="width:100%;height:38px;padding:0 10px;border:1.5px solid #d1d5db;border-radius:8px;font-size:14px;margin-top:4px;margin-bottom:6px;box-sizing:border-box;font-family:monospace;">
-      <div style="font-size:10px;color:#9ca3af;margin-bottom:12px;">💡 Tip: paste from the Conota camera photo overlay, or from Google Maps</div>
-      <button onclick="gpsSaveCoords(${v.id})" style="width:100%;height:40px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">💾 Save GPS</button>
+      <!-- GPS: shared reader (EXIF → stamp OCR → paste), checked against nearby vendos -->
+      ${_gpsSuspect[v.id]?`<div style="background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;margin-bottom:8px;">⚠ ${String(_gpsSuspect[v.id]).replace(/</g,'&lt;')}</div>`:''}
+      <div id="gps-edit-reader"></div>
     </div>
   </div>`;
   document.body.appendChild(ov);
+  gpsMountReader(v, window._gpsPickedFile||null);
+  window._gpsPickedFile=null;
+}
+function gpsMountReader(v, file){
+  const host=document.getElementById('gps-edit-reader');
+  if(!host) return;
+  if(!window.SpawnGps){ host.innerHTML='<div style="color:#dc2626;font-size:12px;">GPS reader did not load — refresh the page.</div>'; return; }
+  SpawnGps.panel(host,{kind:'vendo', id:v.id, name:v.sheet_name||v.tg_name, area:v.area, lat:v.lat, lng:v.lng, photoUrl:v.photo_url, file,
+    onSaved:(g,out)=>{
+      v.lat=g.lat; v.lng=g.lng; v.gps=g.lat+', '+g.lng; v.gps_updated_at=new Date().toISOString();
+      if(out&&out.photoUrl) v.photo_url=out.photoUrl;
+      _gpsSuspect=SpawnGps.suspects(_gpsAllVendos);
+      document.getElementById('gps-editor')?.remove();
+      gpsInitMap(); gpsTraceFilter();
+    }});
 }
 
 async function gpsSaveCoords(vendoId){
@@ -417,18 +460,10 @@ function gpsUploadPhoto(vendoId){
   inp.onchange=async()=>{
     const file=inp.files[0]; if(!file) return;
     const pw=await askAdminPw('Enter admin password to confirm.'); if(pw===null)return; if(pw!=='101510'){ markAdminPwWrong(); toast('Wrong password'); return; }
-    // Try to read GPS from photo EXIF BEFORE compression (compression strips EXIF)
-    try{
-      const gps=await readExifGps(file);
-      if(gps){
-        const inpEl=document.getElementById('gps-edit-coords');
-        if(inpEl){ inpEl.value=gps.lat.toFixed(6)+', '+gps.lng.toFixed(6); inpEl.style.background='#dcfce7'; }
-        toast('📍 GPS found in photo: '+gps.lat.toFixed(5)+', '+gps.lng.toFixed(5));
-      }
-    }catch(e){ /* no EXIF GPS — silent */ }
     toast('Compressing & uploading…');
     try{
-      const blob=await compressImage(file,600,0.82);
+      // 1600px keeps a GPS stamp readable later; 600px made the stamp text unreadable
+      const blob=await compressImage(file,1600,0.85);
       const path='vendo-profiles/vendo_'+vendoId+'.jpg';
       const up=await fetch(`${SB_URL}/storage/v1/object/harvest-photos/${path}`,{
         method:'POST',
@@ -440,11 +475,10 @@ function gpsUploadPhoto(vendoId){
         headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
         body:JSON.stringify({photo_url:publicUrl})});
       if(v) v.photo_url=publicUrl;
-      toast('✅ Photo saved!');
-      // Re-open editor but preserve any GPS we just auto-filled
-      const filled=document.getElementById('gps-edit-coords')?.value||'';
+      toast('✅ Photo saved — reading its GPS…');
+      // re-open the editor and read GPS from the ORIGINAL file (EXIF survives there, not in the compressed copy)
+      window._gpsPickedFile=file;
       gpsOpenEditor(vendoId);
-      if(filled){ const el=document.getElementById('gps-edit-coords'); if(el&&!el.value){ el.value=filled; el.style.background='#dcfce7'; } }
       gpsTraceFilter();
     }catch(e){ toast('Error: '+e.message); }
   };
@@ -1060,6 +1094,7 @@ function showP(id, btn) {
   if(id==="suspicious") loadSuspicious();
   if(id==="joborders")  { colLoad(); }
   if((id==="spawntext"||id==="spawnfinance") && typeof window.spawnAppsShown==="function") window.spawnAppsShown(id);   // 2026-11-07 apps inside Vendo Monitor
+  if(id==="employees" && typeof window.employeesTabShown==='function') window.employeesTabShown();   // 2026-11-19 digital employees chat
   if(id==="spawnjobs"){
     var frm=document.getElementById('spawnjobs-frame');
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
@@ -1115,60 +1150,89 @@ function changeYear(y) {
 // ══════════════════════════════════════════════════════════
 // GLOBAL SEARCH
 // ══════════════════════════════════════════════════════════
-function showSearchDrop() {
-  if (allVendos.length) document.getElementById("search-drop").style.display = "block";
+/* 2026-11-26: place the results under the search box and inside the screen. It used to hang from the box's
+   right edge at 320 px wide, so in a narrow window (box at the left edge) half of it was off-screen. */
+function placeSearchDrop() {
+  const inp = document.getElementById("global-search"), dd = document.getElementById("search-drop");
+  if (!inp || !dd) return;
+  const r = inp.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
+  const w = Math.min(380, vw - 16);
+  let left = r.right - w;                 // line up with the box's right edge (wide screens)
+  if (left < 8) left = r.left;            // not enough room on the left: line up with its left edge
+  left = Math.max(8, Math.min(left, vw - w - 8));
+  dd.style.position = "fixed";
+  dd.style.left = left + "px";
+  dd.style.right = "auto";
+  dd.style.top = (r.bottom + 4) + "px";
+  dd.style.width = w + "px";
+  dd.style.maxHeight = Math.max(160, Math.min(420, vh - r.bottom - 16)) + "px";
+  dd.style.zIndex = "1000";
 }
+function showSearchDrop() {
+  const dd = document.getElementById("search-drop"); if (!dd) return;
+  if (allVendos.length || dd.innerHTML.trim()) { placeSearchDrop(); dd.style.display = "block"; }
+}
+window.addEventListener("resize", () => { const dd = document.getElementById("search-drop"); if (dd && dd.style.display === "block") placeSearchDrop(); });
+window.addEventListener("scroll", () => { const dd = document.getElementById("search-drop"); if (dd && dd.style.display === "block") placeSearchDrop(); }, true);
 function hideSearchDrop() { document.getElementById("search-drop").style.display = "none"; }
 
+/* ── Global search (2026-11-25): vendos + subscribers straight from the DB.
+   Click a vendo → its profile window on the Ledger tab; click a subscriber → the subscriber page. ── */
+let _gsT = null, _gsSeq = 0;
 function globalSearch(q) {
   const drop = document.getElementById("search-drop");
-  if (!q || q.length < 2) { drop.style.display = "none"; return; }
-  const ql = q.toLowerCase();
-
-  // Primary: match TG name from allVendos (transaction-based)
-  let results = allVendos.filter(v => v.vendo.toLowerCase().includes(ql)).slice(0, 10);
-
-  // Secondary: if fewer than 5 results, also search sheet_name in allVendos registry
-  // and cross-reference to allVendos by tg_name
-  if (results.length < 5 && allVendos && allVendos.length) {
-    const sheetMatches = allVendos.filter(v =>
-      v.sheet_name && v.sheet_name.toLowerCase().includes(ql) && v.tg_name
-    );
-    for (const sm of sheetMatches) {
-      const already = results.find(r => r.vendo === sm.tg_name);
-      if (!already) {
-        const fromAll = allVendos.find(r => r.vendo === sm.tg_name);
-        if (fromAll) results.push(fromAll);
-        else results.push({ vendo: sm.tg_name, area: sm.area || '—', sales: 0, txn_count: 0, _sheetLabel: sm.sheet_name });
-      }
-      if (results.length >= 10) break;
-    }
-  }
-
-  if (!results.length) { drop.style.display = "none"; return; }
-  drop.style.display = "block";
-  drop.innerHTML =
-    `<div style="padding:8px 14px;background:#f0f4ff;border-bottom:1px solid var(--bd);font-size:11px;color:#1565c0;font-weight:600;">
-      ${results.length} vendos found — click to view transactions
-    </div>` +
-    results.map(v => {
-      // Find sheet_name label if available
-      const reg = allVendos ? allVendos.find(x => x.tg_name === v.vendo) : null;
-      const sheetLabel = reg && reg.sheet_name ? `<span style="color:#7c3aed;font-size:10px;margin-left:6px;">📋 ${reg.sheet_name}</span>` : '';
-      return `
-    <div onclick="openVendoFromSearch('${esc(v.vendo)}','${v.area}')"
-      style="padding:11px 14px;border-bottom:1px solid var(--bd);cursor:pointer;display:flex;justify-content:space-between;align-items:center;transition:background .12s;"
-      onmouseover="this.style.background='#f0f4ff'" onmouseout="this.style.background=''">
-      <div>
-        <div style="font-weight:600;font-size:13px;color:#1a1d2e">${v.vendo}${sheetLabel}</div>
-        <div style="font-size:11px;color:var(--mu);margin-top:2px">📍 ${v.area} · ${parseInt(v.txn_count||v.txns||0).toLocaleString()} txns</div>
-      </div>
-      <div style="text-align:right;flex-shrink:0;margin-left:8px;">
-        <div style="font-weight:700;color:#1565c0;font-size:13px">${fmt(v.sales)}</div>
-        <div style="font-size:10px;color:#9FE1CB;font-weight:600;">→ View txns</div>
-      </div>
-    </div>`;
-    }).join("");
+  clearTimeout(_gsT);
+  q = String(q||'').trim();
+  if (q.length < 2) { drop.style.display = "none"; return; }
+  placeSearchDrop(); drop.style.display = "block";
+  drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:#6b7280;">Searching…</div>';
+  const seq = ++_gsSeq;
+  _gsT = setTimeout(async () => {
+    const enc = encodeURIComponent('*' + q + '*');
+    const H = (typeof _HDR !== 'undefined') ? _HDR : {apikey:'gw', Authorization:'Bearer gw', 'Content-Type':'application/json'};
+    const get = (path) => fetch((window.__SPAWN_SB||_SB) + '/rest/v1/' + path, {headers:H}).then(r => r.ok ? r.json() : []).catch(() => []);
+    const isNum = /^\d+$/.test(q);
+    const [vend, subs] = await Promise.all([
+      get('vendos?select=id,sheet_name,tg_name,owner_name,area,vlan,vendo_code,status,last_harvest_date&status=neq.merged&or=(sheet_name.ilike.'+enc+',tg_name.ilike.'+enc+',owner_name.ilike.'+enc+',vendo_code.ilike.'+enc+(isNum?',vlan.eq.'+q:'')+')&order=sheet_name.asc&limit=10'),
+      get('subscribers?select=id,name,acct_no,area,address,phone,status,plan_mbps,monthly_amount&or=(name.ilike.'+enc+',acct_no.ilike.'+enc+',address.ilike.'+enc+')&order=name.asc&limit=10')
+    ]);
+    if (seq !== _gsSeq) return;
+    const V = Array.isArray(vend) ? vend : [], S = Array.isArray(subs) ? subs : [];
+    if (!V.length && !S.length) { drop.innerHTML = '<div style="padding:12px 14px;font-size:12px;color:#6b7280;">Nothing matched "'+esc(q)+'"</div>'; return; }
+    const hdr = (t, n, c) => `<div style="padding:7px 14px;background:${c}10;border-bottom:1px solid var(--bd);border-top:1px solid var(--bd);font-size:10px;color:${c};font-weight:800;text-transform:uppercase;letter-spacing:.05em;">${t} · ${n}</div>`;
+    const row = (onclick, title, sub, right) => `
+      <div onclick="${onclick}" style="padding:9px 14px;border-bottom:1px solid var(--bd);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;"
+           onmouseover="this.style.background='#f0f4ff'" onmouseout="this.style.background=''">
+        <div style="min-width:0;"><div style="font-weight:700;font-size:13px;color:#1a1d2e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${title}</div>
+        <div style="font-size:10px;color:#6b7280;margin-top:1px;">${sub}</div></div>
+        <div style="font-size:10px;color:#9ca3af;white-space:nowrap;">${right}</div></div>`;
+    let html = '';
+    if (V.length) html += hdr('🏪 Vendos', V.length, '#1565c0') + V.map(v => {
+      const nm = v.sheet_name || v.tg_name || v.owner_name || ('#'+v.id);
+      const bits = [v.area||'—', v.vlan ? 'VLAN '+v.vlan : null, v.vendo_code||null, (v.tg_name && v.tg_name!==nm) ? '📶 '+v.tg_name : null, (v.owner_name && v.owner_name!==nm) ? '👤 '+v.owner_name : null].filter(Boolean).join(' · ');
+      const right = v.status && v.status!=='active' ? '<span style="color:#dc2626;font-weight:700;">'+esc(v.status)+'</span>' : (v.last_harvest_date ? 'last '+v.last_harvest_date : '');
+      return row("gsOpenVendo("+JSON.stringify(nm).replace(/"/g,'&quot;')+","+JSON.stringify(v.area||'').replace(/"/g,'&quot;')+","+(Number(v.id)||0)+")", esc(nm), esc(bits), right + ' <span style="color:#1565c0;font-weight:700;">open ›</span>');
+    }).join('');
+    if (S.length) html += hdr('👤 Subscribers', S.length, '#0f766e') + S.map(s => {
+      const bits = [s.area||'—', s.acct_no ? '#'+s.acct_no : null, s.plan_mbps ? s.plan_mbps+' Mbps' : null, s.monthly_amount ? '₱'+Number(s.monthly_amount).toLocaleString()+'/mo' : null].filter(Boolean).join(' · ');
+      const right = s.status && !/active/i.test(s.status) ? '<span style="color:#dc2626;font-weight:700;">'+esc(s.status)+'</span>' : '';
+      return row("gsOpenSub("+s.id+")", esc(s.name||('#'+s.id)), esc(bits), right + ' <span style="color:#0f766e;font-weight:700;">details ›</span>');
+    }).join('');
+    drop.innerHTML = html;
+  }, 280);
+}
+async function gsOpenVendo(name, area, id) {
+  document.getElementById("search-drop").style.display = "none";
+  document.getElementById("global-search").value = "";
+  if (typeof window.ensureHarvest === 'function') { try { await window.ensureHarvest(); } catch(e){} }
+  if (typeof htShowVendoProfile === 'function') htShowVendoProfile(name, area, 'info', id || null);
+  else openVendoFromSearch(name, area);
+}
+function gsOpenSub(id) {
+  document.getElementById("search-drop").style.display = "none";
+  document.getElementById("global-search").value = "";
+  if (typeof window.subDetail === 'function') window.subDetail(id);
+  else if (typeof showP === 'function') { showP('subscribers'); setTimeout(() => window.subDetail && window.subDetail(id), 1200); }
 }
 
 async function openVendoFromSearch(vendo, area) {
@@ -1200,33 +1264,11 @@ function htShowVendoFromRow(tr) {
   htShowVendoById(id, name, area);
 }
 
+/* 2026-11-26: one card loader for every page. This copy used to open on Names, look harvests up by name and
+   keep the previous vendo's ledger / keys / SpawnFi on screen; it now hands over to the full loader (Info first, by id). */
 async function htShowVendoById(id, name, area) {
-  let modal = document.getElementById('vp-modal');
-  if (!modal) {
-    // Create modal if not exists (same as htShowVendoProfile)
-    htShowVendoProfile(name, area);
-    return;
-  }
-  modal.style.display='flex';
-  window._vpName=name; window._vpArea=area; window._vpEditMode=false; window._vpVendo=null; window._vpHarvests=null;
-  document.getElementById('vp-title').textContent=name||'—';
-  document.getElementById('vp-sub').textContent=area||'';
-  document.getElementById('vp-edit-btn').textContent='Edit';
-  document.getElementById('vp-body').innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">Loading...</div>';
-  // Activate Names tab by default
-  document.querySelectorAll('.vp-tab').forEach(t=>{t.style.borderBottomColor='transparent';t.style.color='#6b7280';t.style.fontWeight='';});
-  const namesBtn = document.getElementById('vp-tab-names');
-  if(namesBtn){namesBtn.style.borderBottomColor='#1565c0';namesBtn.style.color='#1565c0';namesBtn.style.fontWeight='600';}
-  try {
-    // Look up by id (most reliable)
-    const [vr, hr] = await Promise.all([
-      id ? sb('vendos','id=eq.'+id+'&select=id,sheet_name,owner_name,tg_name,area,vlan,address,contact_number,lat,lng,last_harvest_date,date_installed,installer,status,admin_notes,harvest_interval_days',1)
-         : sb('vendos','sheet_name=eq.'+encodeURIComponent(name)+'&select=id,sheet_name,owner_name,tg_name,area,vlan,address,contact_number,lat,lng,last_harvest_date,date_installed,installer,status,admin_notes,harvest_interval_days',1),
-      sb('harvests','sheet_name=eq.'+encodeURIComponent(name)+'&select=harvest_date,coins_total,coins_free,coins_saloy,coins_old,net_collectible,spawn_share,customer_share,collector,source&order=harvest_date.desc',500)
-    ]);
-    window._vpVendo=vr[0]||null; window._vpHarvests=hr||[];
-    vpRenderNames();
-  } catch(e){document.getElementById('vp-body').innerHTML='<div style="padding:20px;text-align:center;color:#dc2626;">Error: '+e.message+'</div>';}
+  if (typeof htShowVendoProfile !== 'function' && typeof window.ensureHarvest === 'function') { try { await window.ensureHarvest(); } catch(_){} }
+  if (typeof htShowVendoProfile === 'function') return htShowVendoProfile(name, area, 'info', id || null);
 }
 
 
@@ -3489,9 +3531,16 @@ async function loadSkipped() {
         if (v.last_date && (cur.last_date === "—" || v.last_date > cur.last_date)) cur.last_date = v.last_date;
       }
     });
+    // 2026-11-26: some Telegram vendo names are only a number ("11", "23"); show the vendo's real name next to it
+    let tgToName = {};
+    try {
+      const vs = await sbAll("vendos", "select=tg_name,sheet_name,area&tg_name=not.is.null&sheet_name=not.is.null");
+      vs.forEach(v => { if (v.tg_name && v.sheet_name && v.sheet_name !== v.tg_name) tgToName[v.tg_name] = v.sheet_name; });
+    } catch(_) {}
     Object.values(skippedByVendo).forEach(s => {
       s.area = s.areas.join(", ");
       s.rows = Array(s.skipped_count).fill({amount:0}); // placeholder for count
+      s.realName = tgToName[s.vendo] || null;
     });
 
     const total_amt = vendoRows.reduce((s,v)=>s+parseFloat(v.total_amount||0),0);
@@ -3513,7 +3562,7 @@ function filterSkipped() {
   const q    = (document.getElementById("sk-search")?.value||"").toLowerCase();
   const area = document.getElementById("sk-area")?.value||"";
   const vendoList = Object.values(skippedByVendo).filter(v =>
-    (!q || v.vendo.toLowerCase().includes(q)) &&
+    (!q || v.vendo.toLowerCase().includes(q) || (v.realName||'').toLowerCase().includes(q)) &&
     (!area || (v.areas || [v.area]).includes(area))
   );
   renderSkippedTodo(vendoList);
@@ -3530,7 +3579,7 @@ function renderSkippedTodo(vendoList) {
       <input type="checkbox" ${done?"checked":""} onchange="toggleSkippedVendo('${esc(v.vendo)}',this.checked)" style="margin-top:3px;cursor:pointer;width:16px;height:16px;">
       <div style="flex:1;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="todo-text${done?" done":""}" style="font-weight:600;color:#d97706;cursor:pointer" onclick="openSkippedDetail('${esc(v.vendo)}','${v.area}')">${v.vendo}</span>
+          <span class="todo-text${done?" done":""}" style="font-weight:600;color:#d97706;cursor:pointer" onclick="openSkippedDetail('${esc(v.vendo)}','${v.area}')">${v.realName ? esc(v.realName)+' <span style="font-weight:500;color:var(--mu);font-size:11px">TG: '+esc(v.vendo)+'</span>' : (/^\d+$/.test(v.vendo) ? 'TG name “'+esc(v.vendo)+'” <span style="font-weight:500;color:var(--mu);font-size:11px">(not linked to a vendo)</span>' : esc(v.vendo))}</span>
           <span class="pill info">${v.area||"—"}</span>
           <span class="pill" style="background:#fef3c7;color:#92400e">⏭ ${count.toLocaleString()} skipped txns</span>
           <span style="font-weight:700;color:#d97706">${fmt(total)}</span>

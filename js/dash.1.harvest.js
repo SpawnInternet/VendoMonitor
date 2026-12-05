@@ -60,7 +60,7 @@ let hvNewActiveTab = 'htable';
 
 function hvNewTab(id, btn){
   document.querySelectorAll('#panel-harvest .hv-hvtab').forEach(b=>b.classList.remove('on'));
-  ['htable','overdue','livefeed','recon','expected','receipt','settings','perf','progress','names','ledger','gps','keys','spawnkeys','harveststats'].forEach(t=>{
+  ['htable','overdue','livefeed','recon','expected','receipt','settings','perf','progress','names','ledger','vbook','gps','keys','spawnkeys','harveststats'].forEach(t=>{
     const el = document.getElementById('hvt-'+t);
     if(el) el.style.display = t===id ? 'block' : 'none';
   });
@@ -124,7 +124,9 @@ function vpTgSelect(tgName) {
   if (inp) inp.value = tgName;
   if (el) el.style.display = 'none';
 }
-async function htShowVendoProfile(name, area) {
+/* 2026-11-26: always opens on Info (startTab is ignored on purpose — the owner wants Info first), loads the vendo
+   by id when one is given, and the harvests by vendo id, so two vendos with the same name never mix. */
+async function htShowVendoProfile(name, area, startTab, vendoId) {
   let modal = document.getElementById('vp-modal');
   if (!modal) {
     modal = document.createElement('div');
@@ -139,6 +141,7 @@ async function htShowVendoProfile(name, area) {
       +'</div></div>'
       +'<div id="vp-tabs" style="display:flex;border-bottom:1px solid #e5e7eb;flex-shrink:0;background:#f8faff;">'
       +'<button class="vp-tab" onclick="vpTab(\'info\',this)" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid #1565c0;color:#1565c0;font-weight:600;">Info</button>'
+      +'<button class="vp-tab" id="vp-tab-links" onclick="vpTab(\'links\',this)" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">🔑 Links &amp; keys</button>'
       +'<button class="vp-tab" onclick="vpTab(\'ledger\',this)" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">Ledger</button>'
       +'<button class="vp-tab" onclick="vpTab(\'recon\',this)" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">Reconciliation</button>'
       +'<button class="vp-tab" onclick="vpTab(\'names\',this)" id="vp-tab-names" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">🔗 Names</button>'
@@ -149,38 +152,58 @@ async function htShowVendoProfile(name, area) {
     document.body.appendChild(modal);
   }
   modal.style.display='flex';
-  window._vpName=name; window._vpArea=area; window._vpEditMode=false; window._vpVendo=null; window._vpHarvests=null;
+  window._vpName=name; window._vpArea=area; window._vpEditMode=false; window._vpVendo=null; window._vpHarvests=null; window._vpGpsOpen=false; window._vpGpsFile=null; window._vpTabNow='info';
+  window._vpBook=null; window._vpX=null; window._vpEditing=null;   // never show the previous vendo's ledger / links
+  const _myOpen = window._vpOpenSeq = (window._vpOpenSeq||0)+1;
   document.getElementById('vp-title').textContent=name||'—';
   document.getElementById('vp-sub').textContent=area||'';
   document.getElementById('vp-edit-btn').textContent='Edit';
   document.getElementById('vp-body').innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">Loading...</div>';
   document.querySelectorAll('.vp-tab').forEach((t,i)=>{t.style.borderBottomColor=i===0?'#1565c0':'transparent';t.style.color=i===0?'#1565c0':'#6b7280';t.style.fontWeight=i===0?'600':'';});
   try {
-    const enc=encodeURIComponent(name);
-    const [vr,hr]=await Promise.all([
-      sb('vendos','sheet_name=eq.'+enc+'&select=id,sheet_name,owner_name,tg_name,area,vlan,address,contact_number,lat,lng,last_harvest_date,date_installed,installer,status,admin_notes,harvest_interval_days,photo_url',1),
-      sb('harvests','sheet_name=eq.'+enc+'&select=id,harvest_date,harvest_window_start,coins_total,coins_free,coins_saloy,coins_old,net_collectible,spawn_share,customer_share,collector,source&order=harvest_date.desc',500)
-    ]);
-    window._vpVendo=vr[0]||null; window._vpHarvests=hr||[];
+    const VSEL='id,sheet_name,owner_name,tg_name,area,vlan,address,contact_number,lat,lng,last_harvest_date,date_installed,installer,status,admin_notes,harvest_interval_days,photo_url,no_tg,server_name';
+    const vr = vendoId ? await sb('vendos','id=eq.'+vendoId+'&select='+VSEL,1)
+                       : await sb('vendos','sheet_name=eq.'+encodeURIComponent(name)+'&select='+VSEL,1);
+    const v0 = Array.isArray(vr) ? vr[0] : null;
+    const hr = v0 && v0.id ? await sb('harvests','vendo_id=eq.'+v0.id+'&select=id,harvest_date,harvest_window_start,coins_total,coins_free,coins_saloy,coins_old,net_collectible,spawn_share,customer_share,collector,source&order=harvest_date.desc',500)
+                           : await sb('harvests','sheet_name=eq.'+encodeURIComponent(name)+'&select=id,harvest_date,harvest_window_start,coins_total,coins_free,coins_saloy,coins_old,net_collectible,spawn_share,customer_share,collector,source&order=harvest_date.desc',500);
+    if (_myOpen !== window._vpOpenSeq) return;   // another card was opened meanwhile
+    if (v0) { document.getElementById('vp-title').textContent=v0.sheet_name||v0.tg_name||name||'—'; document.getElementById('vp-sub').textContent=v0.area||area||''; window._vpName=v0.sheet_name||name; }
+    window._vpVendo=vr[0]||null; window._vpHarvests=hr||[]; window._vpBook=null; window._vpX=null; window._vpEditing=null;
+    vpLoadBook(); vpLoadExtras();
     vpRenderInfo();
+    // always Info first (owner's choice, 2026-11-26)
   } catch(e){document.getElementById('vp-body').innerHTML='<div style="padding:20px;text-align:center;color:#dc2626;">Error: '+e.message+'</div>';}
 }
 function vpCancelPullout(){const ov=document.getElementById('vp-po-ov');if(ov)ov.remove();}
 function vpTab(tab,btn){
+  window._vpTabNow=tab;
   document.querySelectorAll('.vp-tab').forEach(t=>{t.style.borderBottomColor='transparent';t.style.color='#6b7280';t.style.fontWeight='';});
   btn.style.borderBottomColor='#1565c0';btn.style.color='#1565c0';btn.style.fontWeight='600';
-  if(tab==='info')vpRenderInfo();else if(tab==='ledger')vpRenderLedger();else if(tab==='names')vpRenderNames();else vpRenderRecon();
+  if(tab==='info')vpRenderInfo();else if(tab==='links')vpRenderLinksTab();else if(tab==='ledger')vpRenderLedger();else if(tab==='names')vpRenderNames();else vpRenderRecon();
 }
-function vpToggleEdit(){window._vpEditMode=!window._vpEditMode;document.getElementById('vp-edit-btn').textContent=window._vpEditMode?'Cancel':'Edit';vpRenderInfo();}
+// 2026-11-26: Links, keys & group live in their own tab (owner's ask) — Info stays short
+function vpRenderLinksTab(){ const b=document.getElementById('vp-body'); if(!b)return; b.innerHTML='<div id="vp-links"></div>'; vpLinksRender(); }
+function vpLinksBadge(){ const t=document.getElementById('vp-tab-links'); const X=window._vpX; if(!t)return;
+  const n=X&&!X.loading?(X.same||[]).filter(m=>m.decision!=='different').length:0;
+  t.innerHTML='🔑 Links &amp; keys'+(n?' <span style="background:#f59e0b;color:#fff;border-radius:999px;padding:0 6px;font-size:10px;font-weight:800;" title="same name seen on another vendo">⚠ '+n+'</span>':''); }
+function vpSelTab(tab){ document.querySelectorAll('.vp-tab').forEach(t=>{const on=(t.getAttribute('onclick')||'').indexOf("'"+tab+"'")>=0; t.style.borderBottomColor=on?'#1565c0':'transparent'; t.style.color=on?'#1565c0':'#6b7280'; t.style.fontWeight=on?'600':'';}); window._vpTabNow=tab; }
+function vpToggleEdit(){vpSelTab('info');window._vpEditMode=!window._vpEditMode;document.getElementById('vp-edit-btn').textContent=window._vpEditMode?'Cancel':'Edit';vpRenderInfo();}
 function _vf(label,value,key,edit){
   if(edit&&key)return '<div style="margin-bottom:10px;"><div style="font-size:11px;color:#374151;font-weight:500;margin-bottom:3px;">'+label+'</div><input id="vp-f-'+key+'" value="'+(value||'').replace(/"/g,'&quot;').replace(/'/g,'&#39;')+'" style="width:100%;height:32px;padding:0 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;"></div>';
   return '<div style="margin-bottom:6px;display:flex;gap:8px;padding:5px 8px;border-radius:5px;background:#fff;border:0.5px solid #e5e7eb;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;padding-top:1px;font-weight:500;">'+label+'</div><div style="font-size:13px;color:#1e293b;flex:1;font-weight:500;">'+(value||'<span style="color:#d1d5db;">&#8212;</span>')+'</div></div>';
+}
+function _vfe(label,value,key,type,ph){
+  const val=(value==null?'':String(value)).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  if(type==='textarea') return '<div style="margin-bottom:10px;"><div style="font-size:11px;color:#374151;font-weight:500;margin-bottom:3px;">'+label+'</div><textarea id="vp-f-'+key+'" rows="2" placeholder="'+(ph||'')+'" style="width:100%;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;box-sizing:border-box;font-family:inherit;resize:vertical;">'+val+'</textarea></div>';
+  return '<div style="margin-bottom:10px;"><div style="font-size:11px;color:#374151;font-weight:500;margin-bottom:3px;">'+label+'</div><input id="vp-f-'+key+'" type="'+(type||'text')+'" value="'+val+'" placeholder="'+(ph||'')+'"'+(type==='number'?' inputmode="numeric"':'')+' style="width:100%;height:32px;padding:0 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;box-sizing:border-box;"></div>';
 }
 function vpRenderInfo(){
   const v=window._vpVendo,h=window._vpHarvests||[],edit=window._vpEditMode;
   const days=v&&v.last_harvest_date?Math.floor((Date.now()-new Date(v.last_harvest_date))/86400000):null;
   const dc=days===null?'#6b7280':days>46?'#dc2626':days>30?'#d97706':'#15803d';
-  const tgB=v&&v.tg_name?'<span style="background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:4px;font-size:10px;margin-left:6px;">matched</span>':'<span style="background:#fef9c3;color:#b45309;padding:1px 6px;border-radius:4px;font-size:10px;margin-left:6px;">unmatched</span>';
+  const noTg = !!(v && v.no_tg);
+  const tgB=noTg?'<span style="background:#ede9fe;color:#5b21b6;padding:1px 6px;border-radius:4px;font-size:10px;margin-left:6px;">⚡ SpawnFi — no Telegram</span>':v&&v.tg_name?'<span style="background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:4px;font-size:10px;margin-left:6px;">matched</span>':'<span style="background:#fef9c3;color:#b45309;padding:1px 6px;border-radius:4px;font-size:10px;margin-left:6px;">unmatched</span>';
   const gpsL=v&&v.lat&&v.lng?'&nbsp;<a href="https://www.google.com/maps?q='+v.lat+','+v.lng+'" target="_blank" style="color:#1565c0;font-size:11px;">Maps &#x2197;</a>':'';
   // Profile photo block
   const photoUrl = v&&v.photo_url ? v.photo_url : '';
@@ -197,38 +220,354 @@ function vpRenderInfo(){
     + '</div></div>';
   let h1=photoBlock+'<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px;background:#f8faff;border-radius:8px;padding:14px;">';
   h1+='<div><div style="font-size:10px;font-weight:600;color:#374151;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">Identity</div>';
-  h1+=_vf('Store / Vendo name',v&&v.sheet_name,null,false);
+  h1+=edit?_vfe('Store / Vendo name',v&&v.sheet_name,'sheet_name','text','Name shown everywhere'):_vf('Store / Vendo name',v&&v.sheet_name,null,false);
   h1+=edit?_vf('Owner name',v&&v.owner_name,'owner_name',true):'<div style="margin-bottom:6px;display:flex;gap:8px;padding:5px 8px;border-radius:5px;background:#fff;border:0.5px solid #e5e7eb;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;padding-top:1px;font-weight:500;">Owner name</div><div style="font-size:13px;color:#1e293b;flex:1;font-weight:500;">'+(v&&v.owner_name||'<span style="color:#d1d5db;">&#8212;</span>')+'</div></div>';
-  if(edit){
+  if(edit&&!noTg){
     h1+='<div style="margin-bottom:10px;"><div style="font-size:11px;color:#374151;font-weight:500;margin-bottom:3px;">TG name</div>'
       +'<div style="position:relative;">'
       +'<input id="vp-f-tg_name" value="'+(v&&v.tg_name||'').replace(/"/g,'&quot;').replace(/'/g,'&#39;')+'" placeholder="Search TG name..." oninput="vpTgSearch(this.value)" style="width:100%;height:32px;padding:0 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;box-sizing:border-box;">'
       +'<div id="vp-tg-results" style="display:none;position:absolute;top:34px;left:0;right:0;background:#fff;border:1px solid #1565c0;border-radius:6px;max-height:180px;overflow-y:auto;z-index:999;box-shadow:0 4px 12px rgba(0,0,0,.1);"></div>'
       +'</div></div>';
   } else {
-    h1+='<div style="margin-bottom:8px;display:flex;gap:8px;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;">TG name</div><div style="font-size:13px;color:#1e293b;flex:1;">'+(v&&v.tg_name||'&#8212;')+tgB+'</div></div>';
+    h1+='<div style="margin-bottom:8px;display:flex;gap:8px;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;">TG name</div><div style="font-size:13px;color:#1e293b;flex:1;">'+(noTg?'&#8212;':(v&&v.tg_name||'&#8212;'))+tgB+'</div></div>';
   }
-  h1+=_vf('Area',v&&v.area,null,false)+_vf('VLAN',v&&v.vlan,null,false)+_vf('Status',v&&v.status,null,false);
+  h1+=_vf('Area',v&&v.area,null,false)+(edit?_vfe('VLAN',v&&v.vlan,'vlan','number','e.g. 161')+_vfe('Server',v&&v.server_name,'server_name','text','router / server name'):_vf('VLAN',v&&v.vlan,null,false)+_vf('Server',v&&v.server_name,null,false))+_vf('Status',v&&v.status,null,false)+(edit?'<div style="font-size:10px;color:#6b7280;margin:-4px 0 8px;">Area &amp; harvest group: change them in the 🔑 Links &amp; keys tab.</div>':'');
   h1+='<div style="margin-top:12px;font-size:10px;font-weight:600;color:#7c3aed;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;padding:6px 10px;background:#f5f3ff;border-radius:6px;border-left:3px solid #7c3aed;">&#128205; Location &amp; Contact</div>';
-  h1+=_vf('Address',v&&v.address,'address',edit)+_vf('Contact',v&&v.contact_number,'contact_number',edit);
-  h1+=edit?'':'<div style="margin-bottom:8px;display:flex;gap:8px;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;">GPS</div><div style="font-size:13px;color:#1e293b;flex:1;">'+(v&&v.lat?v.lat+', '+v.lng:'&#8212;')+gpsL+'</div></div>';
+  h1+=_vf('Address',v&&v.address,'address',edit)+(edit?_vfe('Contact',v&&v.contact_number,'contact_number','tel','09xx xxx xxxx'):_vf('Contact',v&&v.contact_number,null,false));
+  h1+=edit?'':'<div style="margin-bottom:8px;display:flex;gap:8px;align-items:flex-start;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;padding-top:2px;">GPS</div><div style="font-size:13px;color:#1e293b;flex:1;">'+(v&&v.lat!=null?v.lat+', '+v.lng:'<span style="color:#b45309;">none yet</span>')+gpsL
+    +(v&&v.id?' <button type="button" onclick="vpGpsTool()" style="margin-left:6px;height:24px;padding:0 10px;background:#eef2ff;color:#311A8E;border:1px solid #c7d2fe;border-radius:999px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;">📍 '+(v.lat!=null?'Check / fix GPS':'Add GPS from photo')+'</button>':'')
+    +'</div></div><div id="vp-gps-tool"></div>';
   h1+='</div><div>';
   h1+='<div style="font-size:10px;font-weight:600;color:#15803d;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;padding:6px 10px;background:#f0fdf4;border-radius:6px;border-left:3px solid #15803d;">&#127806; Harvest</div>';
   h1+='<div style="margin-bottom:8px;display:flex;gap:8px;"><div style="font-size:11px;color:#6b7280;width:110px;flex-shrink:0;">Last harvest</div><div style="font-size:13px;color:#1e293b;flex:1;">'+(v&&v.last_harvest_date||'&#8212;')+(days!==null?' <span style="font-size:11px;color:'+dc+';">('+days+'d ago)</span>':'')+'</div></div>';
-  h1+=_vf('Interval',v&&v.harvest_interval_days?v.harvest_interval_days+'d':null,null,false)+_vf('Installed',v&&v.date_installed,null,false)+_vf('Installer',v&&v.installer,null,false);
-  if(h.length){const tn=h.reduce((s,r)=>s+Number(r.net_collectible||0),0),ts=h.reduce((s,r)=>s+Number(r.spawn_share||0),0);h1+='<div style="margin-top:12px;background:#f8faff;border-radius:8px;padding:12px;"><div style="font-size:10px;font-weight:600;color:#374151;margin-bottom:8px;">Lifetime ('+h.length+' harvests)</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><div><div style="font-size:17px;font-weight:700;color:#1565c0;">'+_php(tn)+'</div><div style="font-size:10px;color:#6b7280;">Total net</div></div><div><div style="font-size:17px;font-weight:700;color:#15803d;">'+_php(ts)+'</div><div style="font-size:10px;color:#6b7280;">Spawn 75%</div></div></div></div>';}
+  h1+=edit?_vfe('Harvest every (days)',v&&v.harvest_interval_days,'harvest_interval_days','number','e.g. 30')+_vfe('Installed',v&&v.date_installed,'date_installed','date')+_vfe('Installer',v&&v.installer,'installer','text','who installed it')+_vfe('Notes',v&&v.admin_notes,'admin_notes','textarea','anything to remember')
+      :_vf('Interval',v&&v.harvest_interval_days?v.harvest_interval_days+'d':null,null,false)+_vf('Installed',v&&v.date_installed,null,false)+_vf('Installer',v&&v.installer,null,false)+(v&&v.admin_notes?_vf('Notes',String(v.admin_notes).replace(/&/g,'&amp;').replace(/</g,'&lt;'),null,false):'');
+  const L=vpLedgerRows();
+  if(L.rows.length){const tn=L.net,ts=L.spawn;h1+='<div style="margin-top:12px;background:#f8faff;border-radius:8px;padding:12px;"><div style="font-size:10px;font-weight:600;color:#374151;margin-bottom:8px;">Lifetime ('+L.rows.length+' harvests'+(L.book?' · '+L.book+' from BASHANG only':'')+(L.loading?' · loading BASHANG…':'')+')</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><div><div style="font-size:17px;font-weight:700;color:#1565c0;">'+_php(tn)+'</div><div style="font-size:10px;color:#6b7280;">Total net'+(L.book?' (app harvests)':'')+'</div></div><div><div style="font-size:17px;font-weight:700;color:#15803d;">'+_php(ts)+'</div><div style="font-size:10px;color:#6b7280;">Spawn 75%'+(L.book?' (app + BASHANG)':'')+'</div></div></div></div>';}
   h1+='</div></div>';
-  if(edit){h1+='<div style="margin-top:14px;padding-top:14px;border-top:1px solid #e5e7eb;display:flex;gap:8px;align-items:center;"><button onclick="vpSave()" style="height:34px;padding:0 18px;background:#1565c0;color:white;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Save</button><button onclick="vpToggleEdit()" style="height:34px;padding:0 14px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;cursor:pointer;background:white;color:#374151;">Cancel</button><div style="flex:1;"></div><button onclick="vpConfirmPullout()" style="height:34px;padding:0 14px;border:1px solid #dc2626;border-radius:6px;font-size:12px;cursor:pointer;background:white;color:#dc2626;font-weight:600;">&#x1F534; Pull out</button></div>';}
+  if(edit){h1+='<div style="margin-top:14px;padding-top:14px;border-top:1px solid #e5e7eb;display:flex;gap:8px;align-items:center;"><button id="vp-save-btn" onclick="vpSave()" style="height:34px;padding:0 18px;background:#1565c0;color:white;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Save</button><button onclick="vpToggleEdit()" style="height:34px;padding:0 14px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;cursor:pointer;background:white;color:#374151;">Cancel</button><div style="flex:1;"></div><button onclick="vpConfirmPullout()" style="height:34px;padding:0 14px;border:1px solid #dc2626;border-radius:6px;font-size:12px;cursor:pointer;background:white;color:#dc2626;font-weight:600;">&#x1F534; Pull out</button></div>';}
   else if(v&&v.status!=='pulled_out'){h1+='<div style="margin-top:12px;display:flex;justify-content:flex-end;"><button onclick="vpToggleEdit()" style="height:28px;padding:0 14px;border:1px solid #d1d5db;border-radius:6px;font-size:11px;cursor:pointer;background:white;color:#374151;">Edit info</button></div>';}
   document.getElementById('vp-body').innerHTML=h1;
+  if(window._vpGpsOpen && !edit) vpGpsTool(window._vpGpsFile||null, true);
+}
+/* 2026-11-26: shared GPS reader (js/gps-reader.js) on the vendo card — reads the saved photo or a new one
+   (EXIF → stamp OCR, two reads must agree), checks it against nearby vendos, saves with the admin password. */
+function vpGpsTool(file, keepOpen){
+  const host=document.getElementById('vp-gps-tool'); const v=window._vpVendo;
+  if(!host||!v) return;
+  if(host.innerHTML && !keepOpen && !file){ host.innerHTML=''; window._vpGpsOpen=false; return; }   // second tap closes it
+  window._vpGpsOpen=true; window._vpGpsFile=null;
+  if(!window.SpawnGps){ host.innerHTML='<div style="color:#dc2626;font-size:12px;padding:6px 0;">GPS reader did not load — refresh the page.</div>'; return; }
+  SpawnGps.panel(host,{kind:'vendo', id:v.id, name:v.sheet_name, area:v.area, lat:v.lat, lng:v.lng, photoUrl:v.photo_url, file:file||null,
+    onSaved:(g,out)=>{ v.lat=g.lat; v.lng=g.lng; if(out&&out.photoUrl) v.photo_url=out.photoUrl; window._vpGpsOpen=false; vpRenderInfo(); }});
+}
+/* ══ VENDO CARD: links, keys, area & group, same-name check (2026-11-26) ══
+   Telegram link/unlink (spawn_link_apply / unlink_tg), SpawnFi line (spawn_card_spawnfi_set), address,
+   area + harvest group (spawn_card_area_group_set), keys with holder colour + code (spawn_card_key_set,
+   next code from the printed pool when none is typed), and a warning when another vendo has the same name
+   (spawn_card_same_name → Different vendo / Merge request via spawn_card_name_decide).
+   Every write asks for the admin password; the database checks it again. Inline — no pop-ups. */
+const VP_KEYS=[['pungpung','🪙 Pungpung','coin key, collector copy'],['duplicate','🪙 Coins duplicate',''],['board','🔌 Board key','']];
+const VP_AREAS=['DIPOLOG','DAPITAN','SINDANGAN','POLANCO','ROXAS','SINAMAN','MINAOG','MIX AREAS'];
+async function vpRpc(fn, body){
+  const r=await fetch(_SB+'/rest/v1/rpc/'+fn,{method:'POST',headers:_HDR,body:JSON.stringify(body||{})});
+  let j=null; try{ j=await r.json(); }catch(_){}
+  if(!r.ok) throw new Error((j&&(j.message||j.error))||('HTTP '+r.status));
+  if(j&&j.ok===false) throw new Error(j.error||'refused');
+  return j;
+}
+async function vpGet(q){
+  const r=await fetch(_SB+'/rest/v1/'+q,{headers:_HDR}); const j=await r.json();
+  if(!r.ok||!Array.isArray(j)) throw new Error((j&&j.message)||('HTTP '+r.status)); return j;
+}
+async function vpPw(what){
+  const pw=await askAdminPw('Enter admin password to '+what+'.');
+  if(pw===null) return null;
+  if(pw!=='101510'){ if(typeof markAdminPwWrong==='function') markAdminPwWrong(); toast('Wrong password'); return null; }
+  return pw;
+}
+async function vpLoadExtras(){
+  const v=window._vpVendo; if(!v||!v.id) return;
+  const id=v.id, X={loading:true};
+  window._vpX=X;
+  const safe=p=>p.catch(e=>({__err:String(e.message||e)}));
+  const [same, keys, sfi, item, groups, palette, pool]=await Promise.all([
+    safe(vpRpc('spawn_card_same_name',{p_vendo_id:id})),
+    safe(vpGet('vendo_key_qr?vendo_id=eq.'+id+'&select=qr_code,key_type,holder_color,loan_status,borrowed_by,bound_at&order=bound_at.desc')),
+    safe(vpGet('v_spawnfi_sales_v1?vendo_id=eq.'+id+'&link_status=eq.linked&select=router_name,vlan,site_name,d7_pesos,d30_pesos,last_sale')),
+    safe(vpGet('harvest_group_items?vendo_id=eq.'+id+'&select=group_run_id&limit=5')),
+    safe(vpGet('harvest_groups?select=id,group_id,group_label,area,collector,total_vendos&order=area.asc,group_id.asc')),
+    safe(vpGet('install_color_palette?select=name,hex&order=sort.asc')),
+    safe(vpRpc('spawn_next_fobs',{}))
+  ]);
+  if(!window._vpVendo||window._vpVendo.id!==id) return;   // another card opened meanwhile
+  Object.assign(X,{loading:false, same:Array.isArray(same)?same:[], sameErr:same&&same.__err, keys:Array.isArray(keys)?keys:[],
+    sfi:Array.isArray(sfi)?sfi:[], groupIds:Array.isArray(item)?item.map(x=>x.group_run_id):[], groups:Array.isArray(groups)?groups:[],
+    palette:Array.isArray(palette)?palette:[], pool:(pool&&!pool.__err)?pool:{}});
+  vpLinksBadge(); if(window._vpTabNow==='links') vpLinksRender();
+}
+function vpColorDot(name, X){
+  if(!name) return '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;border:1.5px dashed #cbd5e1;vertical-align:-2px;" title="no colour set"></span>';
+  const p=(X&&X.palette||[]).find(c=>c.name===name); const hex=p?p.hex:name;
+  return '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:'+klEsc(hex)+';border:1px solid #94a3b8;vertical-align:-2px;" title="'+klEsc(name)+'"></span>';
+}
+function vpLinksRender(){
+  const host=document.getElementById('vp-links'); const v=window._vpVendo, X=window._vpX;
+  if(!host||!v) return;
+  if(!X||X.loading){ host.innerHTML='<div style="margin-top:12px;font-size:12px;color:#9ca3af;">Loading links, keys and group…</div>'; return; }
+  const E=window._vpEditing||'';
+  const btn=(t,on,kind)=>'<button type="button" onclick="'+on+'" style="height:26px;padding:0 10px;border-radius:999px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;'
+    +(kind==='red'?'background:#fff;color:#b91c1c;border:1px solid #fca5a5;':kind==='solid'?'background:#311A8E;color:#fff;border:none;':'background:#eef2ff;color:#311A8E;border:1px solid #c7d2fe;')+'">'+t+'</button>';
+  const row=(icon,label,val,acts,editor)=>'<div style="border:1px solid #e5e7eb;border-radius:10px;background:#fff;padding:8px 10px;margin-bottom:6px;">'
+    +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div style="width:120px;flex-shrink:0;font-size:11px;color:#6b7280;font-weight:700;">'+icon+' '+label+'</div>'
+    +'<div style="flex:1;min-width:160px;font-size:13px;color:#1e293b;font-weight:600;">'+val+'</div><div style="display:flex;gap:5px;flex-wrap:wrap;">'+acts+'</div></div>'
+    +(editor?'<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb;">'+editor+'</div>':'')+'</div>';
+  const inp='height:32px;padding:0 9px;border:1.5px solid #d1d5db;border-radius:8px;font-size:13px;font-family:inherit;box-sizing:border-box;';
+  let h='';
+
+  // ── same-name warning ──
+  const open=(X.same||[]).filter(m=>m.decision!=='different');
+  if(open.length){
+    h+='<div style="border:1.5px solid #fbbf24;background:#fffbeb;border-radius:10px;padding:9px 11px;margin-bottom:8px;">'
+      +'<div style="font-size:12px;font-weight:800;color:#92400e;margin-bottom:6px;">⚠ Same name seen on '+open.length+' other vendo'+(open.length>1?'s':'')+' — the same vendo, or a different one?</div>'
+      +open.map(m=>{
+        const req=m.decision==='merge_requested';
+        const facts=[m.area, m.vlan!=null?'VLAN '+m.vlan:'', m.vendo_code, m.tg_name?'TG '+m.tg_name:'no TG', m.harvests+' harvest'+(m.harvests==1?'':'s'), m.last_harvest?'last '+m.last_harvest:'', m.has_gps?'GPS':'no GPS', m.status!=='active'?m.status:''].filter(Boolean).map(klEsc).join(' · ');
+        const ed=E==='merge:'+m.id;
+        return '<div style="background:#fff;border:1px solid #fde68a;border-radius:8px;padding:7px 9px;margin-top:5px;">'
+          +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><div style="flex:1;min-width:180px;"><b style="font-size:13px;color:#1e293b;cursor:pointer;text-decoration:underline;" onclick="htShowVendoProfile('+JSON.stringify(m.sheet_name||'').replace(/"/g,'&quot;')+','+JSON.stringify(m.area||'').replace(/"/g,'&quot;')+')">'+klEsc(m.sheet_name||m.owner_name||('#'+m.id))+'</b> <span style="font-size:10px;color:#9ca3af;">#'+m.id+' · match '+Math.round(m.score*100)+'%</span>'
+          +'<div style="font-size:11px;color:#6b7280;margin-top:1px;">'+facts+'</div></div>'
+          +(req?'<span style="font-size:11px;font-weight:800;color:#7c3aed;">🔀 Merge requested</span>':btn('Different vendo','vpNameDecide('+m.id+',\'different\')')+btn('🔀 Merge…','vpEdit(\'merge:'+m.id+'\')','solid'))+'</div>'
+          +(ed?'<div style="margin-top:7px;font-size:12px;color:#374151;">Which record stays? The other one is merged into it (harvests, keys, links, GPS) — done carefully with a backup, not instantly.<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">'
+              +btn('Keep this one ('+klEsc(v.sheet_name||'#'+v.id)+')','vpNameDecide('+m.id+',\'merge_requested\','+v.id+')','solid')+btn('Keep the other ('+klEsc(m.sheet_name||'#'+m.id)+')','vpNameDecide('+m.id+',\'merge_requested\','+m.id+')')+btn('Cancel','vpEdit(\'\')')+'</div></div>':'')
+          +'</div>';
+      }).join('')+'</div>';
+  }
+
+  h+='<div style="margin-top:12px;font-size:10px;font-weight:600;color:#311A8E;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;padding:6px 10px;background:#eef2ff;border-radius:6px;border-left:3px solid #311A8E;">🔗 Links, keys &amp; group</div>';
+
+  // ── Telegram ──
+  const noTgV = !!v.no_tg;
+  h+=row('📶','Telegram', noTgV?'<span style="color:#5b21b6;">none — ⚡ SpawnFi vendo, sales come from its SpawnFi line</span>':v.tg_name?klEsc(v.tg_name)+' <span style="background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:4px;font-size:10px;">linked</span>':'<span style="color:#b45309;">not linked</span>',
+    btn(noTgV||!v.tg_name?'Link':'Change','vpEdit(\'tg\')')+(!noTgV&&v.tg_name?btn('Unlink','vpTgUnlink()','red'):''),
+    E==='tg'?'<input id="vp-tg-q" placeholder="🔍 Type part of the Telegram name…" oninput="vpTgFind(this.value)" style="'+inp+'width:100%;"><div id="vp-tg-res" style="margin-top:6px;max-height:200px;overflow:auto;font-size:12px;color:#6b7280;">Type at least 2 letters.</div>':'');
+
+  // ── SpawnFi ──
+  const sfiVal=(X.sfi||[]).length?(X.sfi.map(l=>'⚡ '+klEsc(l.router_name)+' · VLAN '+klEsc(l.vlan)+' <span style="font-weight:500;color:#6b7280;font-size:11px;">'+klEsc((l.site_name||'').slice(0,60))+' · 7 d '+_php(l.d7_pesos)+'</span>').join('<br>')):'<span style="color:#9ca3af;font-weight:500;">no SpawnFi line</span>';
+  h+=row('⚡','SpawnFi', sfiVal, btn((X.sfi||[]).length?'Change':'Link a line','vpEdit(\'sfi\')')+((X.sfi||[]).length?btn('Unlink','vpSfiSet(null,null)','red'):''),
+    E==='sfi'?'<input id="vp-sfi-q" placeholder="🔍 VLAN, router or panel site name…" oninput="vpSfiFind(this.value)" style="'+inp+'width:100%;"><div id="vp-sfi-res" style="margin-top:6px;max-height:220px;overflow:auto;font-size:12px;color:#6b7280;">Loading lines…</div>':'');
+
+  // ── Address ──
+  h+=row('📍','Address', v.address?klEsc(v.address):'<span style="color:#9ca3af;font-weight:500;">no address</span>', btn('Edit','vpEdit(\'addr\')'),
+    E==='addr'?'<div style="display:flex;gap:6px;"><input id="vp-addr-in" value="'+klEsc(v.address||'')+'" placeholder="Purok, barangay, town" style="'+inp+'flex:1;">'+btn('💾 Save','vpAddrSave()','solid')+btn('Cancel','vpEdit(\'\')')+'</div>':'');
+
+  // ── Area & harvest group ──
+  const gs=(X.groups||[]).filter(g=>(X.groupIds||[]).includes(g.id));
+  const gTxt=gs.length?gs.map(g=>klEsc((g.group_id?g.group_id+' · ':'')+(g.group_label||''))+(g.collector?' <span style="font-weight:500;color:#6b7280;font-size:11px;">'+klEsc(g.collector)+'</span>':'')).join(', '):'<span style="color:#b45309;">not in any harvest group</span>';
+  let agEd='';
+  if(E==='ag'){
+    const fam={'SINAMAN':'DIPOLOG','MINAOG':'DIPOLOG','MIX AREAS':'DIPOLOG'}, cur=String(v.area||'').toUpperCase(), ha=fam[cur]||cur;
+    const byA={}; (X.groups||[]).forEach(g=>{ (byA[String(g.area||'—').toUpperCase()]=byA[String(g.area||'—').toUpperCase()]||[]).push(g); });
+    const order=Object.keys(byA).sort((a,b)=>a===ha?-1:b===ha?1:a.localeCompare(b));
+    agEd='<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"><select id="vp-ag-area" style="'+inp+'">'+VP_AREAS.map(a=>'<option'+(a===cur?' selected':'')+'>'+a+'</option>').join('')+'</select>'
+      +'<select id="vp-ag-grp" style="'+inp+'flex:1;min-width:220px;"><option value="">— keep the current group —</option>'+order.map(a=>'<optgroup label="'+klEsc(a)+(a===ha?' ★':'')+'">'+byA[a].map(g=>'<option value="'+g.id+'"'+((X.groupIds||[]).includes(g.id)?' selected':'')+'>'+klEsc((g.group_id?g.group_id+' · ':'')+(g.group_label||'')+(g.collector?' · '+g.collector:'')+' ('+(g.total_vendos||0)+')')+'</option>').join('')+'</optgroup>').join('')+'</select>'
+      +btn('💾 Save','vpAgSave()','solid')+btn('Cancel','vpEdit(\'\')')+'</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">Changing the area is refused if this VLAN is already used by another vendo in that area.</div>';
+  }
+  h+=row('🧺','Area · group', klEsc(v.area||'—')+' · '+gTxt, btn('Change','vpEdit(\'ag\')'), agEd);
+
+  // ── Keys ──
+  const kv=VP_KEYS.map(([t,l])=>{
+    const k=(X.keys||[]).find(x=>x.key_type===t);
+    const st=k&&k.loan_status==='out'?' <span style="color:#b45309;font-size:10px;">out with '+klEsc(k.borrowed_by||'?')+'</span>':'';
+    return '<div style="display:flex;align-items:center;gap:6px;margin:2px 0;"><span style="width:140px;font-size:12px;">'+l+'</span>'
+      +(k?vpColorDot(k.holder_color,X)+' <span style="font-family:ui-monospace,monospace;font-size:12px;background:#311A8E;color:#fff;padding:1px 6px;border-radius:4px;">'+klEsc(k.qr_code)+'</span>'+(k.holder_color?' <span style="font-size:11px;color:#6b7280;font-weight:500;">'+klEsc(k.holder_color)+'</span>':'')+st
+         :'<span style="color:#9ca3af;font-size:12px;font-weight:500;">none</span>')
+      +'<span style="flex:1"></span>'+btn(k?'Edit':'➕ Create','vpEdit(\'key:'+t+'\')')+'</div>';
+  }).join('');
+  let kEd='';
+  if(E.indexOf('key:')===0){
+    const t=E.slice(4), lab=(VP_KEYS.find(x=>x[0]===t)||[])[1]||t, k=(X.keys||[]).find(x=>x.key_type===t), next=X.pool&&X.pool[t];
+    kEd='<div style="font-size:12px;font-weight:800;color:#311A8E;margin-bottom:5px;">'+lab+(k?' — '+klEsc(k.qr_code):' — new')+'</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"><input id="vp-key-code" placeholder="'+(k?'keep '+klEsc(k.qr_code)+' (or type a new fob code)':(next?'empty = next printed code '+klEsc(next.qr)+' ('+next.left+' left)':'type the fob code'))+'" style="'+inp+'width:250px;font-family:ui-monospace,monospace;text-transform:uppercase;">'
+      +'<select id="vp-key-color" style="'+inp+'"><option value="">holder colour…</option>'+(X.palette||[]).map(c=>'<option value="'+klEsc(c.name)+'"'+(k&&k.holder_color===c.name?' selected':'')+'>'+klEsc(c.name)+'</option>').join('')+'</select>'
+      +btn('💾 Save','vpKeySave(\''+t+'\')','solid')+btn('Cancel','vpEdit(\'\')')+'</div>';
+  }
+  h+=row('🔑','Keys', kv, '', kEd);
+  host.innerHTML=h;
+  if(E==='tg'){ const q=document.getElementById('vp-tg-q'); if(q) q.focus(); }
+  if(E==='sfi'){ vpSfiFind(''); const q=document.getElementById('vp-sfi-q'); if(q) q.focus(); }
+}
+function vpEdit(what){ window._vpEditing = (window._vpEditing===what ? '' : what); vpLinksRender(); }
+async function vpAfterSave(msg, patch){
+  if(patch) Object.assign(window._vpVendo, patch);
+  window._vpEditing=''; toast(msg);
+  await vpLoadExtras(); if(window._vpTabNow==='links') vpLinksRender(); else vpRenderInfo();
+}
+/* Telegram */
+let _vpTgT=null;
+function vpTgFind(q){
+  clearTimeout(_vpTgT); const box=document.getElementById('vp-tg-res'); if(!box) return;
+  q=(q||'').trim(); if(q.length<2){ box.textContent='Type at least 2 letters.'; return; }
+  _vpTgT=setTimeout(async()=>{
+    try{
+      const rows=await vpGet('summary_by_vendo?vendo=ilike.*'+encodeURIComponent(q.replace(/[*,()]/g,' '))+'*&select=vendo,area,sheet_name,last_date,sales&order=last_date.desc.nullslast&limit=25');
+      const vs=await vpGet('vendos?tg_name=in.('+rows.map(r=>'"'+String(r.vendo).replace(/"/g,'')+'"').join(',')+')&select=id,tg_name,sheet_name').catch(()=>[]);
+      const own={}; vs.forEach(x=>own[x.tg_name]=x);
+      box.innerHTML=rows.length?rows.map(r=>{ const o=own[r.vendo], mine=o&&o.id===window._vpVendo.id;
+        return '<div style="display:flex;gap:8px;align-items:center;padding:5px 2px;border-bottom:1px solid #f1f5f9;"><div style="flex:1;"><b style="color:#1e293b;">'+klEsc(r.vendo)+'</b> <span style="color:#9ca3af;">'+klEsc(r.area||'')+' · last sale '+klEsc(r.last_date||'—')+'</span>'
+          +(o&&!mine?'<div style="color:#b91c1c;font-size:11px;">already linked to '+klEsc(o.sheet_name||'#'+o.id)+'</div>':'')+(mine?'<div style="color:#15803d;font-size:11px;">this vendo</div>':'')+'</div>'
+          +(o?'':'<button type="button" onclick="vpTgLink('+JSON.stringify(r.vendo).replace(/"/g,'&quot;')+')" style="height:26px;padding:0 10px;border-radius:999px;font-size:11px;font-weight:800;cursor:pointer;background:#311A8E;color:#fff;border:none;font-family:inherit;">Link</button>')+'</div>'; }).join('')
+        :'No Telegram name matches.';
+    }catch(e){ box.textContent='Search failed: '+e.message; }
+  },300);
+}
+async function vpTgLink(tg){
+  const v=window._vpVendo; const pw=await vpPw('link "'+tg+'" to this vendo'); if(!pw) return;
+  try{ await vpRpc('spawn_link_apply',{p_vendo_id:v.id, p_tg:tg, p_pw:pw}); await vpAfterSave('✅ Telegram linked: '+tg, {tg_name:tg}); }
+  catch(e){ toast('Not linked: '+e.message); }
+}
+async function vpTgUnlink(){
+  const v=window._vpVendo; if(!v.tg_name) return;
+  const pw=await vpPw('unlink "'+v.tg_name+'" from this vendo'); if(!pw) return;
+  try{ await vpRpc('unlink_tg',{p_vendo_id:v.id, p_pwd:pw}); await vpAfterSave('Telegram unlinked', {tg_name:null}); }
+  catch(e){ toast('Not unlinked: '+e.message); }
+}
+/* SpawnFi */
+let _vpSfiAll=null;
+async function vpSfiFind(q){
+  const box=document.getElementById('vp-sfi-res'); if(!box) return;
+  try{ if(!_vpSfiAll) _vpSfiAll=await vpGet('v_spawnfi_sales_v1?select=router_name,vlan,site_name,link_status,vendo_id,vendo_name,suggested_vendo_id,d7_pesos,last_sale&order=router_name.asc,vlan.asc'); }
+  catch(e){ box.textContent='Could not load SpawnFi lines: '+e.message; return; }
+  const me=window._vpVendo.id; q=String(q||'').trim().toLowerCase();
+  let rows=_vpSfiAll.filter(r=>!q || String(r.vlan)===q || (r.router_name+' '+r.site_name+' '+(r.vendo_name||'')).toLowerCase().includes(q));
+  rows.sort((a,b)=>(b.suggested_vendo_id===me)-(a.suggested_vendo_id===me) || (a.link_status==='linked')-(b.link_status==='linked'));
+  box.innerHTML=rows.slice(0,40).map(r=>{ const mine=r.vendo_id===me, other=r.link_status==='linked'&&!mine;
+    return '<div style="display:flex;gap:8px;align-items:center;padding:5px 2px;border-bottom:1px solid #f1f5f9;"><div style="flex:1;min-width:0;"><b style="color:#1e293b;">'+klEsc(r.router_name)+' · VLAN '+klEsc(r.vlan)+'</b>'
+      +(r.suggested_vendo_id===me&&!mine?' <span style="background:#ede9fe;color:#5b21b6;padding:0 6px;border-radius:4px;font-size:10px;font-weight:800;">suggested</span>':'')
+      +'<div style="color:#6b7280;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+klEsc(r.site_name||'')+' · 7 d '+_php(r.d7_pesos)+'</div>'
+      +(other?'<div style="color:#b91c1c;font-size:11px;">linked to '+klEsc(r.vendo_name||'#'+r.vendo_id)+'</div>':'')+(mine?'<div style="color:#15803d;font-size:11px;">this vendo</div>':'')+'</div>'
+      +(other||mine?'':'<button type="button" onclick="vpSfiSet('+JSON.stringify(r.router_name).replace(/"/g,'&quot;')+','+Number(r.vlan)+')" style="height:26px;padding:0 10px;border-radius:999px;font-size:11px;font-weight:800;cursor:pointer;background:#311A8E;color:#fff;border:none;font-family:inherit;">Link</button>')+'</div>'; }).join('')
+    || 'No SpawnFi line matches.';
+}
+async function vpSfiSet(router, vlan){
+  const v=window._vpVendo; const pw=await vpPw(vlan==null?'unlink the SpawnFi line':'link '+router+' VLAN '+vlan+' to this vendo'); if(!pw) return;
+  try{ const r=await vpRpc('spawn_card_spawnfi_set',{p_vendo_id:v.id, p_router:router, p_vlan:vlan, p_pw:pw}); _vpSfiAll=null;
+       await vpAfterSave(vlan==null?'SpawnFi line unlinked':'✅ SpawnFi linked'+(r.sales_relinked!=null?' · '+r.sales_relinked+' sales now counted for this vendo':'')); }
+  catch(e){ toast('Not saved: '+e.message); }
+}
+/* Address */
+async function vpAddrSave(){
+  const v=window._vpVendo, el=document.getElementById('vp-addr-in'); if(!el) return;
+  const a=el.value.trim()||null; const pw=await vpPw('change the address'); if(!pw) return;
+  try{
+    const r=await fetch(_SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',headers:{..._HDR,Prefer:'return=minimal'},body:JSON.stringify({address:a})});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    await fetch(_SB+'/rest/v1/harvest_group_items?vendo_id=eq.'+v.id,{method:'PATCH',headers:{..._HDR,Prefer:'return=minimal'},body:JSON.stringify({address:a})}).catch(()=>{});
+    await vpAfterSave('✅ Address saved', {address:a});
+  }catch(e){ toast('Not saved: '+e.message); }
+}
+/* Area + group */
+async function vpAgSave(){
+  const v=window._vpVendo, area=(document.getElementById('vp-ag-area')||{}).value, g=(document.getElementById('vp-ag-grp')||{}).value;
+  const pw=await vpPw('change the area / harvest group'); if(!pw) return;
+  try{ await vpRpc('spawn_card_area_group_set',{p_vendo_id:v.id, p_area:area||null, p_group_run_id:g?Number(g):null, p_pw:pw});
+       await vpAfterSave('✅ Area / group saved', {area:area||v.area}); }
+  catch(e){ toast('Not saved: '+e.message); }
+}
+/* Keys */
+async function vpKeySave(t){
+  const v=window._vpVendo, code=((document.getElementById('vp-key-code')||{}).value||'').trim().toUpperCase(), color=(document.getElementById('vp-key-color')||{}).value||null;
+  const pw=await vpPw('save the '+t+' key'); if(!pw) return;
+  try{ const r=await vpRpc('spawn_card_key_set',{p_vendo_id:v.id, p_key_type:t, p_qr:code||null, p_color:color, p_pw:pw});
+       await vpAfterSave('✅ Key saved: '+(r.qr||'')+(r.color?' · '+r.color:'')); }
+  catch(e){ toast('Not saved: '+e.message); }
+}
+/* Same name */
+async function vpNameDecide(other, decision, keep){
+  const v=window._vpVendo; const pw=await vpPw(decision==='different'?'mark these as different vendos':'request a merge'); if(!pw) return;
+  try{ await vpRpc('spawn_card_name_decide',{p_vendo_id:v.id, p_other_id:other, p_decision:decision, p_keep:keep||null, p_note:null, p_pw:pw});
+       await vpAfterSave(decision==='different'?'Marked as a different vendo — no more warning for this pair':'🔀 Merge requested — it will be merged carefully with a backup'); }
+  catch(e){ toast('Not saved: '+e.message); }
+}
+
+/* 2026-11-26: the card's Ledger combines the app harvests and the BASHANG book (office_harvest_records)
+   through spawn_vendo_harvest_history_v1 — one row per harvest: a harvest in both shows once as the
+   app's record; one only in BASHANG shows as (book) with its date and Spawn 75% (the book has no coins). */
+async function vpLoadBook(){
+  const v=window._vpVendo; if(!v||!v.id) return;
+  const vid=v.id;
+  try{
+    const r=await fetch(_SB+'/rest/v1/rpc/spawn_vendo_harvest_history_v1',{method:'POST',headers:_HDR,body:JSON.stringify({p_vendo_id:vid})});
+    const rows=await r.json();
+    if(!r.ok||!Array.isArray(rows)) throw new Error((rows&&rows.message)||('HTTP '+r.status));
+    if(!window._vpVendo||window._vpVendo.id!==vid) return;   // another card opened meanwhile
+    window._vpBook=rows;
+  }catch(e){ if(window._vpVendo&&window._vpVendo.id===vid) window._vpBook={error:String(e.message||e)}; }
+  if(!window._vpVendo||window._vpVendo.id!==vid) return;
+  const t=window._vpTabNow||'info';
+  if(t==='ledger') vpRenderLedger(); else if(t==='info' && !window._vpEditMode) vpRenderInfo();
+}
+function vpLedgerRows(){
+  const h=window._vpHarvests||[], B=window._vpBook;
+  const byId={}; h.forEach(r=>byId[r.id]=r);
+  if(!Array.isArray(B)){
+    // BASHANG not loaded (yet / failed): app rows only
+    const rows=h.map(r=>({d:r.harvest_date, app:r}));
+    return {rows, net:h.reduce((s,r)=>s+Number(r.net_collectible||0),0), spawn:h.reduce((s,r)=>s+Number(r.spawn_share||0),0), book:0, loading:B===null, error:B&&B.error};
+  }
+  const used={}, rows=[];
+  B.forEach(x=>{
+    if(x.app_id!=null){
+      const a=byId[x.app_id]; used[x.app_id]=1;
+      rows.push({d:x.d||x.app_date, app:a||{harvest_date:x.app_date, spawn_share:x.app_amount, collector:x.app_collector}, bookAmt:x.book_id!=null?Number(x.book_amount):null, gap:x.src==='both'?Number(x.amount_gap||0):0});
+    } else if(x.book_id!=null){
+      rows.push({d:x.book_date||x.d, book:{amount:Number(x.book_amount||0), collector:x.book_collector}});
+    }
+  });
+  h.forEach(r=>{ if(!used[r.id]) rows.push({d:r.harvest_date, app:r}); });   // safety: an app harvest the function did not list
+  rows.sort((a,b)=>String(b.d||'').localeCompare(String(a.d||'')));
+  let net=0, spawn=0, book=0;
+  rows.forEach(r=>{ if(r.app){ net+=Number(r.app.net_collectible||0); spawn+=Number(r.app.spawn_share||0); } else { spawn+=r.book.amount; book++; } });
+  return {rows, net, spawn, book, loading:false};
 }
 function vpRenderLedger(){
-  const h=window._vpHarvests||[];
-  if(!h.length){document.getElementById('vp-body').innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">No harvest records</div>';return;}
-  const tc=h.reduce((s,r)=>s+Number(r.coins_total||0),0),tn=h.reduce((s,r)=>s+Number(r.net_collectible||0),0),ts=h.reduce((s,r)=>s+Number(r.spawn_share||0),0),to=h.reduce((s,r)=>s+Number(r.customer_share||0),0);
-  document.getElementById('vp-body').innerHTML='<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f8faff;"><th style="padding:7px 10px;text-align:left;border-bottom:2px solid #e5e7eb;">Date</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Total</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Free</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Saloy</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Old</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;color:#1565c0;font-weight:700;">Net</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;color:#15803d;">Spawn 75%</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;color:#7c3aed;">Owner 25%</th><th style="padding:7px 10px;text-align:left;border-bottom:2px solid #e5e7eb;">Collector</th></tr></thead><tbody>'
-    +h.map(r=>{const ex=r.source==='excel';return '<tr style="'+(ex?'background:#f9fafb;':'')+'">'+'<td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;'+(ex?'color:#9ca3af;font-style:italic;':'')+'">'+(r.harvest_date||'&#8212;')+(ex?' <span style="font-size:9px;color:#9ca3af">Excel</span>':'')+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;">'+_php(r.coins_total)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#6b7280;">'+_php(r.coins_free)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#6b7280;">'+_php(r.coins_saloy)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#6b7280;">'+_php(r.coins_old)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;font-weight:700;color:#1565c0;">'+_php(r.net_collectible)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#15803d;">'+_php(r.spawn_share)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#7c3aed;">'+_php(r.customer_share)+'</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;">'+(r.collector||'&#8212;')+'</td></tr>';}).join('')
-    +'<tr style="background:#f0fdf4;font-weight:700;border-top:2px solid #e5e7eb;"><td style="padding:8px 10px;">TOTAL ('+h.length+')</td><td style="padding:8px 10px;text-align:right;">'+_php(tc)+'</td><td colspan="3"></td><td style="padding:8px 10px;text-align:right;color:#1565c0;">'+_php(tn)+'</td><td style="padding:8px 10px;text-align:right;color:#15803d;">'+_php(ts)+'</td><td style="padding:8px 10px;text-align:right;color:#7c3aed;">'+_php(to)+'</td><td></td></tr></tbody></table>';
+  const L=vpLedgerRows();
+  const body=document.getElementById('vp-body');
+  if(!L.rows.length){ body.innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">'+(L.loading?'Loading harvests…':'No harvest records in the app or in BASHANG')+'</div>'; return; }
+  const td='padding:6px 10px;border-bottom:1px solid #f3f4f6;', dash='<span style="color:#d1d5db;">&#8212;</span>';
+  const th=(t,al,c)=>'<th style="padding:7px 10px;text-align:'+(al||'right')+';border-bottom:2px solid #e5e7eb;'+(c?'color:'+c+';':'')+'">'+t+'</th>';
+  let tc=0, to=0;
+  const trs=L.rows.map(r=>{
+    if(r.app){
+      const a=r.app, ex=a.source==='excel';
+      tc+=Number(a.coins_total||0); to+=Number(a.customer_share||0);
+      const mark = r.bookAmt!=null
+        ? (Math.abs(r.gap)>20 ? ' <span title="app − BASHANG = '+_php(r.gap)+'" style="font-size:9.5px;color:#c2410c;font-weight:800;">≠ book '+_php(r.bookAmt)+'</span>' : ' <span title="also in BASHANG" style="font-size:9.5px;color:#047857;font-weight:800;">✓ book</span>')
+        : ' <span title="not in BASHANG" style="font-size:9.5px;color:#1d4ed8;font-weight:700;">app only</span>';
+      return '<tr style="'+(ex?'background:#f9fafb;':'')+'"><td style="'+td+(ex?'color:#9ca3af;font-style:italic;':'')+'white-space:nowrap;">'+(r.d||'&#8212;')+(ex?' <span style="font-size:9px;color:#9ca3af">Excel</span>':'')+mark+'</td>'
+        +'<td style="'+td+'text-align:right;">'+(a.coins_total!=null?_php(a.coins_total):dash)+'</td>'
+        +'<td style="'+td+'text-align:right;color:#6b7280;">'+(a.coins_free!=null?_php(a.coins_free):dash)+'</td>'
+        +'<td style="'+td+'text-align:right;color:#6b7280;">'+(a.coins_saloy!=null?_php(a.coins_saloy):dash)+'</td>'
+        +'<td style="'+td+'text-align:right;color:#6b7280;">'+(a.coins_old!=null?_php(a.coins_old):dash)+'</td>'
+        +'<td style="'+td+'text-align:right;font-weight:700;color:#1565c0;">'+(a.net_collectible!=null?_php(a.net_collectible):dash)+'</td>'
+        +'<td style="'+td+'text-align:right;color:#15803d;">'+_php(a.spawn_share)+'</td>'
+        +'<td style="'+td+'text-align:right;color:#7c3aed;">'+(a.customer_share!=null?_php(a.customer_share):dash)+'</td>'
+        +'<td style="'+td+'">'+(a.collector||'&#8212;')+'</td></tr>';
+    }
+    const b=r.book;
+    return '<tr style="background:#fffbeb;"><td style="'+td+'white-space:nowrap;">'+(r.d||'&#8212;')+' <span title="only in the BASHANG book — not entered in the app" style="font-size:9.5px;color:#b45309;font-weight:800;">(book)</span></td>'
+      +'<td style="'+td+'text-align:right;">'+dash+'</td><td style="'+td+'text-align:right;">'+dash+'</td><td style="'+td+'text-align:right;">'+dash+'</td><td style="'+td+'text-align:right;">'+dash+'</td><td style="'+td+'text-align:right;">'+dash+'</td>'
+      +'<td style="'+td+'text-align:right;color:#15803d;">'+_php(b.amount)+'</td><td style="'+td+'text-align:right;">'+dash+'</td>'
+      +'<td style="'+td+'color:#6b7280;">'+(b.collector||'BASHANG')+'</td></tr>';
+  }).join('');
+  const nApp=L.rows.length-L.book;
+  const note = L.error ? '<div style="font-size:11px;color:#b91c1c;margin-bottom:8px;">⚠ Could not load the BASHANG book ('+L.error+') — showing app harvests only.</div>'
+    : L.loading ? '<div style="font-size:11px;color:#6b7280;margin-bottom:8px;">⏳ Loading the BASHANG book…</div>'
+    : '<div style="font-size:11px;color:#6b7280;margin-bottom:8px;">📱 App + 📒 BASHANG, one row per harvest · '+nApp+' from the app'+(L.book?' · <b style="color:#b45309;">'+L.book+' only in BASHANG</b> (date + Spawn 75% only — the book has no coins)':'')+'</div>';
+  body.innerHTML=note+'<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f8faff;">'
+    +th('Date','left')+th('Total')+th('Free')+th('Saloy')+th('Old')+th('Net',null,'#1565c0')+th('Spawn 75%',null,'#15803d')+th('Owner 25%',null,'#7c3aed')+th('Collector','left')+'</tr></thead><tbody>'
+    +trs
+    +'<tr style="background:#f0fdf4;font-weight:700;border-top:2px solid #e5e7eb;"><td style="padding:8px 10px;">TOTAL ('+L.rows.length+')</td><td style="padding:8px 10px;text-align:right;">'+_php(tc)+'</td><td colspan="3"></td><td style="padding:8px 10px;text-align:right;color:#1565c0;">'+_php(L.net)+'</td><td style="padding:8px 10px;text-align:right;color:#15803d;">'+_php(L.spawn)+'</td><td style="padding:8px 10px;text-align:right;color:#7c3aed;">'+_php(to)+'</td><td style="padding:8px 10px;font-size:10px;color:#6b7280;font-weight:600;">'+(L.book?'Total/Net/Owner: app only':'')+'</td></tr></tbody></table>';
 }
 async function vpRenderRecon(){
   const v=window._vpVendo,h=window._vpHarvests||[];
@@ -569,7 +908,8 @@ async function vpUploadPhoto(input){
       body:JSON.stringify({photo_url:publicUrl})});
     if(r.ok){
       window._vpVendo.photo_url=publicUrl;
-      toast('✅ Photo uploaded!');
+      toast('✅ Photo uploaded — reading its GPS…');
+      window._vpGpsOpen=true; window._vpGpsFile=file;   // read GPS from the original file
       vpRenderInfo();
     }else{if(msg){msg.textContent='Save failed';msg.style.color='#dc2626';}}
   }catch(e){if(msg){msg.textContent='Error: '+e.message;msg.style.color='#dc2626';}}
@@ -588,14 +928,32 @@ async function vpRemovePhoto(){
 
 async function vpSave(){
   const v=window._vpVendo;if(!v)return;
-  const pw=await askAdminPw('Enter admin password to confirm this change.'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
-  const u={};['owner_name','tg_name','address','contact_number'].forEach(f=>{const el=document.getElementById('vp-f-'+f);if(el)u[f]=el.value.trim()||null;});
-  if(u.tg_name)u.tg_match_confirmed=true;
+  const F=['sheet_name','owner_name','contact_number','address','date_installed','installer','vlan','server_name','harvest_interval_days','admin_notes'];
+  const patch={};
+  F.forEach(f=>{const el=document.getElementById('vp-f-'+f); if(!el)return; const nv=el.value.trim(); const ov=v[f]==null?'':String(v[f]); if(nv!==ov) patch[f]=nv;});
+  const tgEl=document.getElementById('vp-f-tg_name'); const tgNew=tgEl?tgEl.value.trim():null;
+  const tgChanged = tgEl && !v.no_tg && tgNew!==(v.tg_name||'');
+  if(!Object.keys(patch).length && !tgChanged){toast('Nothing changed');vpToggleEdit();return;}
+  if(patch.sheet_name!==undefined && !patch.sheet_name){toast('Vendo name cannot be blank');return;}
+  const pw=await askAdminPw('Enter admin password to save '+(Object.keys(patch).length+(tgChanged?1:0))+' change(s).'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
+  const btn=document.getElementById('vp-save-btn'); if(btn){btn.disabled=true;btn.textContent='Saving…';}
   try{
-    const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(u)});
-    if(r.ok){Object.assign(window._vpVendo,u);window._vpEditMode=false;document.getElementById('vp-edit-btn').textContent='Edit';document.getElementById('vp-title').textContent=u.sheet_name||v.sheet_name;vpRenderInfo();toast('Saved!');}
-    else toast('Save failed');
-  }catch(e){toast('Error: '+e.message);}
+    if(Object.keys(patch).length){
+      const j=await vpRpc('spawn_card_details_set',{p_vendo_id:v.id,p_patch:patch,p_pw:pw});
+      if(j&&j.vendo) Object.assign(window._vpVendo,j.vendo);
+    }
+    if(tgChanged){
+      const u={tg_name:tgNew||null}; if(tgNew)u.tg_match_confirmed=true;
+      const r=await fetch(_SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(u)});
+      if(!r.ok) throw new Error('TG name not saved (HTTP '+r.status+')');
+      window._vpVendo.tg_name=u.tg_name;
+    }
+    const nv=window._vpVendo;
+    window._vpEditMode=false;document.getElementById('vp-edit-btn').textContent='Edit';
+    document.getElementById('vp-title').textContent=nv.sheet_name||nv.tg_name||'—';
+    if(patch.sheet_name){window._vpName=nv.sheet_name; try{htAllRows=[];}catch(_){}}
+    vpRenderInfo(); toast('✅ Saved');
+  }catch(e){toast('Not saved: '+e.message); if(btn){btn.disabled=false;btn.textContent='Save';}}
 }
 function vpConfirmPullout(){
   const v=window._vpVendo;if(!v)return;
@@ -684,9 +1042,21 @@ async function htForceLoad(){
   }
 }
 
-async function htLoad(){
-  document.getElementById('ht-tbody').innerHTML = '<tr><td colspan="6" style="padding:30px;text-align:center;color:var(--mu);"><span style="display:inline-block;width:18px;height:18px;border:2px solid var(--bd);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px;"></span>Loading…</td></tr>';
-  htAllRows = [];
+// 2026-11-26 speed: the Harvest tab, the summary, the map and the live feed all call htLoad() at the same moment —
+// run ONE load and share it, reuse rows fetched < 45 s ago, and paint the last saved copy at once while refreshing.
+let _htLoadP=null, _htLoadAt=0;
+function htLoad(force){
+  if(_htLoadP) return _htLoadP;
+  if(!force && htAllRows && htAllRows.length && Date.now()-_htLoadAt<45000){ htFilter(); return Promise.resolve(); }
+  _htLoadP=_htLoadReal().finally(()=>{ _htLoadAt=Date.now(); _htLoadP=null; });
+  return _htLoadP;
+}
+function _htSave(){ try{ localStorage.setItem('spawn_ht2', JSON.stringify({t:Date.now(), rows:htAllRows})); }catch(e){} }
+async function _htLoadReal(){
+  if(!htAllRows.length){ try{ const sv=JSON.parse(localStorage.getItem('spawn_ht2')||'null');
+    if(sv && Array.isArray(sv.rows) && sv.rows.length>500){ htAllRows=sv.rows; htFilter(); const ca=document.getElementById('ht-cache-age'); if(ca) ca.textContent='saved copy · refreshing…'; } }catch(e){} }
+  if(!htAllRows.length) document.getElementById('ht-tbody').innerHTML = '<tr><td colspan="6" style="padding:30px;text-align:center;color:var(--mu);"><span style="display:inline-block;width:18px;height:18px;border:2px solid var(--bd);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px;"></span>Loading…</td></tr>';
+  
   localStorage.removeItem('spawn_ht'); // always fresh — harvests table is source of truth
   // Bucket cache with 5-min expiry
   const _HT_BUCKET = 'https://cviraqfhphhsonjmrtvu.supabase.co/storage/v1/object/public/harvest-history-cache/vendos_table.json';
@@ -703,7 +1073,7 @@ async function htLoad(){
         const rcSel = document.getElementById('rc-collector');
         if(htSel){ const prev=htSel.value; htSel.innerHTML='<option value="">All collectors</option>'; collectors.forEach(c=>{ htSel.innerHTML+=`<option${c===prev?' selected':''}>${c}</option>`; }); }
         if(rcSel){ rcSel.innerHTML='<option value="">All collectors</option>'; collectors.forEach(c=>{ rcSel.innerHTML+=`<option>${c}</option>`; }); }
-        htFilter();
+        htFilter(); _htSave();
         loadTodaySummary(true);
         if(age > 60*60*1000) htRebuildCache();
         return;
@@ -713,6 +1083,7 @@ async function htLoad(){
   // 2. Fallback: direct DB
   try {
     document.getElementById('ht-cache-age').textContent = 'loading from DB…';
+    htAllRows = [];
     let offset = 0;
     while(true){
       const r = await fetch(
@@ -757,7 +1128,7 @@ async function htLoad(){
     rcSel.innerHTML = '<option value="">All collectors</option>';
     collectors.forEach(c=>{ rcSel.innerHTML += `<option>${c}</option>`; });
   }
-  htFilter();
+  htFilter(); _htSave();
   loadTodaySummary(true);
 }
 
@@ -860,8 +1231,11 @@ async function htShowCollectorPopup(collectorName){
     const total = Number(h.coins_total||0);
     const spawn = Number(h.spawn_share||0);
     const photoHtml = h.photo_url ? `<img src="${h.photo_url}" style="width:52px;height:52px;border-radius:8px;object-fit:cover;flex-shrink:0;">` : `<div style="width:52px;height:52px;border-radius:8px;background:#f3f4f6;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🏪</div>`;
+    const nm = h.sheet_name||h.vendo_name||h.tg_name||'';
     return `
-    <div style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:12px;margin-bottom:8px;">
+    <div onclick='htShowVendoProfile(${klArg(nm, h.area||"", "info")})' title="Open vendo"
+         style="background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:12px;margin-bottom:8px;cursor:pointer;"
+         onmouseover="this.style.borderColor='#1565c0';this.style.boxShadow='0 2px 10px rgba(21,101,192,.15)'" onmouseout="this.style.borderColor='#e5e7eb';this.style.boxShadow='none'">
       <div style="display:flex;gap:10px;align-items:flex-start;">
         ${photoHtml}
         <div style="flex:1;min-width:0;">
@@ -996,7 +1370,8 @@ function htFilter(){
   document.getElementById('ht-count').textContent = rows.length.toLocaleString()+' rows';
   const tb = document.getElementById('ht-tbody');
   if(!rows.length){ tb.innerHTML='<tr><td colspan="6" style="padding:20px;text-align:center;color:var(--mu);">No results</td></tr>'; return; }
-  tb.innerHTML = rows.slice(0,2000).map(r=>{
+  const _seq=(window._htPaintSeq=(window._htPaintSeq||0)+1);   // 2026-11-26 speed: paint the first 150 rows now, the rest right after
+  const _rowHtml = r=>{
     const col = r.collector||r.actual_collector||'—';
     const days = r.harvest_date ? Math.floor((Date.now()-new Date(r.harvest_date))/86400000) : null;
     const daysColor = days===null?'#9ca3af':days>30?'#dc2626':days>14?'#d97706':'#15803d';
@@ -1010,8 +1385,12 @@ function htFilter(){
       <td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;">${daysStr}</td>
       <td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;">${spawn}</td>
     </tr>`;
-  }).join('');
-  if(rows.length>2000) tb.innerHTML+=`<tr><td colspan="6" style="padding:8px;text-align:center;color:var(--mu);font-size:10px;">Showing 2,000 of ${rows.length} — use filters to narrow</td></tr>`;
+  };
+  const _all=rows.slice(0,2000);
+  tb.innerHTML=_all.slice(0,150).map(_rowHtml).join('');
+  if(_all.length>150) setTimeout(()=>{ if(_seq!==window._htPaintSeq) return; tb.insertAdjacentHTML('beforeend', _all.slice(150).map(_rowHtml).join(''));
+    if(rows.length>2000) tb.insertAdjacentHTML('beforeend',`<tr><td colspan="6" style="padding:8px;text-align:center;color:var(--mu);font-size:10px;">Showing 2,000 of ${rows.length} — use filters to narrow</td></tr>`); }, 0);
+  if(false && rows.length>2000) tb.innerHTML+=`<tr><td colspan="6" style="padding:8px;text-align:center;color:var(--mu);font-size:10px;">Showing 2,000 of ${rows.length} — use filters to narrow</td></tr>`;
 }
 
 /* ── LIVE FEED ── */
@@ -1258,11 +1637,11 @@ function lfConnect(){
           if(rec.collector && rec.harvest_date){
             lfItems.unshift({...rec, group_label:''});
             lfRender();
-            if(hvNewActiveTab==='htable') htLoad();
+            if(hvNewActiveTab==='htable') htLoad(true);
           }
           // harvest_group_items UPDATE to harvested — refresh table
           else if(rec.status==='harvested'){
-            if(hvNewActiveTab==='htable') htLoad();
+            if(hvNewActiveTab==='htable') htLoad(true);
           }
         }
       }catch(err){}
@@ -4511,7 +4890,7 @@ function klLoad(){
 
 let _klItems = [];
 const KI_VAR = { original:'Original', duplicate:'Duplicate', pungpung:'Pungpung' };
-const KI_LBL = it => it.key_kind==='board' ? '🔌 Board' : ('🪙 Coins ('+(KI_VAR[it.coin_variant]||it.coin_variant||'?')+')');
+const KI_LBL = it => it.key_kind==='board' ? '🔌 BOARD KEY' : ('🪙 Coins ('+(KI_VAR[it.coin_variant]||it.coin_variant||'?')+')');
 
 /* per-key checkbox: mark a single key_items row returned (password 101510) */
 function kiToggle(itemId, makeReturned){
@@ -5572,7 +5951,7 @@ function kvoItemLbl(logId){
   const its = _kvoItems.filter(x=>x.key_log_id===logId);
   if(!its.length) return '';
   return its.map(it=>{
-    const k = it.key_kind==='board' ? '🔌 Board' : ('🪙 Coins ('+(KI_VAR[it.coin_variant]||it.coin_variant||'?')+')');
+    const k = it.key_kind==='board' ? '🔌 BOARD KEY' : ('🪙 Coins ('+(KI_VAR[it.coin_variant]||it.coin_variant||'?')+')');
     return it.vendo_name+' — '+k+' '+(it.returned?'✅':'🔴');
   }).join(' · ');
 }
@@ -5887,7 +6266,8 @@ function viLoad(){
   const dEl = document.getElementById('vi-date');
   if(dEl && !dEl.value){ const n=new Date(); dEl.value = n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0'); }
   kcEnsureNames();
-  ['vi-k-co','vi-k-cd','vi-k-bd'].forEach(id=>{ const e=document.getElementById(id); if(e && !e._wired){ e.addEventListener('change', viCompile); e._wired=true; } });
+  ['vi-k-co','vi-k-cd','vi-k-bd'].forEach(id=>{ const e=document.getElementById(id); if(e && !e._wired){ e.addEventListener('change', ()=>{ viFobBoxes(); viFobPreview(); viCompile(); }); e._wired=true; } });
+  viFobBoxes(); viFobPreview(true); viKcLoad();
   if(!_viGroups.length){
     fetch(_SB+'/rest/v1/harvest_groups?select=id,area,group_label,group_id,collector,team,barangays,total_vendos,status&status=eq.active&order=area.asc,group_id.asc', {headers:_HDR})
       .then(r=>r.json()).then(gs=>{ _viGroups = Array.isArray(gs)?gs:[]; viAreaChanged(); })
@@ -5895,6 +6275,7 @@ function viLoad(){
                   klWarn('Group list did not load ('+e.message+'). Do not save an install until it does — the group would be blank.', 'vi-list'); });
   }
   viSrvLoadList();
+  viSfiLoad().then(viSfiAreaDefault);
   fetch(_SB+'/rest/v1/vendo_installs?select=*&order=created_at.desc&limit=500', {headers:_HDR})
     .then(r=>r.json())
     .then(rows=>{ _viRows = Array.isArray(rows)?rows:[]; viRender(); })
@@ -5956,9 +6337,9 @@ function viCompile(){
   if(!pv) return;
   if(!_viPicked){ pv.style.display='none'; return; }
   const parts = [];
-  if((document.getElementById('vi-k-co')||{}).checked) parts.push('Coins (Not Duplicate)');
-  if((document.getElementById('vi-k-cd')||{}).checked) parts.push('Coins (Duplicate)');
-  if((document.getElementById('vi-k-bd')||{}).checked) parts.push('Board');
+  if((document.getElementById('vi-k-co')||{}).checked) parts.push('PUNGPUNG KEY');
+  if((document.getElementById('vi-k-cd')||{}).checked) parts.push('COINS DUPLICATE KEY');
+  if((document.getElementById('vi-k-bd')||{}).checked) parts.push('BOARD KEY');
   const area = (document.getElementById('vi-area')||{}).value || '';
   const vlan = (document.getElementById('vi-vlan')||{}).value || '';
   const gsel = document.getElementById('vi-group');
@@ -5970,9 +6351,13 @@ function viCompile(){
   if(_viNoTg) bits.push('🚫 no TG (sheet name)');
   else if(_viTg) bits.push('📶 '+_viTg);
   if(_viSrv) bits.push('🖥️ '+_viSrv);
+  if(_viSfi) bits.push('⚡ SpawnFi '+_viSfi.router_name+' VLAN '+_viSfi.vlan);
+  const _kc = (typeof viKcColors==='function') ? viKcColors() : {};
+  Object.keys(_kc).forEach(t=>bits.push({pungpung:'🪙PP',duplicate:'🪙DUP',board:'🔌BD'}[t]+' '+_kc[t]));
   const _ad = (((document.getElementById('vi-addr')||{}).value)||'').trim();
   if(_ad) bits.push('🏠 '+_ad);
   if(_viGps) bits.push('📍 '+_viGps.lat+', '+_viGps.lng);
+  const _ph = viPhoneNorm(((document.getElementById('vi-phone')||{}).value)||''); if(_ph) bits.push('📱 '+_ph);
   if(_viPhotoFile) bits.push('📷 photo');
   pv.style.display='block';
   pv.textContent = '📝 Compiled: '+_viPicked.name+' — '+(parts.length?parts.join(', '):'⚠️ no key checked')
@@ -6018,9 +6403,21 @@ async function viAdd(){
     }
 
     // 2) install + vendo in ONE transaction — both or neither
-    const res = await fetch(_SB+'/rest/v1/rpc/spawn_log_install_and_create_vendo', {
+    // with a SpawnFi line: v2 links it in the SAME transaction (all or nothing);
+    // without one: the original function, unchanged
+    const sfi = _viSfi;
+    const autoFobs = viFobsOn();
+    const scanned = viFobScanned();
+    for(const t in scanned){ if(_viFobBad[t]){ viModal({ok:false, title:'Fob problem', lead:_viFobBad[t]}); return; } }
+    const colors = viKcColors();
+    const useV5 = autoFobs || Object.keys(scanned).length || Object.keys(colors).length;
+    const rpcName = useV5 ? 'spawn_log_install_v5' : (sfi ? 'spawn_log_install_v2' : 'spawn_log_install_and_create_vendo');
+    const sfiArgs = Object.assign(
+      sfi ? { p_spawnfi_router: sfi.router_name, p_spawnfi_vlan: sfi.vlan } : {},
+      useV5 ? { p_auto_fobs: !!autoFobs, p_fob_codes: scanned, p_key_colors: colors } : {});
+    const res = await fetch(_SB+'/rest/v1/rpc/'+rpcName, {
       method:'POST', headers:_HDR,
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign({
         p_sheet_name:_viPicked.name, p_area: area || _viPicked.area || '',
         p_tg_name: _viNoTg ? null : _viTg, p_no_tg: !!_viNoTg,
         p_vlan: vlan, p_group_id: gid,
@@ -6029,13 +6426,13 @@ async function viAdd(){
         p_notes: notes, p_existing_vendo_id: _viPicked.id,
         p_server_name: _viSrv || null,
         p_address: (((document.getElementById('vi-addr')||{}).value)||'').trim() || null
-      })
+      }, sfiArgs))
     }).then(async r=>{ const t = await r.text(); if(!r.ok) throw new Error(t); return JSON.parse(t); });
 
     const keys = [];
-    if(co) keys.push('🪙 Coins (Not Duplicate)');
-    if(cd) keys.push('🪙 Coins (Duplicate)');
-    if(bd) keys.push('🔌 Board');
+    if(co) keys.push('🪙 PUNGPUNG KEY');
+    if(cd) keys.push('🪙 COINS DUPLICATE KEY');
+    if(bd) keys.push('🔌 BOARD KEY');
     const gLbl = gsel && gsel.value ? gsel.options[gsel.selectedIndex].text : null;
 
     // GPS + photo are best-effort: the vendo already exists, so never fail the whole save
@@ -6057,6 +6454,14 @@ async function viAdd(){
         .catch(err2=>{ extraNote += '<br><br>⚠️ GPS saved on the vendo but NOT synced to the collector app ('+klEsc(String(err2.message||err2))+'). The pin will look right here and wrong on the route.'; });
       }catch(err){ extraNote += '<br><br>⚠️ GPS not saved: '+klEsc(String(err.message||err)); }
     }
+    const ownerPhone = viPhoneNorm(((document.getElementById('vi-phone')||{}).value)||'');
+    if(ownerPhone && vid){
+      try{
+        const pr = await fetch(_SB+'/rest/v1/vendos?id=eq.'+vid+(isNew?'':'&contact_number=is.null'), {method:'PATCH',
+          headers:Object.assign({'Prefer':'return=minimal'},_HDR), body:JSON.stringify({contact_number: ownerPhone})});
+        if(!pr.ok) throw new Error(await pr.text());
+      }catch(err){ extraNote += '<br><br>⚠️ Owner number not saved: '+klEsc(String(err.message||err)); }
+    }
     let photoUrl = null;
     if(_viPhotoFile && vid){
       try{
@@ -6070,6 +6475,7 @@ async function viAdd(){
       }catch(err){ photoUrl = null; extraNote += '<br><br>⚠️ Photo not saved: '+klEsc(String(err.message||err)); }
     }
     const savedGps = _viGps;
+    const _wasNoTg = _viNoTg;   // viResetForm clears it; the result window still needs it
 
     viResetForm();
     if(res.vendo_created){
@@ -6081,9 +6487,12 @@ async function viAdd(){
           ['Vendo',   klEsc(res.sheet_name||'')+' <span style="color:#6b7280;font-weight:600;">#'+res.vendo_id+'</span>'],
           ['Area',    klEsc(res.area||'—')],
           ['VLAN',    vlan ? String(vlan) : '<span style="color:#9ca3af;">—</span>'],
-          ['TG name', _viNoTg ? '<span style="color:#C01176;">🚫 none — using sheet name</span>' : klEsc(res.tg_name||'—')],
+          ['TG name', (_wasNoTg && res.spawnfi_router) ? '<span style="color:#311A8E;">⚡ none — SpawnFi vendo</span>' : (_wasNoTg ? '<span style="color:#C01176;">🚫 none — using sheet name</span>' : klEsc(res.tg_name||'—'))],
           ['Server',  res.server_name ? klEsc(res.server_name) : '<span style="color:#9ca3af;">—</span>'],
+          ['SpawnFi', viSfiResult(res)],
+          ['Fobs',    viFobResult(res)],
           ['Address',  res.address ? klEsc(res.address) : '<span style="color:#9ca3af;">—</span>'],
+          ['Owner #',  ownerPhone ? '📱 '+klEsc(ownerPhone) : '<span style="color:#9ca3af;">—</span>'],
           ['Group',   gLbl ? klEsc(gLbl) : '<span style="color:#9ca3af;">—</span>'],
           ['GPS',     savedGps ? ('📍 '+savedGps.lat+', '+savedGps.lng) : '<span style="color:#9ca3af;">—</span>'],
           ['Photo',   photoUrl ? '<img src="'+photoUrl+'" style="width:100%;max-height:110px;object-fit:cover;border-radius:6px;">' : '<span style="color:#9ca3af;">—</span>'],
@@ -6091,7 +6500,7 @@ async function viAdd(){
         ],
         note: '✅ Live now in <b>Vendos</b>, <b>Spawn Harvest</b> (collector route), <b>Vendo Map</b>'
               + (savedGps ? ' with its GPS pin' : '') + ' and <b>Recon</b>. Caches rebuilt.'
-              + (_viNoTg ? '<br><br>⚠️ No TG name yet — link it in <b>dicayas.html</b> when ready.' : '')
+              + ((_wasNoTg && !res.spawnfi_router) ? '<br><br>⚠️ No TG name yet — link it in <b>dicayas.html</b> when ready.' : '')
               + extraNote
       });
       // rebuild BOTH caches so the new vendo shows up everywhere immediately:
@@ -6108,7 +6517,7 @@ async function viAdd(){
     } else {
       viModal({ ok:true, title:'Install logged', btn:'Done',
         lead:'Logged against the existing vendo — no new vendo was created.',
-        rows:[['Vendo', klEsc(res.sheet_name||'')], ['Keys', keys.join('<br>')]] });
+        rows:[['Vendo', klEsc(res.sheet_name||'')], ['SpawnFi', viSfiResult(res)], ['Fobs', viFobResult(res)], ['Keys', keys.join('<br>')]] });
     }
     viLoad();
   }catch(e){
@@ -6123,27 +6532,37 @@ async function viAdd(){
 }
 
 function viResetForm(){
-  _viPicked = null; _viTg = null; _viGps = null; _viPhotoFile = null; _viSrv = null; _viRt = null;
+  _viPicked = null; _viTg = null; _viGps = null; _viPhotoFile = null; _viSrv = null; _viRt = null; _viSfi = null; _viSfiAutoNoTg = false;
   viSetNoTg(false);
-  ['vi-vq','vi-by','vi-notes','vi-vlan','vi-tgq','vi-gps','vi-photo','vi-srvq','vi-rtq','vi-addr'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  ['vi-vq','vi-by','vi-notes','vi-vlan','vi-tgq','vi-gps','vi-photo','vi-srvq','vi-rtq','vi-addr','vi-sfiq','vi-phone'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
   const as=document.getElementById('vi-addr-state'); if(as){ as.style.color='#9ca3af'; as.textContent='Optional — shown to collectors on the route.'; }
-  const rs=document.getElementById('vi-rt-state'); if(rs){ rs.style.color='#9ca3af'; rs.textContent='Linking a router auto-fills VLAN + server.'; }
+  viRtEnable(true);
   const ss=document.getElementById('vi-srv-state'); if(ss){ ss.style.color='#9ca3af'; ss.textContent='Optional — which MikroTik server this vendo sits on.'; }
+  const sfs=document.getElementById('vi-sfi-srv'); if(sfs) sfs.value='';
+  _viNextFobs = null; _viFobBad = {};
+  ['vi-f-co','vi-f-cd','vi-f-bd'].forEach(id=>{ const e=document.getElementById(id); if(e){ e.value=''; e._auto=null; e._userTyped=false; e.style.borderColor='#e5e7eb'; e.style.color='#111'; } });
+  ['vi-c-co','vi-c-cd','vi-c-bd'].forEach(id=>{ const e=document.getElementById(id); if(e){ e.value=''; viKcPick(e); } });
+  viFobBoxes(); viFobPreview(true);
+  viSfiState();
+  _viSfiList = null;   // reload so the line just linked shows as LINKED next time
   const pp=document.getElementById('vi-photo-prev'); if(pp){ pp.style.display='none'; pp.src=''; }
   const ps=document.getElementById('vi-photo-state'); if(ps){ ps.style.color='#9ca3af'; ps.textContent='Optional — uploaded after the vendo is created.'; }
   const gs=document.getElementById('vi-gps-state'); if(gs){ gs.style.color='#9ca3af'; gs.textContent='Paste coordinates — only real camera/Maps values, never estimated.'; }
   ['vi-k-co','vi-k-cd','vi-k-bd'].forEach(id=>{ const e=document.getElementById(id); if(e) e.checked=false; });
   const a=document.getElementById('vi-area'); if(a) a.value='';
+  const gsel=document.getElementById('vi-group'); if(gsel) gsel.value='';   // 2026-11-26: do not carry the last install's group over
+  _viGpsAuto=null;
   viAreaChanged();
   const p=document.getElementById('vi-picked'); if(p) p.style.display='none';
   const pv=document.getElementById('vi-preview'); if(pv) pv.style.display='none';
 }
 
 function viKeysLbl(r){
-  const p = [];
-  if(r.key_coin_original)  p.push('🪙 Coins (Not Duplicate)');
-  if(r.key_coin_duplicate) p.push('🪙 Coins (Duplicate)');
-  if(r.key_board)          p.push('🔌 Board');
+  const p = [], kc = r.key_colors || {}, fb = r.fob_codes || {};
+  const tag = t => (kc[t] ? ' '+viKcDot(kc[t]) : '') + (fb[t] && fb[t].qr ? ' <span style="font-family:monospace;font-size:10px;background:#311A8E;color:#fff;padding:0 5px;border-radius:4px;">'+klEsc(fb[t].qr)+'</span>' : '');
+  if(r.key_coin_original)  p.push('🪙 Pungpung'+tag('pungpung'));
+  if(r.key_coin_duplicate) p.push('🪙 Coins Dup'+tag('duplicate'));
+  if(r.key_board)          p.push('🔌 BOARD KEY'+tag('board'));
   return p.length ? p.join(', ') : '—';
 }
 
@@ -6261,6 +6680,7 @@ const VI_AREA_GROUPS = { 'SINAMAN':'DIPOLOG', 'MINAOG':'DIPOLOG', 'MIX AREAS':'D
 
 function viAreaChanged(){
   const area = ((document.getElementById('vi-area')||{}).value || '').toUpperCase();
+  viSfiAreaDefault();
   const sel  = document.getElementById('vi-group');
   if(!sel) return;
   const prev = sel.value;
@@ -6357,7 +6777,7 @@ function viPickTg(name){
   viTgState();
 }
 
-function viToggleNoTg(){ viSetNoTg(!_viNoTg); }
+function viToggleNoTg(){ if(typeof _viSfiAutoNoTg!=='undefined') _viSfiAutoNoTg = false; viSetNoTg(!_viNoTg); }
 
 function viSetNoTg(on){
   _viNoTg = !!on;
@@ -6379,7 +6799,10 @@ function viTgState(){
   const el = document.getElementById('vi-tg-state');
   if(!el) return;
   const nm = ((document.getElementById('vi-vq')||{}).value||'').trim();
-  if(_viNoTg){
+  if(_viNoTg && typeof _viSfi !== 'undefined' && _viSfi){
+    el.style.color = '#311A8E';
+    el.textContent = '⚡ SpawnFi vendo — no Telegram needed. Sales come from '+_viSfi.router_name+' VLAN '+_viSfi.vlan+'.';
+  } else if(_viNoTg){
     el.style.color = '#C01176';
     el.textContent = '🚫 no_tg = true · tg_name = "'+(nm||'(sheet name)')+'" · link it in dicayas.html later';
   } else if(_viTg){
@@ -6391,6 +6814,361 @@ function viTgState(){
   }
   viCompile();
 }
+
+/* ══ INSTALL: SpawnFi line (2026-11-25) ══
+   SpawnFi server = panel router_name, SpawnFi vendo = its VLAN line (site_name).
+   Picking one links spawnfi_links(router, vlan) -> this vendo inside the same
+   save (spawn_log_install_v2), so the box-to-collector audit counts its sales.
+   A line already linked to a different vendo cannot be picked.                */
+let _viSfi = null, _viSfiList = null, _viSfiLoading = null, _viSfiAutoNoTg = false;
+const VI_SFI_AREA = { DAPITAN:'dapitan', SINDANGAN:'sindangan', SINAMAN:'sinaman', DIPOLOG:'dicayas' };
+
+function viSfiLoad(force){
+  if(_viSfiList && !force) return Promise.resolve(_viSfiList);
+  if(_viSfiLoading) return _viSfiLoading;
+  _viSfiLoading = fetch(_SB+'/rest/v1/v_spawnfi_sales_v1?select=router_name,vlan,site_name,link_status,vendo_id,vendo_name,vendo_code,last_sale,d7_pesos,all_n&order=router_name.asc,vlan.asc', {headers:_HDR})
+    .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(rows=>{
+      _viSfiList = Array.isArray(rows) ? rows : [];
+      const sel = document.getElementById('vi-sfi-srv');
+      if(sel){
+        const prev = sel.value;
+        const srvs = [...new Set(_viSfiList.map(r=>r.router_name))].sort();
+        sel.innerHTML = '<option value="">🖥️ All SpawnFi servers</option>'
+          + srvs.map(s=>{
+              const n = _viSfiList.filter(r=>r.router_name===s && r.link_status!=='linked').length;
+              return '<option value="'+klEsc(s)+'">🖥️ '+klEsc(s)+' · '+n+' not yet linked</option>';
+            }).join('');
+        if(prev && srvs.includes(prev)) sel.value = prev;
+      }
+      return _viSfiList;
+    })
+    .catch(e=>{
+      const st = document.getElementById('vi-sfi-state');
+      if(st){ st.style.color='#DF1A35'; st.textContent='SpawnFi list did not load ('+e.message+'). Tap ✕ then search again.'; }
+      _viSfiList = null; return [];
+    })
+    .finally(()=>{ _viSfiLoading = null; });
+  return _viSfiLoading;
+}
+
+function viSfiAreaDefault(){
+  // when the area is picked and no server is chosen yet, pre-pick that area's SpawnFi server
+  const sel = document.getElementById('vi-sfi-srv');
+  if(!sel || sel.value || !_viSfiList) return;
+  const key = VI_SFI_AREA[((document.getElementById('vi-area')||{}).value||'').toUpperCase()];
+  if(!key) return;
+  const hit = [...sel.options].find(o=>o.value && o.value.toLowerCase().indexOf(key)>=0);
+  if(hit) sel.value = hit.value;
+}
+
+function viSfiAgo(ts){
+  if(!ts) return 'no sales yet';
+  const d = (Date.now() - new Date(ts).getTime())/86400000;
+  if(d < 1) return 'sold today';
+  if(d < 2) return 'sold yesterday';
+  return 'last sale '+Math.floor(d)+'d ago';
+}
+
+async function viSfiInput(){
+  const box = document.getElementById('vi-sfires');
+  if(!box) return;
+  const list = await viSfiLoad();
+  if(!list.length){ box.style.display='none'; return; }
+  const srv = (document.getElementById('vi-sfi-srv')||{}).value || '';
+  const q = ((document.getElementById('vi-sfiq')||{}).value||'').trim().toLowerCase();
+  const qNum = /^\d+$/.test(q) ? parseInt(q,10) : null;
+  const words = q.split(/\s+/).filter(Boolean);
+
+  let rows = list.filter(r=>{
+    if(srv && r.router_name !== srv) return false;
+    if(qNum !== null) return r.vlan === qNum;
+    if(words.length){
+      const hay = ((r.site_name||'')+' '+r.router_name+' vlan '+r.vlan+' '+(r.vendo_name||'')).toLowerCase();
+      return words.every(w=>hay.indexOf(w)>=0);
+    }
+    // nothing typed: show the server's lines that are not linked yet
+    return !!srv && r.link_status !== 'linked';
+  });
+  const pickedId = _viPicked && _viPicked.id;
+  const free = r => r.link_status !== 'linked' || !r.vendo_id || r.vendo_id === pickedId;
+  rows.sort((a,b)=> (free(b)-free(a))
+                 || (new Date(b.last_sale||0) - new Date(a.last_sale||0)));
+  rows = rows.slice(0, 30);
+
+  if(!rows.length){
+    box.innerHTML = '<div style="padding:10px 12px;font-size:12px;color:#6b7280;">'
+      + (q || srv ? 'No SpawnFi line matched. Try the owner name, the VLAN, or another server.'
+                              : 'Pick a SpawnFi server or type the SpawnFi vendo name / VLAN.')
+      + '</div>';
+    box.style.display='block'; return;
+  }
+  box.innerHTML = rows.map(r=>{
+    const ok = free(r);
+    const same = r.vendo_id && r.vendo_id === pickedId;
+    const badge = !ok
+      ? '<span style="font-size:9px;background:#DF1A35;color:#fff;padding:1px 6px;border-radius:5px;font-weight:800;">LINKED</span>'
+      : (same ? '<span style="font-size:9px;background:#025AC6;color:#fff;padding:1px 6px;border-radius:5px;font-weight:800;">THIS VENDO</span>'
+              : '<span style="font-size:9px;background:#028867;color:#fff;padding:1px 6px;border-radius:5px;font-weight:800;">FREE</span>');
+    return '<div onclick=\'viPickSfi('+klArg(r.router_name, r.vlan)+')\' '
+      + 'style="padding:8px 12px;border-bottom:1px solid #f1f5f9;cursor:'+(ok?'pointer':'not-allowed')+';font-size:12px;'+(ok?'':'background:#fafafa;opacity:.7;')+'" '
+      + 'onmouseover="this.style.background=\''+(ok?'#f5f3ff':'#fafafa')+'\'" onmouseout="this.style.background=\''+(ok?'#fff':'#fafafa')+'\'">'
+      + '<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">'
+      +   '<b style="color:#311A8E;">⚡ VLAN '+r.vlan+'</b>'+badge
+      + '</div>'
+      + '<div style="font-size:11px;color:#374151;margin-top:2px;">'+klEsc(r.site_name||'(no name on panel)')+'</div>'
+      + '<div style="font-size:10px;color:#6b7280;margin-top:2px;">🖥️ '+klEsc(r.router_name)+' · '+viSfiAgo(r.last_sale)
+      +   (r.d7_pesos ? ' · ₱'+Math.round(r.d7_pesos).toLocaleString()+' this week' : '')+'</div>'
+      + (!ok ? '<div style="font-size:10px;color:#DF1A35;margin-top:2px;font-weight:700;">Already linked to: '+klEsc(r.vendo_name||('#'+r.vendo_id))+(r.vendo_code?' ('+klEsc(r.vendo_code)+')':'')+'</div>' : '')
+      + '</div>';
+  }).join('');
+  box.style.display='block';
+}
+
+function viPickSfi(router, vlan){
+  const r = (_viSfiList||[]).find(x=>x.router_name===router && x.vlan===vlan);
+  if(!r) return;
+  const pickedId = _viPicked && _viPicked.id;
+  if(r.link_status === 'linked' && r.vendo_id && r.vendo_id !== pickedId){
+    viModal({ok:false, title:'SpawnFi line already linked',
+      lead:'VLAN '+r.vlan+' on '+r.router_name+' already feeds another vendo’s sales audit.',
+      rows:[['Linked to', klEsc(r.vendo_name||('#'+r.vendo_id))+(r.vendo_code?' ('+klEsc(r.vendo_code)+')':'')],
+            ['SpawnFi name', klEsc(r.site_name||'—')]],
+      note:'Pick a FREE line. If the old link is wrong, unlink it first.'});
+    return;
+  }
+  _viSfi = r;
+  const box = document.getElementById('vi-sfires'); if(box){ box.style.display='none'; box.innerHTML=''; }
+  const q = document.getElementById('vi-sfiq');
+  if(q) q.value = 'VLAN '+r.vlan+' — '+String(r.site_name||'').slice(0,40);
+  const sel = document.getElementById('vi-sfi-srv'); if(sel) sel.value = r.router_name;
+  // the SpawnFi server IS the vendo's server; the JuanFi/MikroTik router search is not for this vendo
+  viRtClear(); viRtEnable(false);
+  _viSrv = r.router_name;
+  const sq = document.getElementById('vi-srvq'); if(sq) sq.value = r.router_name;
+  const ss = document.getElementById('vi-srv-state'); if(ss){ ss.style.color='#028867'; ss.innerHTML='✅ Server = SpawnFi router <b>'+klEsc(r.router_name)+'</b>'; }
+  // SpawnFi VLAN is its own system: it is NOT copied into the VLAN box above (that one is the JuanFi / MikroTik VLAN)
+  // A SpawnFi vendo has no Telegram: a NEW vendo goes to "No TG" automatically (sales come from SpawnFi)
+  if(!(_viPicked && _viPicked.id) && !_viNoTg){ _viSfiAutoNoTg = true; viSetNoTg(true); }
+  else viTgState();
+  viSfiState();
+}
+
+function viSfiState(){
+  const st = document.getElementById('vi-sfi-state');
+  if(!st) return;
+  if(!_viSfi){
+    st.style.color = '#9ca3af';
+    st.textContent = 'Leave empty if this vendo is JuanFi / Telegram only. SpawnFi VLANs are separate from the VLAN box above.';
+  } else {
+    const r = _viSfi;
+    st.style.color = '#028867';
+    st.innerHTML = '✅ SpawnFi: <b>'+klEsc(r.router_name)+'</b> · VLAN <b>'+r.vlan+'</b> · '+viSfiAgo(r.last_sale)
+      + (r.all_n ? ' · '+Number(r.all_n).toLocaleString()+' sales so far will be linked' : '')
+      + '<br><span style="color:#6b7280;font-weight:600;">SpawnFi VLAN is separate — it can share a number with a JuanFi vendo.</span>';
+  }
+  viCompile();
+}
+
+function viSfiClear(){
+  viRtEnable(true);
+  if(_viSfi && _viSrv === _viSfi.router_name){ _viSrv = null; const sq=document.getElementById('vi-srvq'); if(sq) sq.value=''; viSrvState(); }
+  _viSfi = null;
+  if(_viSfiAutoNoTg){ _viSfiAutoNoTg = false; viSetNoTg(false); }
+  const q = document.getElementById('vi-sfiq'); if(q) q.value='';
+  const box = document.getElementById('vi-sfires'); if(box){ box.style.display='none'; box.innerHTML=''; }
+  viSfiLoad(true).then(viSfiAreaDefault);
+  viSfiState();
+}
+
+/* ══ INSTALL: auto fob codes (2026-11-25) ══
+   Ticking a key takes the next unused PRINTED fob of that type from the pool
+   (vendo_key_qr, lowest id first) and binds it on save, in the same transaction.
+   The office picks THAT fob from the drawer and hangs it on the key.           */
+let _viNextFobs = null, _viFobsOff = false;
+const VI_FOB_TYPE = { 'vi-k-co':['pungpung','🪙 PUNGPUNG KEY'], 'vi-k-cd':['duplicate','🪙 COINS DUPLICATE KEY'], 'vi-k-bd':['board','🔌 BOARD KEY'] };
+function viFobsOn(){ return !_viFobsOff && ['vi-k-co','vi-k-cd','vi-k-bd'].some(id=>(document.getElementById(id)||{}).checked); }
+function viFobToggle(){ _viFobsOff = !_viFobsOff; viFobPreview(); viCompile(); }
+function viFobPreview(reload){
+  let el = document.getElementById('vi-fob-prev');
+  if(!el){
+    const bd = document.getElementById('vi-k-bd'); const wrap = bd && bd.closest('div[style*="flex-direction:column"]');
+    if(!wrap) return;
+    el = document.createElement('div'); el.id='vi-fob-prev';
+    el.style.cssText='margin-top:4px;padding:8px 10px;border-radius:8px;border:1.5px dashed #025AC6;background:#f0f7ff;font-size:11px;font-weight:700;color:#1e3a8a;display:none;';
+    wrap.appendChild(el);
+  }
+  const ticked = Object.keys(VI_FOB_TYPE).filter(id=>(document.getElementById(id)||{}).checked);
+  if(!ticked.length){ el.style.display='none'; return; }
+  el.style.display='block';
+  const draw = ()=>{
+    if(_viFobsOff){
+      el.innerHTML = '🏷️ Fob codes: <span style="color:#6b7280;">off — bind fobs later in Fobs tab</span> · <button type="button" onclick="viFobToggle()" style="padding:2px 8px;background:#025AC6;color:#fff;border:none;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">turn on</button>';
+      return;
+    }
+    if(!_viNextFobs){ el.innerHTML='🏷️ Fob codes: loading next free fobs…'; return; }
+    // put the pool code straight into the empty scan boxes — scanning a different fob just overwrites it
+    for(const id of ticked){
+      const [t] = VI_FOB_TYPE[id]; const b = document.getElementById(VI_FOB_BOX[t][1]); const n = _viNextFobs[t];
+      if(b && !b.value && n && n.qr && !b._userTyped){ b.value = n.qr; b._auto = n.qr; b.style.borderColor='#025AC6'; b.style.color='#025AC6'; }
+    }
+    const codes = viFobCodes();
+    const lines = ticked.map(id=>{
+      const [t,label] = VI_FOB_TYPE[id]; const n = _viNextFobs[t];
+      const b = document.getElementById(VI_FOB_BOX[t][1]);
+      if(codes[t] && !(b && b._auto === codes[t])) return label+' → <span style="font-family:monospace;font-size:13px;background:#028867;color:#fff;padding:1px 7px;border-radius:5px;letter-spacing:1px;">'+klEsc(codes[t])+'</span> <span style="color:#028867;font-weight:600;">scanned</span>';
+      return label+' → '+(n && n.qr ? '<span style="font-family:monospace;font-size:13px;background:#311A8E;color:#fff;padding:1px 7px;border-radius:5px;letter-spacing:1px;">'+klEsc(n.qr)+'</span> <span style="color:#6b7280;font-weight:600;">('+n.left+' left)</span>'
+                                       : '<span style="color:#DF1A35;">none left in pool — print more tags</span>');
+    });
+    el.innerHTML = '🏷️ Fobs on save — take these from the printed pool, or scan the one you used:<br>'+lines.join('<br>')
+      + '<div style="margin-top:5px;color:#6b7280;font-weight:600;">'
+      + '<button type="button" onclick="viFobToggle()" style="padding:2px 8px;background:#fff;color:#6b7280;border:1px solid #cbd5e1;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">don\'t bind fobs</button></div>';
+  };
+  draw();
+  if(reload || !_viNextFobs){
+    fetch(_SB+'/rest/v1/rpc/spawn_next_fobs', {method:'POST', headers:_HDR, body:'{}'})
+      .then(r=>r.json()).then(j=>{ _viNextFobs = (j && typeof j==='object' && !Array.isArray(j)) ? j : {}; draw(); })
+      .catch(()=>{ _viNextFobs = {}; draw(); });
+  }
+}
+/* scan box per ticked key — the fob the office actually hung on it (2026-11-25) */
+const VI_FOB_BOX = { pungpung:['vi-k-co','vi-f-co'], duplicate:['vi-k-cd','vi-f-cd'], board:['vi-k-bd','vi-f-bd'] };
+let _viFobBad = {}, _viFobVT = {};
+function viFobBoxes(){
+  for(const t in VI_FOB_BOX){
+    const [cb,bx] = VI_FOB_BOX[t]; const c=document.getElementById(cb), b=document.getElementById(bx);
+    if(!c||!b) continue;
+    b.style.display = c.checked ? 'block' : 'none';
+    const cs = document.getElementById(VI_KC_BOX[t]); if(cs){ cs.style.display = c.checked ? 'block' : 'none'; if(!c.checked){ cs.value=''; viKcPick(cs); } }
+    if(!c.checked){ b.value=''; b._auto=null; b._userTyped=false; b.style.borderColor='#e5e7eb'; b.style.color='#111'; delete _viFobBad[t]; }
+  }
+  viFobState();
+}
+function viFobCodes(){
+  const out = {};
+  for(const t in VI_FOB_BOX){ const b=document.getElementById(VI_FOB_BOX[t][1]); const v=b && b.style.display!=='none' ? String(b.value||'').toUpperCase().replace(/[^A-Z0-9]/g,'') : ''; if(v.length>=4) out[t]=v; }
+  return out;
+}
+function viFobScanned(){   // only codes the office typed/scanned — auto-filled pool codes are left to the DB to take
+  const out = viFobCodes();
+  for(const t in out){ const b=document.getElementById(VI_FOB_BOX[t][1]); if(b && b._auto === out[t]) delete out[t]; }
+  return out;
+}
+function viFobScan(el, t){
+  el.value = String(el.value||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5);
+  el._userTyped = !!el.value; el._auto = null; el.style.color='#111';
+  el.style.borderColor='#e5e7eb'; delete _viFobBad[t];
+  if(!el.value){ el._userTyped = false; viFobPreview(); viFobState(); return; }
+  clearTimeout(_viFobVT[t]);
+  const code = el.value;
+  viFobPreview(); viFobState();
+  if(code.length < 4) return;
+  _viFobVT[t] = setTimeout(async ()=>{
+    try{
+      const rows = await fetch(_SB+'/rest/v1/vendo_key_qr?select=qr_code,key_type,vendo_id&qr_code=eq.'+encodeURIComponent(code), {headers:_HDR}).then(r=>r.json());
+      if(el.value !== code) return;
+      const f = Array.isArray(rows) && rows[0];
+      const label = {pungpung:'PUNGPUNG', duplicate:'COINS DUPLICATE', board:'BOARD'};
+      const dup = Object.keys(VI_FOB_BOX).find(o=>o!==t && (document.getElementById(VI_FOB_BOX[o][1])||{}).value===code);
+      if(dup){ _viFobBad[t] = code+' is already in the '+label[dup]+' box — one fob cannot be on two keys.'; }
+      else if(!f){ _viFobBad[t] = code+' is not a Spawn fob code.'; }
+      else if(f.key_type !== t){ _viFobBad[t] = code+' is a '+label[f.key_type]+' tag — it cannot go on the '+label[t]+' key.'; }
+      else if(f.vendo_id && !(_viPicked && _viPicked.id === f.vendo_id)){
+        let nm = '#'+f.vendo_id;
+        try{ const v = await fetch(_SB+'/rest/v1/vendos?select=sheet_name,tg_name&id=eq.'+f.vendo_id, {headers:_HDR}).then(r=>r.json()); if(v&&v[0]) nm = v[0].sheet_name||v[0].tg_name||nm; }catch(_){}
+        _viFobBad[t] = code+' is already bound to '+nm+'. Unbind it in the Fobs tab first.';
+      }
+      el.style.borderColor = _viFobBad[t] ? '#DF1A35' : '#028867';
+    }catch(e){ _viFobBad[t] = 'Could not check '+code+' ('+(e&&e.message||'error')+').'; el.style.borderColor='#DF1A35'; }
+    viFobPreview(); viFobState();
+  }, 300);
+}
+function viFobState(){
+  const el = document.getElementById('vi-fob-state'); if(!el) return;
+  const bad = Object.values(_viFobBad).filter(Boolean);
+  const any = Object.values(VI_FOB_BOX).some(([cb])=>(document.getElementById(cb)||{}).checked);
+  if(!any){ el.style.display='none'; return; }
+  el.style.display='block';
+  if(bad.length){ el.style.color='#DF1A35'; el.textContent='❌ '+bad.join(' '); }
+  else { el.style.color='#9ca3af'; el.textContent='Blue code = next fob from the printed pool. Scan the fob you used to replace it.'; }
+}
+
+/* holder colour per key, per vendo (2026-11-25) — the 9 colours the office uses */
+let VI_KC = [['black','#111827'],['red','#dc2626'],['yellow','#eab308'],['white','#f9fafb'],['violet','#7c3aed'],['blue','#2563eb'],['orange','#f97316'],['skyblue','#38bdf8'],['green','#16a34a'],['pink','#ec4899']];
+const VI_KC_BOX = { pungpung:'vi-c-co', duplicate:'vi-c-cd', board:'vi-c-bd' };
+function viKcLight(hex){ const h=(hex||'').replace('#',''); if(h.length<6) return false; const r=parseInt(h.slice(0,2),16),g=parseInt(h.slice(2,4),16),b=parseInt(h.slice(4,6),16); return (r*299+g*587+b*114)/1000 > 150; }
+function viKcFill(){
+  for(const t in VI_KC_BOX){
+    const sel = document.getElementById(VI_KC_BOX[t]); if(!sel) continue;
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">colour…</option>' + VI_KC.map(([n,h])=>'<option value="'+klEsc(n)+'" style="background:'+h+';color:'+(viKcLight(h)?'#111':'#fff')+'">● '+klEsc(n)+'</option>').join('')
+      + '<option value="__add">＋ add a colour…</option>';
+    if(prev && VI_KC.some(x=>x[0]===prev)) sel.value = prev;
+    viKcPick(sel, true);
+  }
+}
+function viKcLoad(){
+  viKcFill();   // defaults first, so the form works even if the palette fetch is slow
+  fetch(_SB+'/rest/v1/install_color_palette?select=name,hex&order=sort.asc,name.asc', {headers:_HDR}).then(r=>r.json())
+    .then(rows=>{ if(Array.isArray(rows) && rows.length){ VI_KC = rows.map(r=>[r.name, r.hex]); viKcFill(); } }).catch(()=>{});
+}
+async function viKcAdd(sel){
+  const name = prompt('New holder colour name (e.g. maroon, gold):'); if(!name){ sel.value=''; viKcPick(sel); return; }
+  const nm = name.trim().toLowerCase(); if(!nm){ sel.value=''; viKcPick(sel); return; }
+  if(VI_KC.some(x=>x[0]===nm)){ sel.value = nm; viKcPick(sel); return; }
+  let hex = prompt('Its colour code (hex, e.g. #800000). Leave blank and I will pick a close one:', '') || '';
+  hex = hex.trim();
+  if(!/^#?[0-9a-fA-F]{6}$/.test(hex)){
+    const guess = {maroon:'#7f1d1d',gold:'#d4af37',gray:'#9ca3af',grey:'#9ca3af',brown:'#92400e',silver:'#c0c0c0',teal:'#0d9488',navy:'#1e3a8a',lime:'#84cc16',cyan:'#06b6d4',magenta:'#d946ef',beige:'#e7d8b1',peach:'#fdba74',cream:'#fef3c7',purple:'#7c3aed',indigo:'#4f46e5'};
+    hex = guess[nm] || '#6b7280';
+  }
+  if(hex[0] !== '#') hex = '#'+hex;
+  try{
+    const r = await fetch(_SB+'/rest/v1/install_color_palette', {method:'POST', headers:Object.assign({'Prefer':'return=minimal'},_HDR), body:JSON.stringify({name:nm, hex:hex, sort:50+VI_KC.length})});
+    if(!r.ok) throw new Error(await r.text());
+    VI_KC.push([nm, hex]); viKcFill(); sel.value = nm; viKcPick(sel);
+  }catch(e){ sel.value=''; viKcPick(sel); viModal({ok:false, title:'Colour not added', lead:String(e.message||e)}); }
+}
+function viKcPick(sel, silent){
+  if(sel.value === '__add'){ viKcAdd(sel); return; }
+  const c = VI_KC.find(x=>x[0]===sel.value);
+  sel.style.background = c ? c[1] : '#fff';
+  sel.style.color = c ? (viKcLight(c[1])?'#111':'#fff') : '#374151';
+  if(!silent) viCompile();
+}
+function viKcColors(){
+  const out = {};
+  for(const t in VI_KC_BOX){ const sel=document.getElementById(VI_KC_BOX[t]); if(sel && sel.style.display!=='none' && sel.value) out[t]=sel.value; }
+  return out;
+}
+function viKcDot(name){ const c = VI_KC.find(x=>x[0]===name); return '<span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:'+(c?c[1]:'#e5e7eb')+';border:1px solid rgba(0,0,0,.25);vertical-align:-1px;margin-right:3px;"></span>'+klEsc(name||''); }
+
+function viFobResult(res){
+  const f = res && res.fobs;
+  const kc = (res && res.key_colors) || {};
+  const label = {pungpung:'🪙 PUNGPUNG KEY', duplicate:'🪙 COINS DUPLICATE KEY', board:'🔌 BOARD KEY'};
+  if(!f || !Object.keys(f).length){
+    const ks = Object.keys(kc);
+    return ks.length ? ks.map(t=>label[t]+' holder: '+viKcDot(kc[t])).join('<br>')+'<div style="font-size:11px;color:#9ca3af;">no fob bound</div>' : '<span style="color:#9ca3af;">— none bound</span>';
+  }
+  return Object.keys(f).map(t=>label[t]+(kc[t]?' '+viKcDot(kc[t]):'')+' → <span style="font-family:monospace;font-size:14px;background:#311A8E;color:#fff;padding:1px 8px;border-radius:5px;letter-spacing:1px;">'+klEsc(f[t].qr)+'</span>'+(f[t].existing?' <span style="color:#6b7280;font-size:11px;">(already on this vendo)</span>':(f[t].src==='pool'?' <span style="color:#6b7280;font-size:11px;">(from pool — take this one)</span>':' <span style="color:#028867;font-size:11px;">(scanned)</span>'))).join('<br>')
+    + '<div style="font-size:11px;color:#028867;margin-top:3px;">✓ bound — hang these fobs on the keys</div>';
+}
+
+function viSfiResult(res){
+  if(!res || !res.spawnfi_router) return '<span style="color:#9ca3af;">— (JuanFi / Telegram only)</span>';
+  return '⚡ '+klEsc(res.spawnfi_router)+' · VLAN '+res.spawnfi_vlan
+    + (res.spawnfi_site ? '<div style="font-size:11px;color:#6b7280;">'+klEsc(res.spawnfi_site)+'</div>' : '')
+    + '<div style="font-size:11px;color:#028867;">✓ linked to the sales audit'
+    + (res.spawnfi_sales_linked ? ' · '+Number(res.spawnfi_sales_linked).toLocaleString()+' past sales attached' : '')+'</div>';
+}
+
+document.addEventListener('click', function(e){
+  const box = document.getElementById('vi-sfires');
+  if(!box || box.style.display==='none') return;
+  if(e.target.closest && (e.target.closest('#vi-sfires') || e.target.closest('#vi-sfiq') || e.target.closest('#vi-sfi-srv'))) return;
+  box.style.display = 'none';
+});
 
 /* ══ PUNGPUNG TRANSFER — keys to move into a collector's bunch ══ */
 let _ktRows = [], _ktVendos = [], _ktVT = null, _ktSeq = 0, _ktCustodians = [], _ktPending = [], _ktBusy = false, _ktDetails = {}
@@ -6933,6 +7711,7 @@ let _viGps = null, _viPhotoFile = null;
    Rejects anything outside Zamboanga del Norte's plausible box. */
 function viGpsParseStr(raw){
   if(!raw) return null;
+  if(window.SpawnGps){ const p = SpawnGps.parse(raw); return p ? {lat:p.lat, lng:p.lng} : null; }
   const s = String(raw).trim();
   if(!s) return null;
 
@@ -6989,6 +7768,43 @@ function viGpsParse(){
   el.innerHTML = '✅ ' + g.lat + ', ' + g.lng
     + ' · <a href="https://www.google.com/maps?q='+g.lat+','+g.lng+'" target="_blank" rel="noopener" style="color:#025AC6;font-weight:800;">view on map ↗</a>';
   viCompile();
+  viGpsArea(g);
+}
+
+/* 2026-11-26: Area + Harvest Group from the GPS — the nearest existing vendos (within 4 km)
+   vote, closest counting most. Fills Area / Group only when they are still empty or were
+   filled by an earlier GPS; a choice the user made is never overwritten, only flagged. */
+let _viGpsAuto = null;
+async function viGpsArea(g){
+  if(!window.SpawnGps) return;
+  const hint = document.getElementById('vi-group-hint');
+  let n;
+  try{ n = await SpawnGps.near(g.lat, g.lng); }catch(e){ return; }
+  if(!_viGps || _viGps.lat !== g.lat || _viGps.lng !== g.lng) return;   // GPS changed meanwhile
+  const asel = document.getElementById('vi-area'), gsel = document.getElementById('vi-group');
+  if(!asel || !gsel) return;
+  if(!n.count){
+    if(hint){ hint.style.color='#b45309'; hint.innerHTML='⚠ No vendo within 4 km of this GPS'+(n.nearest?' (nearest '+klEsc(n.nearest.name)+', '+SpawnGps.fmtDist(n.nearestKm)+')':'')+' — pick the area yourself and double-check the GPS.'; }
+    return;
+  }
+  const curA = asel.value, curG = gsel.value;
+  const autoA = !curA || (_viGpsAuto && curA === _viGpsAuto.area);
+  const autoG = !curG || (_viGpsAuto && String(curG) === String(_viGpsAuto.group||''));
+  const areaOk = n.area && Array.from(asel.options).some(o => o.value === n.area);
+  let did = [];
+  if(autoA && areaOk && n.areaShare >= 0.5){ asel.value = n.area; viAreaChanged(); did.push('Area'); }
+  const grp = n.group && n.groupShare >= 0.5 ? n.group : null;
+  if(autoG && grp && gsel.querySelector('option[value="'+grp.id+'"]')){ gsel.value = String(grp.id); did.push('Group'); }
+  _viGpsAuto = {area: did.includes('Area') ? n.area : (_viGpsAuto&&_viGpsAuto.area), group: did.includes('Group') ? grp.id : (_viGpsAuto&&_viGpsAuto.group)};
+  if(hint){
+    const why = n.areaVotes+' of '+n.count+' nearest vendos are <b>'+klEsc(n.area)+'</b>'
+      + (grp ? ', group <b>'+klEsc((grp.group_id?grp.group_id+' · ':'')+(grp.group_label||''))+'</b>' : '')
+      + ' · nearest '+SpawnGps.fmtDist(n.nearestKm);
+    const clash = asel.value && SpawnGps.family(asel.value) !== SpawnGps.family(n.area) && n.areaShare >= 0.6;
+    if(clash){ hint.style.color='#b91c1c'; hint.innerHTML='⚠ Area is '+klEsc(asel.value)+' but the GPS is among other vendos: '+why+'. Check the area or the GPS.'; }
+    else { hint.style.color='#027e60'; hint.innerHTML='📍 '+(did.length ? did.join(' + ')+' picked from the GPS — ' : 'GPS check: ')+why+'. Change it if wrong.'; }
+  }
+  viCompile();
 }
 
 function viGpsSwap(){
@@ -7003,6 +7819,15 @@ function viGpsClear(){
   viGpsParse();
 }
 
+function viPhotoView(){
+  const pv = document.getElementById('vi-photo-prev'); if(!pv || !pv.src) return;
+  const ov = document.createElement('div');
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:99999;display:flex;align-items:center;justify-content:center;cursor:zoom-out;';
+  ov.innerHTML='<img src="'+pv.src+'" style="max-width:96vw;max-height:96vh;object-fit:contain;border-radius:6px;">'
+    +'<div style="position:absolute;top:12px;right:16px;color:#fff;font-size:28px;font-weight:800;">✕</div>';
+  ov.onclick=()=>ov.remove();
+  document.body.appendChild(ov);
+}
 async function viPhotoPick(input){
   const f = input.files && input.files[0];
   const st = document.getElementById('vi-photo-state');
@@ -7014,6 +7839,38 @@ async function viPhotoPick(input){
   if(pv){ pv.src = URL.createObjectURL(f); pv.style.display='block'; }
   const size = Math.round(f.size/1024)+' KB';
   if(st){ st.style.color='#6b7280'; st.textContent='📷 '+f.name+' · '+size+' · reading GPS…'; }
+
+  // 2026-11-26: shared reader first (EXIF → stamp OCR, two reads must agree); old path below stays as fallback
+  if(window.SpawnGps){
+    let o = null;
+    try{ o = await SpawnGps.read(f, {onStatus: t => { if(_viPhotoFile===f && st){ st.style.color='#6b7280'; st.innerHTML='✅ '+klEsc(f.name)+' · '+size+'<br>🔎 '+klEsc(t); } }}); }
+    catch(e){ o = {error:String(e&&e.message||e)}; }
+    if(_viPhotoFile !== f || !st) return;   // user picked another photo meanwhile
+    const box = document.getElementById('vi-gps');
+    if(o && o.gps){
+      const sane = SpawnGps.sane(o.gps);
+      const src = o.how==='exif' ? 'camera GPS data (exact)' : (o.agree>=2 ? 'the stamp — '+o.agree+' reads agree' : 'the stamp — single read, compare with the picture');
+      const extra = (o.place ? '<br>🏷 Stamp says: '+klEsc(o.place.line) : '')
+        + (o.disagree && o.disagree.length ? '<br><span style="color:#b45309;">⚠ another read gave '+o.disagree.map(d=>d.lat+', '+d.lng).join(' / ')+' — check the digits</span>' : '');
+      if(sane.ok && box && !box.value.trim()){
+        box.value = o.gps.lat+', '+o.gps.lng; viGpsParse();
+        st.style.color = (o.how==='exif'||o.agree>=2) ? '#028867' : '#b45309';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>📍 <b>GPS from '+src+'</b> — filled in above.'+extra;
+      } else if(sane.ok){
+        st.style.color='#025AC6';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>📍 Photo says '+o.gps.lat+', '+o.gps.lng+' ('+src+') · '
+          + '<button type="button" onclick="viUsePhotoGps('+o.gps.lat+','+o.gps.lng+')" style="padding:2px 8px;background:#025AC6;color:#fff;border:none;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">use it</button>'+extra;
+      } else {
+        st.style.color='#C01176';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>⚠️ Read as '+o.gps.lat+', '+o.gps.lng+' — '+klEsc(sane.why)+'. Not filled in; type it from the picture.';
+      }
+    } else {
+      st.style.color='#6b7280';
+      st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br><span style="color:#9ca3af;">📍 No readable GPS in the photo'+(o&&o.error?' ('+klEsc(o.error)+')':'')+' — type or paste the coordinates above.</span>';
+    }
+    viCompile();
+    return;
+  }
 
   // try to lift GPS straight out of the photo's EXIF
   const g = await viExifGps(f);
@@ -7038,11 +7895,100 @@ async function viPhotoPick(input){
       st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>⚠️ Photo GPS looks wrong ('+g.lat+', '+g.lng+') — ignored.';
     }
   } else {
+    // no EXIF — read the stamp printed on the picture (Conota / GPS Map Camera)
     st.style.color='#6b7280';
-    st.innerHTML = '✅ '+klEsc(f.name)+' · '+size
-      + '<br><span style="color:#9ca3af;">No GPS in this photo — a Conota stamp is printed on the image, not stored as data. Type or paste the coordinates above.</span>';
+    st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>🔎 No GPS data in the file — reading the stamp on the picture…';
+    viCompile();
+    let o = null;
+    try{ o = await viOcrGps(f); }catch(e){ o = {error:String(e&&e.message||e)}; }
+    if(_viPhotoFile !== f || !st) return;   // user picked another photo meanwhile
+    if(o && o.gps){
+      const sane = viGpsSane(o.gps);
+      const box = document.getElementById('vi-gps');
+      if(sane.ok && box && !box.value.trim()){
+        box.value = o.gps.lat+', '+o.gps.lng; viGpsParse();
+        st.style.color='#028867';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>📍 <b>GPS read from the stamp</b> ('+o.gps.lat+', '+o.gps.lng+') — filled in above. Check it against the picture.';
+      } else if(sane.ok){
+        st.style.color='#025AC6';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>📍 Stamp says '+o.gps.lat+', '+o.gps.lng+' · '
+          + '<button type="button" onclick="viUsePhotoGps('+o.gps.lat+','+o.gps.lng+')" style="padding:2px 8px;background:#025AC6;color:#fff;border:none;border-radius:5px;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">use it</button>';
+      } else {
+        st.style.color='#C01176';
+        st.innerHTML = '✅ '+klEsc(f.name)+' · '+size+'<br>⚠️ Stamp read as '+o.gps.lat+', '+o.gps.lng+' — '+klEsc(sane.why)+'. Not filled in; type it from the picture.';
+      }
+    } else {
+      st.style.color='#6b7280';
+      st.innerHTML = '✅ '+klEsc(f.name)+' · '+size
+        + '<br><span style="color:#9ca3af;">📍 No readable GPS stamp'+(o&&o.error?' ('+klEsc(o.error)+')':'')+' — type or paste the coordinates above.</span>';
+    }
   }
   viCompile();
+}
+
+/* ══ INSTALL: OCR the GPS stamp burned into the picture (2026-11-25) ══
+   Conota / GPS Map Camera print "Lat 8.594080° Long 123.350890°" (or DMS) in a
+   strip at the bottom (sometimes top). Tesseract.js is loaded on first use only
+   (~3 MB, cached by the browser). We OCR the bottom strip, then the top one,
+   upscaled and greyscaled, and only accept numbers that pass viGpsSane().        */
+let _viOcrWorker = null;
+async function viOcrWorker(){
+  if(_viOcrWorker) return _viOcrWorker;
+  if(!window.Tesseract){
+    await new Promise((ok,bad)=>{ const sc=document.createElement('script'); sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; sc.onload=ok; sc.onerror=()=>bad(new Error('OCR library did not load — check internet')); document.head.appendChild(sc); });
+  }
+  const w = await Tesseract.createWorker('eng', 1, Object.assign({ logger: ()=>{} }, window._viOcrOpts||{}));   // _viOcrOpts: test hook only
+  await w.setParameters({ tessedit_char_whitelist: '0123456789.,:-°\'"NSEWLatLongitude ', preserve_interword_spaces: '1', tessedit_pageseg_mode: '6' });
+  _viOcrWorker = w;
+  return w;
+}
+function viOcrStrip(img, fromTop, frac){
+  // crop a strip and blow it up so the small stamp text is readable
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const h = Math.round(H*(frac||0.35)), y = fromTop ? 0 : H - h;
+  const scale = Math.min(3, Math.max(1, 2200 / W));
+  const c = document.createElement('canvas'); c.width = Math.round(W*scale); c.height = Math.round(h*scale);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, y, W, h, 0, 0, c.width, c.height);
+  const d = ctx.getImageData(0,0,c.width,c.height), px = d.data;
+  // grey, then stretch contrast so white stamp text on a dark band (or black on light) becomes crisp
+  let lo=255, hi=0; const g = new Float32Array(px.length/4);
+  for(let i=0,j=0;i<px.length;i+=4,j++){ const v = px[i]*0.3+px[i+1]*0.59+px[i+2]*0.11; g[j]=v; if(v<lo) lo=v; if(v>hi) hi=v; }
+  const span = Math.max(1, hi-lo);
+  for(let i=0,j=0;i<px.length;i+=4,j++){ const v = Math.round((g[j]-lo)*255/span); px[i]=px[i+1]=px[i+2]=v; }
+  ctx.putImageData(d,0,0);
+  return c;
+}
+function viOcrParseGps(text){
+  if(!text) return null;
+  let t = String(text).replace(/[|]/g,'1').replace(/[Oo](?=\d)/g,'0').replace(/\s+/g,' ');
+  // labelled: Lat 8.594080 ... Long 123.350890 (any order)
+  const la = t.match(/Lat[a-z]*\s*[:\-]?\s*(-?\d{1,2}[.,]\d{3,})/i);
+  const lo = t.match(/Lon[a-z]*\s*[:\-]?\s*(-?\d{2,3}[.,]\d{3,})/i);
+  if(la && lo) return {lat:+parseFloat(la[1].replace(',','.')).toFixed(6), lng:+parseFloat(lo[1].replace(',','.')).toFixed(6)};
+  // DMS or plain decimal pair — reuse the paste parser after dropping the Lat/Long labels and a trailing date/time
+  const dms = viGpsParseStr(t.replace(/\b(Lat|Lon)[a-z]*\.?\s*[:\-]?/gi,' ').replace(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b.*$/,'').replace(/\b\d{1,2}:\d{2}\b.*$/,''));
+  if(dms && viGpsSane(dms).ok) return dms;
+  // scan every decimal number for one that looks like a ZN latitude and one like a longitude
+  const nums = (t.match(/-?\d{1,3}[.,]\d{3,}/g)||[]).map(x=>parseFloat(x.replace(',','.')));
+  const lat = nums.find(n=>n>7.5&&n<9.5), lng = nums.find(n=>n>122.5&&n<124);
+  if(lat!==undefined && lng!==undefined) return {lat:+lat.toFixed(6), lng:+lng.toFixed(6)};
+  return null;
+}
+async function viOcrGps(file){
+  const img = await new Promise((ok,bad)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=()=>bad(new Error('image did not decode')); i.src=URL.createObjectURL(file); });
+  const w = await viOcrWorker();
+  let allText = '';
+  for(const [fromTop, frac] of [[false,0.22],[false,0.4],[true,0.22],[true,0.4]]){
+    const c = viOcrStrip(img, fromTop, frac);
+    const r = await w.recognize(c);
+    const text = (r && r.data && r.data.text) || '';
+    allText += text + ' ';
+    const gps = viOcrParseGps(text);
+    if(gps) return {gps, text};
+  }
+  URL.revokeObjectURL(img.src);
+  return {gps:null, text:allText.trim()};
 }
 
 function viUsePhotoGps(lat, lng){
@@ -7240,6 +8186,22 @@ function viAddrFromComment(cmt){
   return s.length > 3 ? s : null;
 }
 
+/* owner cellphone (2026-11-25) — stored in vendos.contact_number as 09XXXXXXXXX */
+function viPhoneNorm(v){
+  let d = String(v||'').replace(/\D/g,'');
+  if(d.startsWith('63') && d.length===12) d = '0'+d.slice(2);
+  if(d.length===10 && d.startsWith('9')) d = '0'+d;
+  return d;
+}
+function viPhoneInput(){
+  const el = document.getElementById('vi-phone'), st = document.getElementById('vi-phone-state'); if(!el||!st) return;
+  const raw = el.value.trim(), d = viPhoneNorm(raw);
+  if(!raw){ st.style.color='#9ca3af'; st.textContent='Optional — the vendo owner\u2019s number (09XX XXX XXXX).'; }
+  else if(/^09\d{9}$/.test(d)){ st.style.color='#028867'; st.textContent='✅ '+d.replace(/(\d{4})(\d{3})(\d{4})/,'$1 $2 $3'); }
+  else { st.style.color='#B45309'; st.textContent='⚠️ Not a PH mobile number yet ('+d.length+' digits) — will be saved as typed.'; }
+  viCompile();
+}
+
 function viUseAddr(a){
   const ai = document.getElementById('vi-addr');
   if(ai){ ai.value = a; ai.style.borderColor='#028867'; setTimeout(()=>{ai.style.borderColor='#e5e7eb';},1500); }
@@ -7248,6 +8210,12 @@ function viUseAddr(a){
   viCompile();
 }
 
+function viRtEnable(on){
+  const q = document.getElementById('vi-rtq'), st = document.getElementById('vi-rt-state');
+  if(q){ q.disabled = !on; q.style.background = on ? '#fff' : '#f3f4f6'; q.placeholder = on ? '🔍 e.g. Gina Velasco, gulayon, 209...' : 'SpawnFi vendo — not on a JuanFi router'; }
+  if(st && !on){ st.style.color='#9ca3af'; st.textContent='⚡ Off — this vendo is on SpawnFi, the MikroTik router link does not apply.'; }
+  if(st && on && !_viRt){ st.style.color='#9ca3af'; st.textContent='Linking a router auto-fills VLAN + server.'; }
+}
 function viRtClear(){
   _viRt = null;
   const q=document.getElementById('vi-rtq'); if(q) q.value='';
