@@ -12,6 +12,7 @@
    Reads/writes go through spawn-gw-admin (vendos GET, subscribers GET/POST, vendo_installs GET — no gateway change).
    Switch spawn_settings.hq_install_gaps (read through v_hq_switches_v1), default off → neither tab shows.
    Test link while off: add ?gaps=1 to the dashboard URL.
+   Top bar: 🆕 New installs button (#nav-newinstalls, beside Vendos) opens the vendo list; each list links to the other.
    Sets window.__installGapsOn; dash.19 (Vendos sub-bar) and dash.15 (Subscribers bar) show the tab only when it is true. ── */
 (function(){
   const SB = (typeof window !== 'undefined' && window.__SPAWN_SB) || 'https://cviraqfhphhsonjmrtvu.supabase.co';
@@ -152,6 +153,8 @@
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${isV ? '<a class="ig-btn pri" href="keys/spawn-keys.html" target="_blank" rel="noopener" title="Keys app → 🆕 Install tab: name + area is enough; keys can be left unticked">＋ New vendo (Keys app → Install)</a>'
                 : '<button type="button" class="ig-btn pri" data-ig="qa">＋ Quick add subscriber</button>'}
+          ${isV ? '<button type="button" class="ig-btn" data-ig="go-subs">👥 New subscribers →</button>'
+                : '<button type="button" class="ig-btn" data-ig="go-vendos">🆕 New vendos →</button>'}
           <button type="button" class="ig-btn" data-ig="reload">↻ Refresh</button>
         </div>
       </div>
@@ -255,6 +258,8 @@
     host.querySelectorAll('[data-ig]').forEach(b => b.onclick = () => {
       const a = b.dataset.ig;
       if (a === 'reload') load(mode, true);
+      else if (a === 'go-subs') { if (typeof window.showP === 'function') window.showP('subscribers', null); if (typeof window.subGoTab === 'function') window.subGoTab('new'); }
+      else if (a === 'go-vendos') { if (typeof window.showP === 'function') window.showP('newvendos', null); }
       else if (a === 'only') { st.only = true; render(mode); }
       else if (a === 'all') { st.only = false; render(mode); }
       else if (a === 'nogap') { st.gap = null; render(mode); }
@@ -307,6 +312,7 @@
     const on = await switchOn();
     if (on === window.__installGapsOn) return;
     window.__installGapsOn = on;
+    const nb = document.getElementById('nav-newinstalls'); if (nb) nb.style.display = on ? '' : 'none';   // top-bar 🆕 New installs button
     try {
       const act = document.querySelector('.panel.active');
       if (act && typeof window.subnavRender === 'function') window.subnavRender(act.id.replace('panel-', ''));
