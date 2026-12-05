@@ -3,7 +3,7 @@
 const CACHE = 'spawn-jobs-v0.1';
 const FILES = [
   './', 'index.html', 'jobs-manifest.json', 'spawn-jobs-192.png', 'spawn-jobs-512.png',
-  'js/sj-core.js', 'js/sj-store.js', 'js/sj-api.js'
+  'css/sj.css', 'js/sj-core.js', 'js/sj-store.js', 'js/sj-api.js'
 ];
 
 self.addEventListener('install', (e) => {

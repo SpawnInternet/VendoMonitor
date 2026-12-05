@@ -173,7 +173,20 @@
     return 'keep_flag';
   }
 
+  // ---- Job card step rail (UI helper): 0 Sent, 1 Seen, 2 On the way, 3 Arrived, 4 Done ----
+  // local = { seen: bool, did: ['onway','arrived',...] } from this phone; the server's arrived_at / status also count.
+  function jobStage(job, local) {
+    job = job || {}; local = local || {};
+    var did = local.did || [];
+    if (job.status === 'resolved' || job.status === 'completed' || job.status === 'done' || did.indexOf('done') >= 0) return 4;
+    if (job.arrived_at || did.indexOf('arrived') >= 0) return 3;
+    if (did.indexOf('onway') >= 0) return 2;
+    return local.seen ? 1 : 0;
+  }
+  function nextStep(stage) { return stage <= 1 ? 'onway' : stage === 2 ? 'arrived' : stage === 3 ? 'done' : null; }
+
   var api = {
+    jobStage: jobStage, nextStep: nextStep,
     inDuty: inDuty, keepPoint: keepPoint, preciseFix: preciseFix, haversineM: haversineM,
     needsPhoto: needsPhoto, materialsValid: materialsValid, doneGate: doneGate,
     pinHashMatches: pinHashMatches, photoTarget: photoTarget, nextQuality: nextQuality,
