@@ -370,7 +370,7 @@ test('service worker: click URL resolves against the scope; show and click handl
   assert.equal(sw.clickUrl('./?job=abc', scope), scope + '?job=abc');
   assert.equal(sw.clickUrl(undefined, scope), scope);
   assert.equal(sw.clickUrl('https://example.org/x', scope), 'https://example.org/x');
-  assert.equal(sw.CACHE, 'spawn-jobs-v0.3');
+  assert.equal(sw.CACHE, 'spawn-jobs-v0.4');
   assert.ok(sw.FILES.includes('js/sj-gps.js'));
 
   let waited = null;
