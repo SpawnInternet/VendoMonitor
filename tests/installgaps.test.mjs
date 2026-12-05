@@ -97,3 +97,17 @@ test('top bar: 🆕 New installs button beside Vendos, hidden until the switch i
   assert.match(src, /window\.subGoTab\('new'\)/);
   assert.match(src, /data-ig="go-vendos"/);
 });
+
+test('＋ New vendo is a form in the list (not the Keys app): name + area only, keys optional, checked before it is created', () => {
+  assert.doesNotMatch(src, /keys\/spawn-keys\.html/, 'no link to the Keys app any more');
+  assert.match(src, /data-ig="qv">＋ New vendo<\/button>/);
+  const qv = src.split('async function qvSave(')[1].split('\n  function qaFormHtml(')[0];
+  assert.match(qv, /name\.length < 3/);
+  assert.match(qv, /if \(!area\)/);
+  assert.ok(qv.indexOf("rpc('spawn_check_new_vendo'") < qv.indexOf("rpc('spawn_log_install_and_create_vendo'"), 'check comes before create');
+  assert.match(qv, /p_key_coin_original: false, p_key_coin_duplicate: false, p_key_board: false/);
+  assert.match(qv, /p_no_tg: !tg/);
+  assert.match(qv, /if \(qvBusy\) return;/, 'double tap cannot create two vendos');
+  assert.match(qv, /owner_name/);
+  assert.match(qv, /contact_number/);
+});
