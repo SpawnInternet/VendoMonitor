@@ -43,6 +43,7 @@
     var inflight = {}; // ids (event + its photo) a direct send is working on: flush must not touch them
     var directTimeout = o.directTimeoutMs || 15000; // direct (online PIN) attempts only; flush has no timeout
     var device = o.device || deviceLabel;
+    var nav = 'nav' in o ? o.nav : root.navigator;
     var listeners = [];
     var flushing = null;
 
@@ -99,8 +100,21 @@
         if (fl.length && !(opts && opts.confirmRemove)) return { ok: false, error: 'flagged', count: fl.length };
         return Promise.all(fl.map(function (x) { x.state = 'removed'; return store.put('queue', x.id, x); })).then(function () {
           return Promise.all(['session', 'person', 'pin_check', 'day', 'needs_login'].map(function (k) { return store.del('kv', k); }));
-        }).then(function () { emit(); return { ok: true, removed: fl.length }; });
+        }).then(function () { dropPush(); emit(); return { ok: true, removed: fl.length }; });
       });
+    }
+
+    // After logout this phone must stop receiving the old person's job pushes: drop the browser's push subscription.
+    // Best effort and fire-and-forget: never awaited, never throws, so it can never block or fail a logout.
+    // getRegistration() (not .ready) so a page without a service worker never waits forever.
+    function dropPush() {
+      try {
+        var sw = nav && nav.serviceWorker;
+        if (!sw || typeof sw.getRegistration !== 'function') return;
+        Promise.resolve().then(function () { return sw.getRegistration(); }).then(function (reg) {
+          return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+        }).then(function (sub) { return sub ? sub.unsubscribe() : null; }).catch(function () { /* ignore */ });
+      } catch (e) { /* ignore */ }
     }
 
     // R13: explicit "Remove from this phone" for one refused item (and the refused photo it waited for).

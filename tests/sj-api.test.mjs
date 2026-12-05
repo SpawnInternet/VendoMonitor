@@ -303,3 +303,36 @@ test('sent steps are remembered per dispatch only after the server accepts them'
   assert.deepEqual(did[J1 + '|D1'], ['onway']); // the refused Arrived is not remembered as done
   assert.equal(did[J1 + '|D2'], undefined);
 });
+
+// ---- final review fix wave: logout drops the push subscription (best effort, never blocks) ----
+function mkNav(m, nav) {
+  return SJApi.create({ store: m.store, fetch: async () => ({ status: 200, json: async () => ({ ok: true }) }), uuid, nav, url: 'https://gw.test/fn' });
+}
+test('logout unsubscribes this phone from push (fire-and-forget)', async () => {
+  const m = mk(() => ({ ok: true }));
+  await logged(m);
+  let unsub = 0;
+  const nav = { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => ({ unsubscribe: async () => { unsub++; return true; } }) } }) } };
+  const api = mkNav(m, nav);
+  const r = await api.logout();
+  assert.equal(r.ok, true);
+  assert.equal(await m.store.get('kv', 'session'), undefined);
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal(unsub, 1);
+});
+test('logout still succeeds when push unsubscribe throws, hangs or has no service worker', async () => {
+  for (const nav of [
+    { serviceWorker: { getRegistration: () => { throw new Error('boom'); } } },
+    { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => { throw new Error('x'); } } }) } },
+    { serviceWorker: { getRegistration: () => new Promise(() => {}) } },
+    { serviceWorker: { getRegistration: async () => undefined } },
+    {},
+    null,
+  ]) {
+    const m = mk(() => ({ ok: true }));
+    await logged(m);
+    const r = await mkNav(m, nav).logout();
+    assert.equal(r.ok, true);
+    assert.equal(await m.store.get('kv', 'session'), undefined);
+  }
+});

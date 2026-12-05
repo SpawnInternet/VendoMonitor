@@ -64,8 +64,29 @@ test('partnerOffers: offers partner not already picked', () => {
   assert.deepEqual(O.partnerOffers(['Rex'], people, [people[2]].concat(people)).map((p) => p.name), ['Jayson']);
   assert.deepEqual(O.partnerOffers(['Rex', 'Jayson'], people, people), []);
 });
-test('buildPairs drops empty rows', () => {
-  assert.deepEqual(O.buildPairs([['Rex', 'Jayson'], ['', '']]), [{ a: 'Rex', b: 'Jayson' }]);
+test('buildPairs drops empty rows and sends the server shape {person, partner}', () => {
+  assert.deepEqual(O.buildPairs([['Rex', 'Jayson'], ['', '']]), [{ person: 'Rex', partner: 'Jayson' }]);
+  assert.deepEqual(O.buildPairs([['Rex', '']]), []);
+});
+
+test('lineFlagView uses the server strings line_still_down / line_back', () => {
+  assert.deepEqual(O.lineFlagView('line_still_down'), { cls: 'flag down', text: 'Line still down' });
+  assert.deepEqual(O.lineFlagView('line_back'), { cls: 'flag back', text: 'Line is back' });
+  assert.equal(O.lineFlagView('still_down'), null);
+  assert.equal(O.lineFlagView(null), null);
+});
+
+test('noMaterialsText: name, Manila h:mm AM/PM and the (offline) tag', () => {
+  assert.equal(O.noMaterialsText({}), null);
+  assert.equal(O.noMaterialsText({ no_materials_by: null }), null);
+  // 06:14 UTC = 2:14 PM Manila
+  assert.equal(O.noMaterialsText({ no_materials_by: 'Rex', no_materials_at: '2026-12-07T06:14:00Z', no_materials_offline: true }),
+    'No materials — confirmed by Rex 2:14 PM (offline)');
+  assert.equal(O.noMaterialsText({ no_materials_by: 'Rex', no_materials_at: '2026-12-07T06:14:00Z', no_materials_offline: false }),
+    'No materials — confirmed by Rex 2:14 PM');
+  assert.equal(O.noMaterialsText({ no_materials_by: 'Rex' }), 'No materials — confirmed by Rex');
+  assert.equal(O.noMaterialsText({ no_materials_by: 'Rex', no_materials_at: 'garbage' }), 'No materials — confirmed by Rex');
+  assert.equal(O.clockTime('2026-12-07T16:05:00Z'), '12:05 AM');
 });
 
 test('errorText: forbidden does not name Wendell; PIN codes', () => {

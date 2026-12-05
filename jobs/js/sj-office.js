@@ -93,8 +93,29 @@
     });
     return out;
   }
+  // sj_office_set_pairs_v1 reads e->>'person' / e->>'partner' (brain sj-02).
   function buildPairs(rows) {
-    return (rows || []).filter(function (r) { return r[0] && r[1]; }).map(function (r) { return { a: r[0], b: r[1] }; });
+    return (rows || []).filter(function (r) { return r[0] && r[1]; }).map(function (r) { return { person: r[0], partner: r[1] }; });
+  }
+  // job_orders.line_flag values written by the server: 'line_still_down' (sj-03 Done / sj-04 recheck), 'line_back' (sj-04 / sj-05).
+  function lineFlagView(flag) {
+    if (flag === 'line_back') return { cls: 'flag back', text: 'Line is back' };
+    if (flag === 'line_still_down') return { cls: 'flag down', text: 'Line still down' };
+    return null;
+  }
+  // "h:mm AM/PM" in Manila time ('' when missing or invalid).
+  function clockTime(at) {
+    if (!at) return '';
+    var d = new Date(at);
+    if (isNaN(d.getTime())) return '';
+    try { return new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hour12: true }).format(d); }
+    catch (e) { return ''; }
+  }
+  // Spec 6.5/6.8: "No materials — confirmed by X 2:14 PM (offline)". null when nobody claimed "none".
+  function noMaterialsText(j) {
+    if (!j || !j.no_materials_by) return null;
+    var t = clockTime(j.no_materials_at);
+    return 'No materials — confirmed by ' + j.no_materials_by + (t ? ' ' + t : '') + (j.no_materials_offline === true ? ' (offline)' : '');
   }
   function pairsFromPeople(people) {
     var seen = {}, rows = [];
@@ -105,7 +126,8 @@
   }
   var helpers = {
     pickable: pickable, deliveryTicks: deliveryTicks, ageLabel: ageLabel, errorText: errorText, rpcError: rpcError, makeGuard: makeGuard, readAuth: readAuth,
-    outByPerson: outByPerson, partnerOffers: partnerOffers, buildPairs: buildPairs, pairsFromPeople: pairsFromPeople
+    outByPerson: outByPerson, partnerOffers: partnerOffers, buildPairs: buildPairs, pairsFromPeople: pairsFromPeople,
+    lineFlagView: lineFlagView, clockTime: clockTime, noMaterialsText: noMaterialsText
   };
   root.SJOffice = helpers;
   if (typeof module !== 'undefined') module.exports = helpers;
@@ -285,16 +307,16 @@
       ]));
     }
     if (j.arrived_at) extra.appendChild(h('p', { class: 'meta', text: 'Arrived ' + manilaTime(j.arrived_at) }));
-    if (j.line_flag === 'line_back') extra.appendChild(h('p', { class: 'flag back', text: 'Line is back' }));
-    if (j.line_flag === 'still_down') extra.appendChild(h('p', { class: 'flag down', text: 'Line still down' }));
+    var lf = lineFlagView(j.line_flag);
+    if (lf) extra.appendChild(h('p', { class: lf.cls, text: lf.text }));
     if (j.proof) extra.appendChild(h('p', { class: 'note', text: 'Proof: ' + j.proof }));
     if (j.lineman_note) extra.appendChild(h('p', { class: 'note', text: 'Lineman: ' + j.lineman_note }));
     if (j.lineman_photo) extra.appendChild(h('p', { class: 'meta', text: 'Photo attached' }));
     (j.materials || []).forEach(function (m) {
       extra.appendChild(h('p', { class: 'meta', text: 'Materials (' + m.person + '): ' + m.qty + ' ' + (m.unit || '') + ' ' + m.item + (m.note ? ' — ' + m.note : '') }));
     });
-    // The board data cannot tell an offline Done from an online one, so no "(offline)" tag is added.
-    if (j.no_materials_by) extra.appendChild(h('p', { class: 'meta', text: 'No materials — confirmed by ' + j.no_materials_by }));
+    var nm = noMaterialsText(j);   // board (sj-08) carries no_materials_at / no_materials_offline
+    if (nm) extra.appendChild(h('p', { class: 'meta', text: nm }));
     return jobCard(j, now, [
       btn('Pull back', 'ghost', function () {
         askReason('Why pull it back? (optional)', 'Pull back', function (reason) {
@@ -318,7 +340,7 @@
       var extra = h('div', {}, [
         j.completed_at ? h('p', { class: 'meta', text: 'Finished ' + manilaTime(j.completed_at) + (j.crew && j.crew.length ? ' by ' + j.crew.join(', ') : '') }) : null,
         j.proof ? h('p', { class: 'note', text: 'Proof: ' + j.proof }) : null,
-        j.no_materials_by ? h('p', { class: 'meta', text: 'No materials — confirmed by ' + j.no_materials_by }) : null
+        noMaterialsText(j) ? h('p', { class: 'meta', text: noMaterialsText(j) }) : null
       ]);
       box.appendChild(jobCard(j, now, null, extra));
     });
