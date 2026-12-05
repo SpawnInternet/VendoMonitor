@@ -64,7 +64,7 @@
       return rpc('sj_login_v1', { p_name: name, p_pin: pin, p_device: device() }).then(function (r) {
         if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'bad_login' };
         return Promise.all([store.get('kv', 'person'), store.all('queue')]).then(function (v) {
-          var prev = v[0], pending = v[1].filter(function (q) { return q.state !== 'superseded'; });
+          var prev = v[0], pending = v[1].filter(function (q) { return q.state === 'waiting'; });
           if (prev && prev.name && pending.length &&
               String(prev.name).toLowerCase() !== String(r.person.name).toLowerCase()) {
             return { ok: false, error: 'pending_other' };
@@ -77,12 +77,29 @@
       });
     }
 
-    function logout() {
-      return Promise.all([store.all('queue')]).then(function (v) {
-        var pending = v[0].filter(function (q) { return q.state !== 'superseded'; }).length;
-        if (pending) return { ok: false, error: 'pending' };
-        return Promise.all(['session', 'person', 'pin_check', 'day', 'needs_login'].map(function (k) { return store.del('kv', k); }))
-          .then(function () { emit(); return { ok: true }; });
+    // R13: waiting items block logout; refused (flagged) items never do - with one confirm they are marked 'removed'
+    // (kept in IndexedDB, hidden, never sent).
+    function logout(opts) {
+      return store.all('queue').then(function (q) {
+        if (q.some(function (x) { return x.state === 'waiting'; })) return { ok: false, error: 'pending' };
+        var fl = q.filter(function (x) { return x.state === 'flag'; });
+        if (fl.length && !(opts && opts.confirmRemove)) return { ok: false, error: 'flagged', count: fl.length };
+        return Promise.all(fl.map(function (x) { x.state = 'removed'; return store.put('queue', x.id, x); })).then(function () {
+          return Promise.all(['session', 'person', 'pin_check', 'day', 'needs_login'].map(function (k) { return store.del('kv', k); }));
+        }).then(function () { emit(); return { ok: true, removed: fl.length }; });
+      });
+    }
+
+    // R13: explicit "Remove from this phone" for one refused item (and the refused photo it waited for).
+    function remove(id) {
+      return store.get('queue', id).then(function (it) {
+        if (!it || it.state !== 'flag') return { ok: false };
+        var ids = [it];
+        var ref = it.payload && it.payload.photo_ref;
+        return (ref ? store.get('queue', ref) : Promise.resolve(null)).then(function (ph) {
+          if (ph && ph.state === 'flag') ids.push(ph);
+          return Promise.all(ids.map(function (x) { x.state = 'removed'; return store.put('queue', x.id, x); }));
+        }).then(function () { emit(); return { ok: true }; });
       });
     }
 
@@ -135,21 +152,36 @@
         for (var j in (patch || {})) p[j] = patch[j];
         var nu = { id: uuid(), kind: old.kind, at: iso(), payload: p, state: 'waiting', reason: null, supersedes: old.id };
         old.state = 'superseded'; old.supersededBy = nu.id;
-        return store.put('queue', nu.id, nu).then(function () { return store.put('queue', old.id, old); })
+        var ref = old.payload && old.payload.photo_ref;
+        var pre = Promise.resolve();
+        if (ref) {
+          pre = store.get('queue', ref).then(function (ph) {
+            if (!ph || ph.state !== 'flag') return;
+            return store.get('photos', ref).then(function (blob) {
+              if (!blob) return;
+              var np = { id: uuid(), kind: 'photo', at: ph.at, payload: ph.payload, state: 'waiting', reason: null, supersedes: ph.id };
+              ph.state = 'superseded'; ph.supersededBy = np.id; nu.payload.photo_ref = np.id;
+              return store.put('photos', np.id, blob).then(function () { return store.put('queue', np.id, np); })
+                .then(function () { return store.put('queue', ph.id, ph); });
+            });
+          });
+        }
+        return pre.then(function () { return store.put('queue', nu.id, nu); }).then(function () { return store.put('queue', old.id, old); })
           .then(function () { emit(); return nu; });
       });
     }
 
-    function markSeen(jobId) {
+    function markSeen(jobId, dispatchKey) {
       return store.get('kv', 'person').then(function (person) {
         if (!person) return null;
         var key = 'seen:' + String(person.name).toLowerCase();
         return store.get('kv', key).then(function (m) {
           m = m || {};
-          if (m[jobId]) return null;
-          m[jobId] = true;
+          var mk = jobId + '|' + (dispatchKey || '');
+          if (m[mk]) return null;
+          m[mk] = true;
           return store.put('kv', key, m).then(function () {
-            return enqueue('event', { job_id: jobId, action: 'seen' });
+            return enqueue('event', { job_id: jobId, action: 'seen', dk: dispatchKey || '' });
           });
         });
       });
@@ -171,20 +203,46 @@
       return store.put('queue', item.id, item);
     }
 
+    // A refused photo must not strand its waiting event: the event is flagged with the same reason (and can be sent
+    // again, which re-queues the photo).
+    function flagDependents(photo) {
+      return store.all('queue').then(function (q) {
+        return Promise.all(q.filter(function (x) { return x.kind === 'event' && x.state === 'waiting' && x.payload && x.payload.photo_ref === photo.id; })
+          .map(function (x) { x.state = 'flag'; x.reason = photo.reason; return store.put('queue', x.id, x); }));
+      });
+    }
+
+    // Remember on this phone which steps the server accepted, per dispatch (job id + dispatch key).
+    function rememberSent(item) {
+      var p = item.payload || {};
+      if (item.kind !== 'event' || p.dk === undefined || p.action === 'seen') return Promise.resolve();
+      return store.get('kv', 'person').then(function (person) {
+        if (!person) return;
+        var key = 'did:' + String(person.name).toLowerCase();
+        return store.get('kv', key).then(function (m) {
+          m = m || {}; var mk = p.job_id + '|' + p.dk;
+          m[mk] = m[mk] || [];
+          if (m[mk].indexOf(p.action) < 0) m[mk].push(p.action);
+          return store.put('kv', key, m);
+        });
+      });
+    }
+
     // Upload one photo item. Resolves {ok:true, path} | {ok:false, stop:'network'|'relogin'|null}.
     function uploadPhoto(item, session) {
       return store.get('photos', item.id).then(function (blob) {
-        if (!blob) return flag(item, null, 'The photo is missing from this phone').then(function () { return { ok: false, stop: null }; });
+        if (!blob) return flag(item, null, 'The photo is missing from this phone').then(function () { return flagDependents(item); }).then(function () { return { ok: false, stop: null }; });
         return blobToBase64(blob).then(function (b64) {
           return post({ kind: 'job_photo', session: session, job_id: item.payload.job_id, data_base64: b64 });
         }).then(function (r) {
           if (r && r.ok === true && r.path) return { ok: true, path: r.path };
           var code = r && r.error;
-          if (code === 'bad_session') return markRelogin().then(function () { return { ok: false, stop: 'relogin' }; });
+          if (code === 'bad_session' || code === 'session_revoked') return markRelogin().then(function () { return { ok: false, stop: 'relogin' }; });
+          if (code === 'not_enabled') return { ok: false, stop: 'server' }; // switch off: keep everything, try later
           var why = { too_large: 'The photo is too big to send', not_jpeg: 'The photo is not a JPEG', bad_job: 'This job is not yours any more' }[code] ||
             ('Photo not accepted: ' + (code || 'unknown'));
           item.state = 'flag'; item.reason = why;
-          return store.put('queue', item.id, item).then(function () { return { ok: false, stop: null }; });
+          return store.put('queue', item.id, item).then(function () { return flagDependents(item); }).then(function () { return { ok: false, stop: null }; });
         }, function (err) {
           if (err instanceof NetworkError) return { ok: false, stop: 'network' };
           throw err;
@@ -255,7 +313,7 @@
               if (!ok) return null;
               return sendItem(item, session).then(function (res) {
                 var d = SJ.onServerResult(item, res);
-                if (d === 'drop') { summary.sent++; return store.del('queue', item.id); }
+                if (d === 'drop') { summary.sent++; return rememberSent(item).then(function () { return store.del('queue', item.id); }); }
                 if (d === 'keep_flag') { summary.flagged++; return flag(item, res); }
                 if (d === 'keep_relogin') { summary.stopped = 'relogin'; return markRelogin(); }
                 summary.stopped = 'server'; // keep (e.g. not_enabled): stop, try again later
@@ -291,14 +349,14 @@
       return store.all('queue').then(function (q) {
         return {
           waiting: q.filter(function (x) { return x.state === 'waiting' && x.kind !== 'photo'; }).length,
-          flagged: q.filter(function (x) { return x.state === 'flag'; })
+          flagged: q.filter(function (x) { return x.state === 'flag' && x.kind !== 'photo'; })
         };
       });
     }
 
     return {
       rpc: rpc, login: login, logout: logout, loadDay: loadDay, enqueue: enqueue, enqueuePhotoEvent: enqueuePhotoEvent,
-      resubmit: resubmit, markSeen: markSeen, flush: flush, ackBanner: ackBanner, counts: counts,
+      resubmit: resubmit, remove: remove, markSeen: markSeen, flush: flush, ackBanner: ackBanner, counts: counts,
       onChange: function (f) { listeners.push(f); }, store: store
     };
   }

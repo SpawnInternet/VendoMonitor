@@ -32,8 +32,10 @@
   var msg = '';
   var counts = { waiting: 0, flagged: [] };
   var pendingByJob = {};  // job id -> waiting action labels
-  var seenMap = {};       // job id -> true (opened on this phone)
-  var didMap = {};        // job id -> ['onway','arrived'] done on this phone
+  var seenMap = {};       // 'jobid|dispatched_at' -> true (opened on this phone, per dispatch)
+  var didMap = {};        // 'jobid|dispatched_at' -> steps the server accepted (or still waiting to send)
+  function dk(j) { return j && j.dispatched_at ? String(j.dispatched_at) : ''; }
+  function lk(j) { return j.id + '|' + dk(j); }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -64,9 +66,13 @@
     return Promise.all([A.counts(), A.store.all('queue'), A.store.get('kv', 'seen:' + name), A.store.get('kv', 'did:' + name)]).then(function (v) {
       counts = v[0]; seenMap = v[2] || {}; didMap = v[3] || {};
       pendingByJob = {};
+      var copy = {}; Object.keys(didMap).forEach(function (k) { copy[k] = didMap[k].slice(); }); didMap = copy;
       v[1].forEach(function (it) {
         if (it.state === 'waiting' && it.kind === 'event' && it.payload.action !== 'seen') {
           (pendingByJob[it.payload.job_id] = pendingByJob[it.payload.job_id] || []).push(LABEL[it.payload.action] || it.payload.action);
+          // a waiting step counts on the rail (amber) until the server answers; a refused one never does
+          var k2 = it.payload.job_id + '|' + (it.payload.dk || '');
+          (didMap[k2] = didMap[k2] || []).push(it.payload.action);
         }
       });
     });
@@ -149,7 +155,7 @@
     jobs.forEach(function (j) {
       var rec = j.record || {};
       var urgent = j.priority === 'urgent';
-      var stage = SJ.jobStage(j, { seen: !!seenMap[j.id], did: didMap[j.id] });
+      var stage = SJ.jobStage(j, { seen: !!seenMap[lk(j)], did: didMap[lk(j)] });
       h += '<button class="ticket compact' + (urgent ? ' urgent' : '') + '" data-job="' + esc(j.id) + '">' +
         '<div class="t-row"><span class="t-type">' + (urgent ? '<span class="tag">URGENT</span>' : '') + esc(sentence(j.type)) + '</span>' + downChip(j) + '</div>' +
         '<div class="t-title">' + esc(jobTitle(j)) + '</div>' +
@@ -175,7 +181,7 @@
     if (!j) { view = 'day'; return renderDay(); }
     var rec = j.record || null;
     var urgent = j.priority === 'urgent';
-    var stage = SJ.jobStage(j, { seen: !!seenMap[j.id], did: didMap[j.id] });
+    var stage = SJ.jobStage(j, { seen: !!seenMap[lk(j)], did: didMap[lk(j)] });
     var next = SJ.nextStep(stage);
     var h = strip();
     h += '<div class="ticket card' + (urgent ? ' urgent' : '') + '">' +
@@ -226,7 +232,8 @@
       h += '<div class="ticket flag" style="padding:14px 14px 14px 18px"><div class="t-row"><b>' + esc(LABEL[p.action] || it.kind) + '</b><span class="t-sub">' + esc(hhmm(it.at)) + '</span></div>' +
         '<div class="t-title" style="font-size:22px">' + esc(j ? jobTitle(j) : 'Job') + '</div>' +
         '<div style="margin:4px 0 10px">' + esc(it.reason || 'The office needs to look at this.') + '</div>' +
-        (it.kind === 'event' ? '<button class="btn quiet block" data-retry="' + esc(it.id) + '">Send again</button>' : '') + '</div>';
+        (it.kind === 'event' ? '<button class="btn quiet block" data-retry="' + esc(it.id) + '">Send again</button>' : '') +
+        '<button class="btn quiet block" style="margin-top:8px" data-remove="' + esc(it.id) + '">Remove from this phone</button></div>';
     });
     app.innerHTML = h;
   }
@@ -258,25 +265,16 @@
     else if (s && s.sent && view !== 'login') return A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; });
   }
 
-  function rememberDid(jobId, action) {
-    var key = 'did:' + personKey(day && day.person && day.person.name);
-    return A.store.get('kv', key).then(function (m) {
-      m = m || {}; (m[jobId] = m[jobId] || []);
-      if (m[jobId].indexOf(action) < 0) m[jobId].push(action);
-      return A.store.put('kv', key, m);
-    });
-  }
-
   app.addEventListener('input', function (e) { if (e.target.id === 'nm') loginName = e.target.value; });
   function onClick(e) {
-    var t = e.target.closest('[data-pad],[data-act],[data-job],[data-ack],[data-evt],[data-retry]');
+    var t = e.target.closest('[data-pad],[data-act],[data-job],[data-ack],[data-evt],[data-retry],[data-remove]');
     if (!t || t.disabled) return;
     if (t.dataset.pad) {
       var p = t.dataset.pad;
       if (p === 'x') pin = ''; else if (p === 'b') pin = pin.slice(0, -1); else if (pin.length < 8) pin += p;
       return renderLogin();
     }
-    if (t.dataset.job) { openJob = t.dataset.job; view = 'job'; window.scrollTo(0, 0); A.markSeen(openJob).then(flushSoon).then(render); return render(); }
+    if (t.dataset.job) { openJob = t.dataset.job; view = 'job'; window.scrollTo(0, 0); A.markSeen(openJob, dk(findJob(openJob))).then(flushSoon).then(render); return render(); }
     if (t.dataset.ack) {
       return A.ackBanner(t.dataset.ack).then(function (r) { if (r && r.ok) return A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; }); })
         .catch(function () {}).then(render);
@@ -285,10 +283,14 @@
       t.disabled = true;
       var action = t.dataset.evt, jid = openJob;
       return withFix(function (fix) {
-        var pl = { job_id: jid, action: action };
+        var pl = { job_id: jid, action: action, dk: dk(findJob(jid)) };
         if (fix) { pl.lat = fix.lat; pl.lng = fix.lng; pl.accuracy = fix.accuracy; }
-        rememberDid(jid, action).then(function () { return A.enqueue('event', pl); }).then(flushSoon).then(render);
+        A.enqueue('event', pl).then(flushSoon).then(render);
       });
+    }
+    if (t.dataset.remove) {
+      if (!confirm('Remove this update from this phone? The office will not receive it.')) return;
+      return A.remove(t.dataset.remove).then(render);
     }
     if (t.dataset.retry) { return A.resubmit(t.dataset.retry, {}).then(flushSoon).then(render); }
     var act = t.dataset.act;
@@ -297,6 +299,13 @@
     if (act === 'flush') { return flushSoon().then(render); }
     if (act === 'logout') {
       return A.logout().then(function (r) {
+        if (!r.ok && r.error === 'flagged') {
+          if (!confirm(r.count + (r.count === 1 ? ' item the office refused' : ' items the office refused') + ' will be removed from this phone.')) return null;
+          return A.logout({ confirmRemove: true });
+        }
+        return r;
+      }).then(function (r) {
+        if (!r) return;
         if (r.ok) { day = null; view = 'login'; msg = ''; pin = ''; } else { alert('Updates are still waiting to send. Connect to the internet first.'); }
         render();
       });
