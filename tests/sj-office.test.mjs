@@ -67,3 +67,40 @@ test('partnerOffers: offers partner not already picked', () => {
 test('buildPairs drops empty rows', () => {
   assert.deepEqual(O.buildPairs([['Rex', 'Jayson'], ['', '']]), [{ a: 'Rex', b: 'Jayson' }]);
 });
+
+test('errorText: forbidden does not name Wendell; PIN codes', () => {
+  assert.equal(O.errorText('forbidden'), 'Steph is not set up as an office person');
+  assert.equal(O.errorText('owner_only'), 'That is not the owner PIN');
+  assert.equal(O.errorText('not_on_roster', 'Rex'), 'Rex is not on the Spawn Jobs roster');
+  assert.equal(O.errorText('pin_must_be_4_to_6_digits'), 'PIN must be 4 to 6 digits');
+  assert.equal(O.errorText('bad_pin'), 'Wrong owner PIN');
+  assert.match(O.errorText('too_many_attempts'), /wait 10 minutes/);
+  assert.match(O.errorText('locked'), /wait 10 minutes/);
+  assert.match(O.errorText('person_not_found'), /no staff record/);
+});
+test('rpcError falls back to message, then http status', () => {
+  assert.equal(O.rpcError(400, { message: 'owner_only' }), 'owner_only');
+  assert.equal(O.rpcError(200, { error: 'bad_pin', message: 'x' }), 'bad_pin');
+  assert.equal(O.rpcError(500, {}), 'http_500');
+  assert.equal(O.rpcError(502, null), 'http_502');
+});
+test('makeGuard ignores a repeat while running, allows it after', async () => {
+  const g = O.makeGuard();
+  let n = 0, release;
+  const slow = () => { n++; return new Promise((r) => { release = r; }); };
+  const first = g.run('a', slow);
+  const second = await g.run('a', slow);
+  assert.equal(second, null);
+  assert.equal(n, 1);
+  assert.equal(g.busy('a'), true);
+  await g.run('b', () => 1);
+  release('x'); assert.equal(await first, 'x');
+  assert.equal(g.busy('a'), false);
+  g.run('a', slow); // runs again after release (not awaited)
+  assert.equal(n, 2); release('y');
+});
+test('makeGuard frees the key when the call fails', async () => {
+  const g = O.makeGuard();
+  await assert.rejects(g.run('k', () => Promise.reject(new Error('boom'))));
+  assert.equal(g.busy('k'), false);
+});

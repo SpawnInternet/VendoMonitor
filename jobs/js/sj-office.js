@@ -31,7 +31,7 @@
   }
   var ERRORS = {
     not_enabled: 'Spawn Jobs v3 is switched off (sj_v3)',
-    forbidden: 'Steph is not set up as an office person — tell Wendell',
+    forbidden: 'Steph is not set up as an office person',
     job_not_found: 'That job was not found',
     bad_status: 'This job moved on — refreshing',
     unknown_person: 'That person is not known',
@@ -39,9 +39,34 @@
     no_people: 'Pick at least one person',
     self_pair: 'A person cannot be paired with themselves',
     person_twice: 'A person is in two pairs',
-    bad_input: 'Something in the form is not valid'
+    bad_input: 'Something in the form is not valid',
+    owner_only: 'That is not the owner PIN',
+    pin_must_be_4_to_6_digits: 'PIN must be 4 to 6 digits',
+    person_not_found: 'This person has no staff record — PIN cannot be set here',
+    bad_pin: 'Wrong owner PIN',
+    too_many_attempts: 'Too many tries — wait 10 minutes',
+    locked: 'Too many tries — wait 10 minutes'
   };
-  function errorText(code) { return ERRORS[code] || ('Could not do that (' + code + ')'); }
+  function errorText(code, name) {
+    if (code === 'not_on_roster') return (name || 'This person') + ' is not on the Spawn Jobs roster';
+    return ERRORS[code] || ('Could not do that (' + code + ')');
+  }
+  // Error code from a gateway answer: RPC jsonb error, or a raised code that arrives as HTTP 400 {message}.
+  function rpcError(status, j) { return (j && (j.error || j.message)) || ('http_' + status); }
+  // In-flight guard: a second identical action while the first is still running is ignored (double-click).
+  function makeGuard() {
+    var busy = {};
+    return {
+      run: function (key, fn) {
+        if (busy[key]) return Promise.resolve(null);
+        busy[key] = true;
+        var done = function () { delete busy[key]; };
+        var p; try { p = Promise.resolve(fn()); } catch (e) { done(); return Promise.reject(e); }
+        return p.then(function (v) { done(); return v; }, function (e) { done(); throw e; });
+      },
+      busy: function (key) { return !!busy[key]; }
+    };
+  }
   function readAuth(storage, now) {
     try {
       var s = JSON.parse(storage.getItem(AUTH_KEY) || 'null');
@@ -79,7 +104,7 @@
     return rows;
   }
   var helpers = {
-    pickable: pickable, deliveryTicks: deliveryTicks, ageLabel: ageLabel, errorText: errorText, readAuth: readAuth,
+    pickable: pickable, deliveryTicks: deliveryTicks, ageLabel: ageLabel, errorText: errorText, rpcError: rpcError, makeGuard: makeGuard, readAuth: readAuth,
     outByPerson: outByPerson, partnerOffers: partnerOffers, buildPairs: buildPairs, pairsFromPeople: pairsFromPeople
   };
   root.SJOffice = helpers;
@@ -135,7 +160,7 @@
     }).then(function (r) {
       if (r.status === 401) { showLoginPanel(); throw new Error('login'); }
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) return { ok: false, error: (j && j.error) || ('http_' + r.status) };
+        if (!r.ok) return { ok: false, error: rpcError(r.status, j) };
         return j;
       });
     });
@@ -143,7 +168,11 @@
   function failed(res) { return !!res && typeof res === 'object' && (res.ok === false || (!!res.error && res.ok !== true)); }
 
   // Run an office action, then refresh.
+  var guard = makeGuard();
   function act(fn, body, okMsg) {
+    return guard.run(fn + JSON.stringify(body), function () { return actNow(fn, body, okMsg); });
+  }
+  function actNow(fn, body, okMsg) {
     return rpc(fn, body).then(function (res) {
       if (failed(res)) {
         toast(errorText(res.error), true);
@@ -459,12 +488,14 @@
       ev.preventDefault();
       var d = $('sjo-pin'), owner = $('sjo-pin-owner').value, np = $('sjo-pin-new').value, name = d._name;
       if (!owner || !np) { toast('Enter the owner PIN and the new PIN', true); return; }
-      var p = rpc('pc_pin_set', { p_pin: owner, p_name: name, p_new_pin: np });
+      var body = { p_owner_pin: owner, p_name: name, p_new_pin: np };
       wipePin(); owner = np = null; // fields cleared as soon as the request is on its way
-      p.then(function (res) {
-        if (failed(res)) { toast(errorText(res.error), true); return; }
-        d.close(); toast('PIN saved for ' + name);
-      }).catch(function (e) { if (e.message !== 'login') toast('Could not reach the server', true); });
+      guard.run('pin', function () { return rpc('sj_office_pin_set_v1', body); }).then(function (res) {
+        body = null;
+        if (!res) return;
+        if (failed(res)) { toast(errorText(res.error, name), true); return; }
+        d.close(); toast('PIN saved for ' + name + (res.created ? ' — account created' : ''));
+      }).catch(function (e) { body = null; if (e.message !== 'login') toast('Could not reach the server', true); });
     });
   }
 
