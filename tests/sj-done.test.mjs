@@ -325,3 +325,112 @@ test('what kind of Done was accepted is remembered: parts -> withMats, none -> n
   await m.api.flush();
   assert.equal((await m.store.get('kv', 'res:ana'))[J1 + '|D'].withMats, true);
 });
+
+// ---- fix round 2: in-flight guard ----
+function mkRaw(fetch, extra = {}) {
+  const store = SJStore.memory();
+  const api = SJApi.create({ store, fetch, uuid, now: () => new Date('2026-12-07T01:00:00Z'), url: 'x', ...extra });
+  return { store, api };
+}
+async function loggedRaw(r) {
+  await r.store.put('kv', 'session', 'S1');
+  await r.store.put('kv', 'person', { name: 'Ana', role: 'lineman' });
+}
+const ok200 = (o) => ({ ok: true, status: 200, json: async () => o });
+
+test('a flush during a hanging direct send sends nothing for that event or its photo', async () => {
+  const seen = [];
+  let release;
+  const fetch = async (u, init) => {
+    const b = JSON.parse(init.body);
+    seen.push(b.kind === 'job_photo' ? 'photo' : b.body.p_action + ':' + b.body.p_client_id);
+    if (b.kind === 'job_photo') return ok200({ ok: true, path: 'p/1.jpg' });
+    return new Promise((res) => { release = () => res(ok200({ ok: true, result: 'ok' })); });
+  };
+  const r = mkRaw(fetch, { directTimeoutMs: 5000 });
+  await loggedRaw(r);
+  const direct = r.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true, blob: new Blob([new Uint8Array(20)]) });
+  await new Promise((x) => setTimeout(x, 20));
+  assert.equal(seen.length, 2); // the direct photo and the direct event
+  const s = await r.api.flush();
+  assert.equal(seen.length, 2, 'flush added no request');
+  assert.equal(s.sent, 0);
+  release();
+  const out = await direct;
+  assert.equal(out.mode, 'sent');
+  assert.equal((await r.store.all('queue')).length, 0);
+  assert.equal((await r.store.all('photos')).length, 0);
+});
+
+test('after a timeout the ids stay held for the cool-off, then a normal flush replays the same id', async () => {
+  const ids = [];
+  const fetch = async (u, init) => {
+    const b = JSON.parse(init.body);
+    ids.push(b.body.p_client_id + ':' + b.body.p_pin_offline);
+    if (ids.length === 1) return new Promise(() => {});
+    return ok200({ ok: true, result: 'ok' });
+  };
+  const r = mkRaw(fetch, { directTimeoutMs: 20, coolOffMs: 120 });
+  await loggedRaw(r);
+  const out = await r.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true });
+  assert.equal(out.mode, 'queued');
+  assert.equal(out.held, true);
+  await r.api.flush();
+  assert.equal(ids.length, 1, 'held during cool-off');
+  await new Promise((x) => setTimeout(x, 160));
+  await r.api.flush();
+  assert.equal(ids.length, 2);
+  assert.equal(ids[1], ids[0].replace(':false', ':true')); // same id, now pin_offline
+  assert.equal((await r.store.all('queue')).length, 0);
+});
+
+test('a refusal never re-creates an item that is already gone', async () => {
+  let r;
+  const fetch = async (u, init) => {
+    await r.store.del('queue', JSON.parse(init.body).body.p_client_id); // someone else dropped it meanwhile
+    return ok200({ ok: false, result: 'not_yours' });
+  };
+  r = mkRaw(fetch);
+  await loggedRaw(r);
+  const out = await r.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true });
+  assert.equal(out.mode, 'flagged');
+  assert.equal((await r.store.all('queue')).length, 0);
+});
+
+test('flush photo step does not bring back an event dropped during the upload', async () => {
+  let r;
+  const fetch = async (u, init) => {
+    const b = JSON.parse(init.body);
+    if (b.kind === 'job_photo') {
+      for (const it of await r.store.all('queue')) if (it.kind === 'event') await r.store.del('queue', it.id);
+      return ok200({ ok: true, path: 'p/2.jpg' });
+    }
+    return ok200({ ok: true, result: 'ok' });
+  };
+  r = mkRaw(fetch);
+  await loggedRaw(r);
+  await r.api.sendEvent({ job_id: J1, action: 'done', dk: 'D', materials: [{ item: 'clamp', qty: 1 }] }, { blob: new Blob([new Uint8Array(20)]) });
+  const s = await r.api.flush();
+  assert.equal(s.sent, 0);
+  assert.equal((await r.store.all('queue')).length, 0);
+  assert.equal((await r.store.all('photos')).length, 0);
+});
+
+test('a photo whose Blob is gone and whose event is already dropped is removed, not flagged', async () => {
+  const r = mkRaw(async () => ok200({ ok: true, result: 'ok' }));
+  await loggedRaw(r);
+  await r.store.put('queue', 'ph1', { id: 'ph1', kind: 'photo', at: '2026-12-07T01:00:00Z', payload: { job_id: J1 }, state: 'waiting', reason: null });
+  const s = await r.api.flush();
+  assert.equal(s.flagged, 0);
+  assert.equal((await r.store.all('queue')).length, 0);
+});
+
+test('a photo whose Blob is gone while its event still waits is still flagged (event too)', async () => {
+  const r = mkRaw(async () => ok200({ ok: true, result: 'ok' }));
+  await loggedRaw(r);
+  await r.store.put('queue', 'ph1', { id: 'ph1', kind: 'photo', at: '2026-12-07T01:00:00Z', payload: { job_id: J1 }, state: 'waiting', reason: null });
+  await r.store.put('queue', 'ev1', { id: 'ev1', kind: 'event', at: '2026-12-07T01:00:01Z', payload: { job_id: J1, action: 'done', photo_ref: 'ph1' }, state: 'waiting', reason: null });
+  const s = await r.api.flush();
+  assert.equal(s.flagged, 1);
+  assert.equal((await r.store.get('queue', 'ev1')).state, 'flag');
+});

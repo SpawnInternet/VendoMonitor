@@ -39,6 +39,8 @@
     var uuid = o.uuid || defaultUuid;
     var now = o.now || function () { return new Date(); };
     var url = o.url || GW_URL;
+    var coolOff = o.coolOffMs === undefined ? 60000 : o.coolOffMs; // after a timeout the request may still reach the server
+    var inflight = {}; // ids (event + its photo) a direct send is working on: flush must not touch them
     var directTimeout = o.directTimeoutMs || 15000; // direct (online PIN) attempts only; flush has no timeout
     var device = o.device || deviceLabel;
     var listeners = [];
@@ -62,7 +64,7 @@
         });
       if (!timeoutMs) return call;
       var limit = new Promise(function (_, reject) {
-        timer = setTimeout(function () { if (ac) ac.abort(); reject(new NetworkError('timeout')); }, timeoutMs);
+        timer = setTimeout(function () { if (ac) ac.abort(); var te = new NetworkError('timeout'); te.timeout = true; reject(te); }, timeoutMs);
       });
       var done = function () { clearTimeout(timer); };
       return Promise.race([call, limit]).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
@@ -187,11 +189,11 @@
 
     // Queue an event under a given id and field time (so a replay after a lost answer is recognised by the server),
     // with its photo (held back until the upload returns a path) when there is one.
-    function queueEvent(id, at, payload, blob) {
+    function queueEvent(id, at, payload, blob, photoId) {
       var evp = copy(payload);
       var evItem = { id: id, kind: 'event', at: at, payload: evp, state: 'waiting', reason: null };
       if (!blob) return store.put('queue', id, evItem).then(function () { emit(); return evItem; });
-      var photo = { id: uuid(), kind: 'photo', at: at, payload: { job_id: payload.job_id }, state: 'waiting', reason: null };
+      var photo = { id: photoId || uuid(), kind: 'photo', at: at, payload: { job_id: payload.job_id }, state: 'waiting', reason: null };
       evp.photo_ref = photo.id;
       return store.put('photos', photo.id, blob)
         .then(function () { return store.put('queue', photo.id, photo); })
@@ -203,7 +205,7 @@
       return blobToBase64(blob).then(function (b64) {
         return post({ kind: 'job_photo', session: session, job_id: jobId, data_base64: b64 }, directTimeout);
       }).then(function (r) { return r && r.ok === true && r.path ? { ok: true, path: r.path } : { ok: false }; },
-        function (err) { if (err instanceof NetworkError) return { ok: false }; throw err; });
+        function (err) { if (err instanceof NetworkError) return { ok: false, timeout: !!err.timeout }; throw err; });
     }
 
     // Send a Done / Can't fix event. Returns {mode:'sent'|'queued'|'flagged', res?, item?}.
@@ -218,16 +220,26 @@
       var id = uuid(), at = iso();
       var clean = copy(payload); delete clean.pin; delete clean.pin_offline;
       var pl = copy(clean); if (pin) pl.pin_offline = true;
-      return queueEvent(id, at, pl, blob).then(function (ev) {
+      var direct = !!pin && !!opts.online;
+      var photoId = direct && blob ? uuid() : null;
+      var ids = [id].concat(photoId ? [photoId] : []);
+      function hold() { ids.forEach(function (x) { inflight[x] = true; }); }
+      if (direct) hold(); // before the store write: a flush must never see the saved copy as free
+      return queueEvent(id, at, pl, blob, photoId).then(function (ev) {
         var queued = { mode: 'queued', item: ev };
-        if (!pin || !opts.online) return queued;
-        var photoId = ev.payload.photo_ref || null;
+        if (!direct) return queued;
+        function release() { ids.forEach(function (x) { delete inflight[x]; }); }
+        function coolOffRelease() { // timed out: the request may still be running on the server
+          var t = setTimeout(function () { release(); emit(); }, coolOff);
+          if (t && t.unref) t.unref();
+        }
+        function held() { return { mode: 'queued', item: ev, held: true }; }
         function dropPhoto() { return photoId ? store.del('queue', photoId).then(function () { return store.del('photos', photoId); }) : null; }
         return store.get('kv', 'session').then(function (session) {
-          if (!session) return queued;
+          if (!session) { release(); return queued; }
           var up = blob ? uploadNow(blob, clean.job_id, session) : Promise.resolve({ ok: true, path: null });
           return up.then(function (u) {
-            if (!u.ok) return queued; // network, session or refused photo: flush sorts it out
+            if (!u.ok) { if (u.timeout) { coolOffRelease(); return held(); } release(); return queued; } // flush sorts it out
             var item = { id: id, kind: 'event', at: at, payload: copy(clean), state: 'waiting', reason: null };
             if (u.path) item.payload.photo = u.path;
             var args = eventArgs(session, item);
@@ -236,24 +248,25 @@
               var d = SJ.onServerResult(item, res);
               if (d === 'drop') {
                 return rememberSent(item, res).then(function () { return store.del('queue', id); }).then(dropPhoto)
-                  .then(function () { emit(); return { mode: 'sent', res: res }; });
+                  .then(function () { release(); emit(); return { mode: 'sent', res: res }; });
               }
               if (d === 'keep_flag') {
                 return store.get('queue', id).then(function (cur) {
-                  cur = cur || ev;
+                  if (!cur) { release(); return { mode: 'flagged', res: res, item: null }; } // already gone: never re-create it
                   if (u.path) { cur.payload.photo = u.path; delete cur.payload.photo_ref; }
-                  return flag(cur, res).then(dropPhoto).then(function () { emit(); return { mode: 'flagged', res: res, item: cur }; });
+                  return flag(cur, res).then(dropPhoto).then(function () { release(); emit(); return { mode: 'flagged', res: res, item: cur }; });
                 });
               }
+              release();
               if (d === 'keep_relogin') return markRelogin().then(function () { return queued; });
               return queued;
             }, function (err) {
-              if (err instanceof NetworkError) return queued;
-              throw err;
+              if (err instanceof NetworkError) { if (err.timeout) { coolOffRelease(); return held(); } release(); return queued; }
+              release(); throw err;
             });
-          });
+          }, function (err) { release(); throw err; });
         });
-      });
+      }, function (err) { ids.forEach(function (x) { delete inflight[x]; }); throw err; });
     }
 
     function markSeen(jobId, dispatchKey) {
@@ -329,7 +342,15 @@
     // Upload one photo item. Resolves {ok:true, path} | {ok:false, stop:'network'|'relogin'|null}.
     function uploadPhoto(item, session) {
       return store.get('photos', item.id).then(function (blob) {
-        if (!blob) return flag(item, null, 'The photo is missing from this phone').then(function () { return flagDependents(item); }).then(function () { return { ok: false, stop: null }; });
+        if (!blob) {
+          // A direct send may have finished and removed the blob: only flag when a waiting event still needs this photo.
+          return store.all('queue').then(function (q) {
+            var needed = q.some(function (x) { return x.kind === 'event' && x.state === 'waiting' && x.payload && x.payload.photo_ref === item.id; });
+            if (!needed) return store.del('queue', item.id).then(function () { return { ok: false, stop: null, gone: true }; });
+            return flag(item, null, 'The photo is missing from this phone').then(function () { return flagDependents(item); }).then(function () { return { ok: false, stop: null }; });
+          });
+        }
+
         return blobToBase64(blob).then(function (b64) {
           return post({ kind: 'job_photo', session: session, job_id: item.payload.job_id, data_base64: b64 });
         }).then(function (r) {
@@ -371,11 +392,12 @@
           var item = items[i];
           return store.get('queue', item.id).then(function (cur) {
             if (!cur || cur.state !== 'waiting') return null; // already handled (photo done earlier) or changed
+            if (inflight[cur.id]) return null; // a direct send owns it right now
             item = cur;
             if (item.kind === 'photo') {
               return uploadPhoto(item, session).then(function (r) {
                 if (r.stop) { summary.stopped = r.stop; return null; }
-                if (!r.ok) { summary.flagged++; return null; }
+                if (!r.ok) { if (!r.gone) summary.flagged++; return null; }
                 // upload succeeded: patch the waiting event, then drop the photo item and blob
                 var ev = null;
                 Object.keys(byId).forEach(function (id) {
@@ -396,14 +418,23 @@
             var pre = Promise.resolve(true);
             if (ref) {
               pre = store.get('queue', ref).then(function (pi) {
-                if (!pi) { delete item.payload.photo_ref; return store.put('queue', item.id, item).then(function () { return true; }); }
+                if (!pi) {
+                  return store.get('queue', item.id).then(function (e3) {
+                    if (!e3) return false; // dropped meanwhile
+                    delete e3.payload.photo_ref; item = e3;
+                    return store.put('queue', e3.id, e3).then(function () { return true; });
+                  });
+                }
                 if (pi.state !== 'waiting') return false; // photo flagged: event stays waiting
                 return uploadPhoto(pi, session).then(function (r) {
                   if (r.stop) { summary.stopped = r.stop; return false; }
-                  if (!r.ok) { summary.flagged++; return false; }
-                  item.payload.photo = r.path; delete item.payload.photo_ref;
-                  return store.put('queue', item.id, item).then(function () { return store.del('queue', pi.id); })
-                    .then(function () { return store.del('photos', pi.id); }).then(function () { return true; });
+                  if (!r.ok) { if (!r.gone) summary.flagged++; return false; }
+                  return store.get('queue', item.id).then(function (e3) {
+                    var keep = !!e3 && e3.state === 'waiting'; // re-read: never bring back an event that was dropped meanwhile
+                    if (keep) { e3.payload.photo = r.path; delete e3.payload.photo_ref; item = e3; }
+                    return (keep ? store.put('queue', e3.id, e3) : Promise.resolve()).then(function () { return store.del('queue', pi.id); })
+                      .then(function () { return store.del('photos', pi.id); }).then(function () { return keep; });
+                  });
                 });
               });
             }

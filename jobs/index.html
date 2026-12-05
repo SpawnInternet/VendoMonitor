@@ -314,7 +314,7 @@
         api: A, dk: dk(dj), withFix: withFix,
         repeat: SJDone.isRepeat(dj, resMap, counts.flagged, stillDown(dj)),
         onSent: function (out) {
-          var p = out && out.mode === 'queued' ? flushSoon() : A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; }, function () {});
+          var p = out && out.mode === 'queued' && !out.held ? flushSoon() : A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; }, function () {});
           p.then(render);
           render();
         }
