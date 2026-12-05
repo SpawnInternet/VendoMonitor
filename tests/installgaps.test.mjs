@@ -85,3 +85,15 @@ test('reads only active rows and pages vendo_installs ids in chunks', () => {
   assert.match(src, /subscribers\?select=\$\{cols\}&status=eq\.active/);
   assert.match(src, /i \+= 150/);
 });
+
+test('top bar: 🆕 New installs button beside Vendos, hidden until the switch is on; the two lists link to each other', () => {
+  const html = readFileSync(join(here, '..', 'dashboard.html'), 'utf8');
+  const btn = html.split('id="nav-newinstalls"')[1].split('</button>')[0];
+  assert.match(btn, /onclick="showP\('newvendos',this\)" data-panel="newvendos"/);
+  assert.match(btn, /display:none/);
+  assert.ok(html.indexOf('id="nav-newinstalls"') > html.indexOf('data-hub="vendos"'), 'sits after the Vendos hub button');
+  assert.match(src, /getElementById\('nav-newinstalls'\); if \(nb\) nb\.style\.display = on \? '' : 'none'/);
+  assert.match(src, /data-ig="go-subs"/);
+  assert.match(src, /window\.subGoTab\('new'\)/);
+  assert.match(src, /data-ig="go-vendos"/);
+});
