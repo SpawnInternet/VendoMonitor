@@ -201,10 +201,11 @@ body.sheet-open{overflow:hidden}
 }
 @media (max-width:359px){ .t-title{font-size:23px} dl.defs div{grid-template-columns:80px 1fr} }
 
-/* Fix 1: header must fit 360 px with a long name and "Location blocked" - the brand block shrinks first */
+/* Fix 1b: header fits 360 px. Shrink order: location sub-line (ellipsis) -> name (84 px, ellipsis); globe, brand and Log out never shrink */
 .hd .bl{flex:1 1 0;min-width:0}
-.hd .lft{min-width:0;overflow:hidden}
-.hd .brand{overflow:hidden;text-overflow:ellipsis}
-.hd .loc{max-width:100%;overflow:hidden}
+.hd .lft{min-width:auto;overflow:visible}
+.hd .brand{overflow:visible}
+.hd .loc{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hd .loc i{display:inline-block;vertical-align:middle;margin-right:6px}
 .hd .out{min-width:64px}
-@media (max-width:399px){ .mark{display:none} .hd .nm{max-width:84px} .hd .who{gap:6px} .hd .out{padding:0 8px} }
+@media (max-width:399px){ .hd{gap:6px;padding-left:12px;padding-right:12px} .hd .brand{font-size:20px} .hd .nm{max-width:84px} .hd .who{gap:6px} .hd .out{padding:0 8px} }
