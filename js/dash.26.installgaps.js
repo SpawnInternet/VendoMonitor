@@ -8,7 +8,7 @@
    📄 Agreement box already lives (dash.25.agreements.js).
    ＋ Quick add subscriber: name only is required; the rest can follow. Checks for the same name first. The BASHANG
    promote (spawn_promote_bashang_subs) skips a name that already exists, so the sheet will not make a second copy.
-   New vendos are still added in the Keys app → 🆕 Install (name + area; keys optional — it already allows that).
+   ＋ New vendo: name + area only (keys optional), same database path as the Keys app's 🆕 Install.
    Reads/writes go through spawn-gw-admin (vendos GET, subscribers GET/POST, vendo_installs GET — no gateway change).
    Switch spawn_settings.hq_install_gaps (read through v_hq_switches_v1), default off → neither tab shows.
    Test link while off: add ?gaps=1 to the dashboard URL.
@@ -151,14 +151,14 @@
           <p>Every ${what} installed in the last ${st.days} days, with a chip for each detail that is still blank. A chip goes away by itself once someone fills it in. Tap a name to open its ${isV ? 'vendo card' : 'subscriber page'} — the 📄 Agreement box is there.</p>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
-          ${isV ? '<a class="ig-btn pri" href="keys/spawn-keys.html" target="_blank" rel="noopener" title="Keys app → 🆕 Install tab: name + area is enough; keys can be left unticked">＋ New vendo (Keys app → Install)</a>'
+          ${isV ? '<button type="button" class="ig-btn pri" data-ig="qv">＋ New vendo</button>'
                 : '<button type="button" class="ig-btn pri" data-ig="qa">＋ Quick add subscriber</button>'}
           ${isV ? '<button type="button" class="ig-btn" data-ig="go-subs">👥 New subscribers →</button>'
                 : '<button type="button" class="ig-btn" data-ig="go-vendos">🆕 New vendos →</button>'}
           <button type="button" class="ig-btn" data-ig="reload">↻ Refresh</button>
         </div>
       </div>
-      ${isV ? '' : qaFormHtml()}
+      ${isV ? qvFormHtml() : qaFormHtml()}
       <div class="ig-bar">
         ${[30, 60, 90].map(d => `<button type="button" class="ig-btn${st.days === d ? ' on' : ''}" data-ig-days="${d}">${d} days</button>`).join('')}
         <span style="width:8px"></span>
@@ -177,6 +177,96 @@
         : `<div class="ig-empty">${all.length ? 'Nothing missing here — every new ' + what + ' is complete. 🎉' : 'No new ' + what + 's in the last ' + st.days + ' days.'}</div>`}
     </div>`;
     wire(host, mode);
+  }
+
+  // ＋ New vendo (2026-12-05, Wendell: "not the Keys app — just a form so I can input"): name + area only; keys,
+  // VLAN, server, owner… can follow. Same database path as the Keys app's 🆕 Install (spawn_check_new_vendo, then
+  // spawn_log_install_and_create_vendo with no keys ticked), so the vendo joins its harvest group the same way and the
+  // 🔑 Keys chip stays until a key is recorded. Owner + contact are written to the vendo right after.
+  function qvFormHtml(){
+    return `<div class="ig-form" id="ig-qv">
+      <label>Vendo name *<input id="ig-qv-name" placeholder="Name on the sheet" autocomplete="off" style="min-width:200px"></label>
+      <label>Area *<select id="ig-qv-area"><option value="">— pick —</option>${AREAS.map(a => `<option>${a}</option>`).join('')}</select></label>
+      <label>Harvest group<select id="ig-qv-group"><option value="">— first group of the area —</option></select></label>
+      <label>Owner<input id="ig-qv-owner" placeholder="Host / owner name"></label>
+      <label>Contact<input id="ig-qv-phone" placeholder="09…" inputmode="tel"></label>
+      <label>Address<input id="ig-qv-addr" placeholder="Barangay / landmark" style="min-width:180px"></label>
+      <label>VLAN<input id="ig-qv-vlan" inputmode="numeric" placeholder="e.g. 112" style="min-width:80px"></label>
+      <label>Server / router<input id="ig-qv-srv" placeholder="e.g. Dicayas"></label>
+      <label>Telegram name<input id="ig-qv-tg" placeholder="leave blank if none yet"></label>
+      <label>Installed<input id="ig-qv-date" type="date" value="${phToday()}"></label>
+      <label>Installer<input id="ig-qv-inst" placeholder="Name"></label>
+      <label>Notes<input id="ig-qv-notes" placeholder="optional" style="min-width:160px"></label>
+      <button type="button" class="ig-btn pri" data-ig="qv-save">Save</button>
+      <button type="button" class="ig-btn" data-ig="qv">Cancel</button>
+      <div class="ig-msg" id="ig-qv-msg">Only the name and area are needed now. Keys, VLAN, owner and the rest can be filled in later on the vendo card.</div>
+    </div>`;
+  }
+
+  let qvGroups = null;
+  async function qvFillGroups(){
+    const sel = document.getElementById('ig-qv-group'); if (!sel) return;
+    const area = ((document.getElementById('ig-qv-area') || {}).value || '').toUpperCase();
+    if (!qvGroups) { try { qvGroups = await get('harvest_groups?select=id,group_label,area&order=group_label.asc&limit=500'); } catch (_) { qvGroups = []; } }
+    const list = qvGroups.filter(g => area && String(g.area || '').toUpperCase() === area);
+    sel.innerHTML = '<option value="">— first group of the area —</option>' + list.map(g => `<option value="${Number(g.id)}">${esc(g.group_label || ('Group ' + g.id))}</option>`).join('');
+  }
+
+  let qvBusy = false;
+  async function qvSave(mode){
+    if (qvBusy) return;
+    const val = id => ((document.getElementById(id) || {}).value || '').trim();
+    const msg = document.getElementById('ig-qv-msg');
+    const say = (t, bad) => { if (msg) { msg.innerHTML = t; msg.style.color = bad ? '#b91c1c' : '#334155'; } };
+    const name = val('ig-qv-name').replace(/\s+/g, ' '), area = val('ig-qv-area');
+    if (name.length < 3) { say('Type the vendo name (at least 3 letters).', true); return; }
+    if (!area) { say('Pick the area — the vendo needs it to join a harvest group.', true); return; }
+    const vlanS = val('ig-qv-vlan');
+    if (vlanS && !/^\d{1,4}$/.test(vlanS)) { say('VLAN must be a number, e.g. 112 — or leave it blank.', true); return; }
+    const vlan = vlanS ? parseInt(vlanS, 10) : null;
+    const tg = val('ig-qv-tg') || null;
+    const rpc = async (fn, body) => {
+      const r = await fetch(SB + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch (_) {}
+      if (!r.ok) throw new Error((j && (j.message || j.error)) || (r.status + ' ' + t.slice(0, 160)));
+      return j;
+    };
+    qvBusy = true; say('Checking the name and VLAN…');
+    try {
+      const chk = await rpc('spawn_check_new_vendo', { p_sheet_name: name, p_area: area, p_tg_name: tg, p_no_tg: !tg, p_vlan: vlan });
+      if (chk && chk.ok === false) {
+        say('Not saved: ' + (chk.errors || []).map(e => esc(e.msg) + (e.suggest ? ' — free VLAN: ' + esc(e.suggest) : '')).join(' · '), true);
+        return;
+      }
+      say('Saving…');
+      const out = await rpc('spawn_log_install_and_create_vendo', {
+        p_sheet_name: name, p_area: area, p_tg_name: tg, p_no_tg: !tg, p_vlan: vlan,
+        p_group_id: val('ig-qv-group') ? Number(val('ig-qv-group')) : null,
+        p_installed_by: val('ig-qv-inst') || null, p_install_date: val('ig-qv-date') || null,
+        p_key_coin_original: false, p_key_coin_duplicate: false, p_key_board: false,
+        p_notes: 'Quick add from Vendo Monitor ' + phToday() + ' — keys not recorded yet' + (val('ig-qv-notes') ? ' · ' + val('ig-qv-notes') : ''),
+        p_existing_vendo_id: null, p_server_name: val('ig-qv-srv') || null, p_address: val('ig-qv-addr') || null
+      });
+      const id = out && Number(out.vendo_id);
+      if (!id) throw new Error('the database did not return the new vendo id');
+      const extra = {};
+      if (val('ig-qv-owner')) extra.owner_name = val('ig-qv-owner');
+      if (val('ig-qv-phone')) extra.contact_number = val('ig-qv-phone');
+      let warn = '';
+      if (Object.keys(extra).length) {
+        try {
+          const r = await fetch(`${SB}/rest/v1/vendos?id=eq.${id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(extra) });
+          if (!r.ok) throw new Error(String(r.status));
+        } catch (e) { warn = ' (owner/contact not saved — add them on the vendo card)'; }
+      }
+      say(`✅ Saved vendo #${id}${out.vendo_code ? ' · ' + esc(out.vendo_code) : ''}${warn}.`);
+      await load(mode, true);
+      // open the new vendo's card (the 📄 Agreement box is there) even if its install date falls outside the list's days
+      if (typeof window.ensureHarvest === 'function') { try { await window.ensureHarvest(); } catch (_) {} }
+      if (typeof window.htShowVendoProfile === 'function') window.htShowVendoProfile(name, area, 'info', id);
+    } catch (e) {
+      say('Not saved: ' + esc(e.message || e), true);
+    } finally { qvBusy = false; }
   }
 
   function qaFormHtml(){
@@ -265,15 +355,18 @@
       else if (a === 'nogap') { st.gap = null; render(mode); }
       else if (a === 'qa') { const f = document.getElementById('ig-qa'); if (f) { f.classList.toggle('open'); qaConfirmName = null; const n = document.getElementById('ig-qa-name'); if (f.classList.contains('open') && n) n.focus(); } }
       else if (a === 'qa-save') qaSave(mode);
+      else if (a === 'qv') { const f = document.getElementById('ig-qv'); if (f) { f.classList.toggle('open'); const n = document.getElementById('ig-qv-name'); if (f.classList.contains('open') && n) n.focus(); } }
+      else if (a === 'qv-save') qvSave(mode);
     });
     const n = host.querySelector('#ig-qa-name'); if (n) n.oninput = () => { qaConfirmName = null; };
+    const qa = host.querySelector('#ig-qv-area'); if (qa) qa.onchange = qvFillGroups;
   }
 
   async function load(mode, force){
     const host = st.host[mode]; if (!host || !host.isConnected) return;
     if (st.data[mode] && !force && st.data[mode]._days === st.days) { render(mode); return; }
     const my = st.seq[mode] = (st.seq[mode] || 0) + 1;
-    const keepForm = force && mode === 'newsub' && document.getElementById('ig-qa');
+    const keepForm = force && (mode === 'newsub' ? document.getElementById('ig-qa') : document.getElementById('ig-qv'));
     if (!keepForm) host.innerHTML = '<div style="padding:26px;text-align:center;color:#64748b;font-size:13px">Checking new installs…</div>';
     try {
       const from = daysAgo(st.days);
