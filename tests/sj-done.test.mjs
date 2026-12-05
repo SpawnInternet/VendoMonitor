@@ -230,3 +230,98 @@ test('the pad component: digits, clear, delete, 8-digit cap', () => {
   assert.equal(SJDone.padApply('12345678', '9'), '12345678');
   assert.ok(SJDone.padHtml().includes('data-pad="0"'));
 });
+
+// ---- fix round 1 ----
+test('flagged direct-send None Done: Send again (resubmit) goes out with p_pin_offline=true and no PIN', async () => {
+  let n1 = 0;
+  const m = mk(() => (++n1 === 1 ? { ok: false, result: 'photo_required' } : { ok: true, result: 'ok' }));
+  await logged(m);
+  const out = await m.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true });
+  assert.equal(out.mode, 'flagged');
+  const q = await m.store.all('queue');
+  assert.equal(q.length, 1);
+  assert.equal(q[0].payload.pin_offline, true);
+  assert.ok(!(await dump(m)).includes(PIN));
+  await m.api.resubmit(q[0].id, {});
+  await m.api.flush();
+  const b = m.calls[1].body.body;
+  assert.equal(b.p_pin_offline, true);
+  assert.equal(b.p_pin, null);
+});
+
+test('flagged direct send with a photo: the uploaded path is kept for Send again, no stray photo item', async () => {
+  let ev = 0;
+  const m = mk((b) => b.kind === 'job_photo' ? { ok: true, path: 'p/9.jpg' } : (++ev === 1 ? { ok: false, result: 'not_yours' } : { ok: true, result: 'ok' }));
+  await logged(m);
+  const out = await m.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true, blob: new Blob([new Uint8Array(20)]) });
+  assert.equal(out.mode, 'flagged');
+  const q = await m.store.all('queue');
+  assert.equal(q.length, 1);
+  assert.equal(q[0].payload.photo, 'p/9.jpg');
+  assert.ok(!q[0].payload.photo_ref);
+  assert.equal((await m.store.all('photos')).length, 0);
+});
+
+test('direct send times out: treated as a network error, the saved copy waits (same id)', async () => {
+  const store = SJStore.memory();
+  const api = SJApi.create({ store, fetch: () => new Promise(() => {}), uuid, now: () => new Date('2026-12-07T01:00:00Z'), url: 'x', directTimeoutMs: 20 });
+  await store.put('kv', 'session', 'S1');
+  await store.put('kv', 'person', { name: 'Ana', role: 'lineman' });
+  const out = await api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true, blob: new Blob([new Uint8Array(20)]) });
+  assert.equal(out.mode, 'queued');
+  const q = await store.all('queue');
+  assert.equal(q.filter((x) => x.state === 'waiting').length, 2); // event + photo
+  assert.equal((await store.all('photos')).length, 1);
+  assert.ok(!JSON.stringify(await store.all('queue')).includes(PIN));
+});
+
+test('a kill after the store write but before the answer leaves a waiting item and the photo', async () => {
+  let seen = null;
+  const store = SJStore.memory();
+  const fetch = async (u, init) => {
+    const b = JSON.parse(init.body);
+    if (b.kind === 'rpc') { // the app is "killed" here: look at what the store holds right now
+      seen = { q: await store.all('queue'), photos: await store.all('photos'), id: b.body.p_client_id };
+      return new Promise(() => {});
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, path: 'p/1.jpg' }) };
+  };
+  const api = SJApi.create({ store, fetch, uuid, now: () => new Date('2026-12-07T01:00:00Z'), url: 'x', directTimeoutMs: 30 });
+  await store.put('kv', 'session', 'S1');
+  await store.put('kv', 'person', { name: 'Ana', role: 'lineman' });
+  await api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true, blob: new Blob([new Uint8Array(20)]) });
+  const ev = seen.q.find((x) => x.kind === 'event');
+  assert.equal(ev.id, seen.id);
+  assert.equal(ev.state, 'waiting');
+  assert.equal(ev.payload.pin_offline, true);
+  assert.ok(!JSON.stringify(seen.q).includes(PIN));
+  assert.equal(seen.photos.length, 1);
+});
+
+test('isRepeat: only after a Done that carried parts; a prior "none" Done is asked again', () => {
+  const j = { id: J1, dispatched_at: 'D' };
+  const k = J1 + '|D';
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done', withMats: true } }, [], true), true);
+  // A did "none"+PIN (still down), B did "none"+PIN (still down): nobody has parts recorded -> ask again
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done', withMats: false } }, [], true), false);
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done' } }, [], true), false); // older memory without the flag
+  assert.equal(SJDone.isRepeat(j, {}, [], true), false);
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done', withMats: true } }, [], false), false); // not still down
+  const fl = [{ state: 'flag', code: 'materials_required', payload: { job_id: J1, action: 'done', dk: 'D' } }];
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done', withMats: true } }, fl, true), false); // refused once: never a repeat
+  const other = [{ state: 'flag', code: 'materials_required', payload: { job_id: J1, action: 'done', dk: 'OLD' } }];
+  assert.equal(SJDone.isRepeat(j, { [k]: { action: 'done', withMats: true } }, other, true), true);
+});
+
+test('what kind of Done was accepted is remembered: parts -> withMats, none -> not, and a repeat keeps it', async () => {
+  const m = mk(() => ({ ok: true, result: 'ok', line: 'still_down' }));
+  await logged(m);
+  await m.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, { pin: PIN, online: true });
+  assert.equal((await m.store.get('kv', 'res:ana'))[J1 + '|D'].withMats, false);
+  await m.api.sendEvent({ job_id: J1, action: 'done', dk: 'D', materials: [{ item: 'clamp', qty: 1 }] }, {});
+  await m.api.flush();
+  assert.equal((await m.store.get('kv', 'res:ana'))[J1 + '|D'].withMats, true);
+  await m.api.sendEvent({ job_id: J1, action: 'done', dk: 'D' }, {}); // repeat without parts
+  await m.api.flush();
+  assert.equal((await m.store.get('kv', 'res:ana'))[J1 + '|D'].withMats, true);
+});

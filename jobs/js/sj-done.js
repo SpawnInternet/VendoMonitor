@@ -92,6 +92,18 @@
     return null;
   }
 
+  // Repeat Done (skip parts) only when this person's own accepted Done for this dispatch carried parts, the job is
+  // still down, and no materials_required refusal exists for this dispatch. A prior "none" Done does not count.
+  function isRepeat(job, res, flagged, stillDown) {
+    var dk = job && job.dispatched_at ? String(job.dispatched_at) : '';
+    var r = (res || {})[job.id + '|' + dk];
+    if (!stillDown || !r || r.withMats !== true) return false;
+    return !(flagged || []).some(function (it) {
+      var p = it.payload || {};
+      return it.state === 'flag' && it.code === 'materials_required' && p.job_id === job.id && p.action === 'done' && String(p.dk || '') === dk;
+    });
+  }
+
   // ---- PIN pad (same component for login and the Done sheet) ----
   function padHtml() {
     return '<div class="pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-pad="' + n + '">' + n + '</button>'; }).join('') +
@@ -388,7 +400,7 @@
   var api = {
     open: open, openCantFix: openCantFix, close: close,
     stepsFor: stepsFor, parseQty: parseQty, buildMaterials: buildMaterials, buildCantFix: buildCantFix,
-    compress: compress, resultLine: resultLine, canSkipPhoto: canSkipPhoto,
+    compress: compress, isRepeat: isRepeat, resultLine: resultLine, canSkipPhoto: canSkipPhoto,
     padHtml: padHtml, dotsHtml: dotsHtml, padApply: padApply
   };
   root.SJDone = api;

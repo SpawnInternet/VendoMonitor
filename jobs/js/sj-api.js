@@ -39,6 +39,7 @@
     var uuid = o.uuid || defaultUuid;
     var now = o.now || function () { return new Date(); };
     var url = o.url || GW_URL;
+    var directTimeout = o.directTimeoutMs || 15000; // direct (online PIN) attempts only; flush has no timeout
     var device = o.device || deviceLabel;
     var listeners = [];
     var flushing = null;
@@ -47,14 +48,24 @@
     function iso() { return now().toISOString(); }
 
     // POST one payload to the gateway. Throws NetworkError offline or on 5xx; otherwise resolves the JSON answer.
-    function post(payload) {
-      return Promise.resolve().then(function () {
-        return fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    function post(payload, timeoutMs) {
+      var ac = (timeoutMs && typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var timer = null;
+      var call = Promise.resolve().then(function () {
+        var init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+        if (ac) init.signal = ac.signal;
+        return fetchFn(url, init);
       }).catch(function (e) { throw new NetworkError(String(e && e.message || e)); })
         .then(function (r) {
           if (r.status >= 500) throw new NetworkError('server ' + r.status);
           return r.json().then(function (j) { return j; }, function () { throw new NetworkError('bad answer'); });
         });
+      if (!timeoutMs) return call;
+      var limit = new Promise(function (_, reject) {
+        timer = setTimeout(function () { if (ac) ac.abort(); reject(new NetworkError('timeout')); }, timeoutMs);
+      });
+      var done = function () { clearTimeout(timer); };
+      return Promise.race([call, limit]).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
     }
     function rpc(fn, args) { return post({ kind: 'rpc', fn: fn, body: args || {} }); }
 
@@ -190,43 +201,56 @@
 
     function uploadNow(blob, jobId, session) {
       return blobToBase64(blob).then(function (b64) {
-        return post({ kind: 'job_photo', session: session, job_id: jobId, data_base64: b64 });
+        return post({ kind: 'job_photo', session: session, job_id: jobId, data_base64: b64 }, directTimeout);
       }).then(function (r) { return r && r.ok === true && r.path ? { ok: true, path: r.path } : { ok: false }; },
         function (err) { if (err instanceof NetworkError) return { ok: false }; throw err; });
     }
 
     // Send a Done / Can't fix event. Returns {mode:'sent'|'queued'|'flagged', res?, item?}.
     // R14: the raw PIN (opts.pin) lives only in this call. It is never written to the store and never in a queued
-    // payload. Online: sent at once with p_pin (the server checks it). Offline, or the network fails: queued with
-    // pin_offline=true (the phone already checked the PIN against pin_check) and the SAME client id.
+    // payload. With a PIN and a connection, the event (and its photo Blob) is FIRST saved in the queue under its final
+    // client id with pin_offline=true (the phone already checked the PIN against pin_check), THEN sent at once with
+    // p_pin under a timeout. A kill, a hang or a network error leaves the saved copy to flush later (a replay of the
+    // same id is safe); a definitive answer drops or flags that same stored item.
     function sendEvent(payload, opts) {
       opts = opts || {};
       var pin = opts.pin ? String(opts.pin) : null, blob = opts.blob || null;
       var id = uuid(), at = iso();
       var clean = copy(payload); delete clean.pin; delete clean.pin_offline;
-      function queue() {
-        var pl = copy(clean); if (pin) pl.pin_offline = true;
-        return queueEvent(id, at, pl, blob).then(function (item) { return { mode: 'queued', item: item }; });
-      }
-      if (!pin || !opts.online) return queue();
-      return store.get('kv', 'session').then(function (session) {
-        if (!session) return queue();
-        var up = blob ? uploadNow(blob, clean.job_id, session) : Promise.resolve({ ok: true, path: null });
-        return up.then(function (u) {
-          if (!u.ok) return queue(); // network, session or refused photo: the queue (flush) sorts it out
-          var item = { id: id, kind: 'event', at: at, payload: copy(clean), state: 'waiting', reason: null };
-          if (u.path) item.payload.photo = u.path;
-          var args = eventArgs(session, item);
-          args.p_pin = pin; args.p_pin_offline = false;
-          return rpc('sj_job_event_v2', args).then(function (res) {
-            var d = SJ.onServerResult(item, res);
-            if (d === 'drop') return rememberSent(item, res).then(function () { emit(); return { mode: 'sent', res: res }; });
-            if (d === 'keep_flag') return flag(item, res).then(function () { emit(); return { mode: 'flagged', res: res, item: item }; });
-            if (d === 'keep_relogin') return markRelogin().then(queue);
-            return queue();
-          }, function (err) {
-            if (err instanceof NetworkError) return queue();
-            throw err;
+      var pl = copy(clean); if (pin) pl.pin_offline = true;
+      return queueEvent(id, at, pl, blob).then(function (ev) {
+        var queued = { mode: 'queued', item: ev };
+        if (!pin || !opts.online) return queued;
+        var photoId = ev.payload.photo_ref || null;
+        function dropPhoto() { return photoId ? store.del('queue', photoId).then(function () { return store.del('photos', photoId); }) : null; }
+        return store.get('kv', 'session').then(function (session) {
+          if (!session) return queued;
+          var up = blob ? uploadNow(blob, clean.job_id, session) : Promise.resolve({ ok: true, path: null });
+          return up.then(function (u) {
+            if (!u.ok) return queued; // network, session or refused photo: flush sorts it out
+            var item = { id: id, kind: 'event', at: at, payload: copy(clean), state: 'waiting', reason: null };
+            if (u.path) item.payload.photo = u.path;
+            var args = eventArgs(session, item);
+            args.p_pin = pin; args.p_pin_offline = false;
+            return post({ kind: 'rpc', fn: 'sj_job_event_v2', body: args }, directTimeout).then(function (res) {
+              var d = SJ.onServerResult(item, res);
+              if (d === 'drop') {
+                return rememberSent(item, res).then(function () { return store.del('queue', id); }).then(dropPhoto)
+                  .then(function () { emit(); return { mode: 'sent', res: res }; });
+              }
+              if (d === 'keep_flag') {
+                return store.get('queue', id).then(function (cur) {
+                  cur = cur || ev;
+                  if (u.path) { cur.payload.photo = u.path; delete cur.payload.photo_ref; }
+                  return flag(cur, res).then(dropPhoto).then(function () { emit(); return { mode: 'flagged', res: res, item: cur }; });
+                });
+              }
+              if (d === 'keep_relogin') return markRelogin().then(function () { return queued; });
+              return queued;
+            }, function (err) {
+              if (err instanceof NetworkError) return queued;
+              throw err;
+            });
           });
         });
       });
@@ -291,7 +315,10 @@
             if (p.action !== 'done' || !res) return;
             return store.get('kv', 'res:' + who).then(function (r) {
               r = r || {};
-              r[mk] = { action: 'done', result: res.result || null, line: res.line || null, proof: res.proof || null };
+              // withMats: this person's accepted Done for this dispatch carried parts (kept across later repeats).
+              // Only then may the phone skip the parts step (the server's own prior check can miss a "none" claim).
+              var had = !!(r[mk] && r[mk].withMats) || !!(p.materials && p.materials.length);
+              r[mk] = { action: 'done', result: res.result || null, line: res.line || null, proof: res.proof || null, withMats: had };
               return store.put('kv', 'res:' + who, r);
             });
           });
