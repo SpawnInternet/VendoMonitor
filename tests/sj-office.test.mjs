@@ -125,6 +125,10 @@ test('markerLabel formats name, age and signal', () => {
   assert.equal(M.markerLabel({ name: 'Rex', last_point: { at: ago(4) } }, now), 'Rex · 4 min ago');
 });
 test('sjFrameSrc: only cc_tab \'on\' chooses the new page', () => {
-  for (const cfg of [null, undefined, {}, { cc_tab: 'off' }, { cc_tab: 'ON' }, 'on', 5]) assert.equal(M.sjFrameSrc(cfg), 'spawn-jobs.html');
+  for (const cfg of [null, undefined, {}, { cc_tab: 'off' }, { cc_tab: 'ON' }, { cc_tab: ' on' }, 'on', 5]) assert.equal(M.sjFrameSrc(cfg), 'spawn-jobs.html');
   assert.equal(M.sjFrameSrc({ cc_tab: 'on' }), 'jobs/office.html');
+});
+test('sjFrameSrc: whitespace around on is not on', () => {
+  assert.equal(M.sjFrameSrc({ cc_tab: ' on' }), 'spawn-jobs.html');
+  assert.equal(M.sjFrameSrc({ cc_tab: 'on ' }), 'spawn-jobs.html');
 });

@@ -998,12 +998,13 @@ window.sjFrameSrc=function(cfg){return (cfg&&typeof cfg==='object'&&cfg.cc_tab==
 var _sjCfg=null,_sjCfgAt=0;
 function sjResolveFrame(){
   if(_sjCfg && Date.now()-_sjCfgAt<300000) return Promise.resolve(window.sjFrameSrc(_sjCfg));
-  var ctl=new AbortController(),tm=setTimeout(function(){ctl.abort();},3000);
-  return fetch(`${SB_URL}/rest/v1/rpc/sj_cc_config_v1`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctl.signal})
+  // the fetch shim drops AbortSignal, so the 3 s limit is a race; HDR (apikey 'gw') makes the shim route this to the admin gateway
+  var call=fetch(`${SB_URL}/rest/v1/rpc/sj_cc_config_v1`,{method:'POST',headers:{...HDR,'Content-Type':'application/json'},body:'{}'})
     .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
     .then(function(j){ _sjCfg=(j&&typeof j==='object')?j:{}; _sjCfgAt=Date.now(); return window.sjFrameSrc(_sjCfg); })
-    .catch(function(){ return window.sjFrameSrc(null); })
-    .finally(function(){ clearTimeout(tm); });
+    .catch(function(){ return window.sjFrameSrc(null); });
+  var timer; var limit=new Promise(function(res){ timer=setTimeout(function(){ res(window.sjFrameSrc(null)); },3000); });
+  return Promise.race([call,limit]).then(function(v){ clearTimeout(timer); return v; });
 }
 function sjSetOpenLink(src){ var a=document.getElementById('spawnjobs-open'); if(a) a.setAttribute('href',src); }
 

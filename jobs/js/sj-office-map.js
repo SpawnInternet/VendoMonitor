@@ -48,6 +48,8 @@
     });
     return out;
   }
+  // Leaflet treats a string tooltip as HTML; names come from sheets/Telegram, so tooltips are built with textContent.
+  function textEl(str) { var e = document.createElement('span'); e.textContent = str; return e; }
   var helpers = { staleness: staleness, markerLabel: markerLabel, sjFrameSrc: sjFrameSrc, jobPins: jobPins };
   root.SJOfficeMap = helpers;
   if (typeof module !== 'undefined') module.exports = helpers;
@@ -74,13 +76,13 @@
       var st = staleness(lp.at, now);
       var m = L.circleMarker([lat, lng], {
         radius: 9, weight: 3, color: st.stale ? ring : '#FFFFFF', fillColor: st.stale ? COLORS.stale : ring, fillOpacity: 0.95
-      }).bindTooltip(markerLabel(p, now));
+      }).bindTooltip(textEl(markerLabel(p, now)));
       m.addTo(layer); pts.push([lat, lng]);
     });
     jobPins(board.jobs).forEach(function (pin) {
       var c = pin.urgent ? COLORS.urgent : COLORS.job;
       L.circleMarker([pin.lat, pin.lng], { radius: 7, weight: 2, color: '#111827', fillColor: c, fillOpacity: 1 })
-        .bindTooltip(pin.label).addTo(layer);
+        .bindTooltip(textEl(pin.label)).addTo(layer);
       pts.push([pin.lat, pin.lng]);
     });
     if (!fitted && pts.length) { fitted = true; map.fitBounds(pts, { padding: [30, 30], maxZoom: 15 }); }
