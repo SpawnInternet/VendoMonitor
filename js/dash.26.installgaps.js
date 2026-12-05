@@ -1,7 +1,8 @@
 /* ── 🆕 New installs: save first, fill in later (2026-12-05) ─────────────────────────────────────────────────────────
    Wendell: "add a newly installed vendo and subscriber even without the key details — just note it so I can create it
-   and add the agreement". Reports → 🆕 New Vendos / 👥 New Subscribers (until now "not wired yet" notes) become a list
-   of every vendo / subscriber installed in the last 30 (60 / 90) days with a chip for each detail still blank
+   and add the agreement". Later the same day: "can you just add this on the vendo tab or in the subscriber tab".
+   Vendos → 🆕 New installs (sub-tab, panel-newvendos) and Subscribers → 🆕 New (tab in the Subscribers bar) list
+   every vendo / subscriber installed in the last 30 (60 / 90) days with a chip for each detail still blank
    (keys, VLAN, server, GPS, owner, contact, agreement · area, contact, address, GPS, PPPoE, installer, agreement).
    A chip goes away by itself once the detail is filled in. Tap a name → the vendo card / subscriber page, where the
    📄 Agreement box already lives (dash.25.agreements.js).
@@ -9,14 +10,14 @@
    promote (spawn_promote_bashang_subs) skips a name that already exists, so the sheet will not make a second copy.
    New vendos are still added in the Keys app → 🆕 Install (name + area; keys optional — it already allows that).
    Reads/writes go through spawn-gw-admin (vendos GET, subscribers GET/POST, vendo_installs GET — no gateway change).
-   Switch spawn_settings.hq_install_gaps (read through v_hq_switches_v1), default off → the old notes show.
+   Switch spawn_settings.hq_install_gaps (read through v_hq_switches_v1), default off → neither tab shows.
    Test link while off: add ?gaps=1 to the dashboard URL.
-   Wraps rpRenderTodo (dash.11.reports.js) without changing it. ── */
+   Sets window.__installGapsOn; dash.19 (Vendos sub-bar) and dash.15 (Subscribers bar) show the tab only when it is true. ── */
 (function(){
   const SB = (typeof window !== 'undefined' && window.__SPAWN_SB) || 'https://cviraqfhphhsonjmrtvu.supabase.co';
   const H = { apikey: 'gw', 'x-spawn-gw': '1' };
   const AREAS = ['DIPOLOG', 'DAPITAN', 'ROXAS', 'POLANCO', 'SINDANGAN', 'SINAMAN', 'MINAOG', 'MIX AREAS'];
-  const st = { days: 30, only: true, gap: null, data: {} };
+  const st = { days: 30, only: true, gap: null, data: {}, host: {}, seq: {} };
   let swOn = null, swAt = 0;
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -131,7 +132,7 @@
   }
 
   function render(mode){
-    const host = document.getElementById('rp-mode-' + mode); if (!host) return;
+    const host = st.host[mode]; if (!host || !host.isConnected) return;
     addCss();
     const isV = mode === 'newvendo';
     const checks = isV ? VENDO_GAPS : SUB_GAPS;
@@ -263,11 +264,10 @@
     const n = host.querySelector('#ig-qa-name'); if (n) n.oninput = () => { qaConfirmName = null; };
   }
 
-  let seq = 0;
   async function load(mode, force){
-    const host = document.getElementById('rp-mode-' + mode); if (!host) return;
+    const host = st.host[mode]; if (!host || !host.isConnected) return;
     if (st.data[mode] && !force && st.data[mode]._days === st.days) { render(mode); return; }
-    const my = ++seq;
+    const my = st.seq[mode] = (st.seq[mode] || 0) + 1;
     const keepForm = force && mode === 'newsub' && document.getElementById('ig-qa');
     if (!keepForm) host.innerHTML = '<div style="padding:26px;text-align:center;color:#64748b;font-size:13px">Checking new installs…</div>';
     try {
@@ -275,29 +275,49 @@
       const rows = mode === 'newvendo' ? await loadVendos(from) : await loadSubs(from);
       rows.sort((a, b) => String(b._day).localeCompare(String(a._day)) || b.id - a.id);
       rows._days = st.days;
-      if (my !== seq) return;
+      if (my !== st.seq[mode]) return;
       st.data[mode] = rows;
       render(mode);
     } catch (e) {
-      if (my !== seq) return;
+      if (my !== st.seq[mode]) return;
       host.innerHTML = `<div class="ig-empty" style="color:#b91c1c">Could not load: ${esc(e.message || e)}</div>`;
     }
   }
 
-  // ── Hook the Reports tabs ──────────────────────────────────────────────────────────────────────────────────────
-  if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.addEventListener) {
-    const hook = () => {
-      const orig = window.rpRenderTodo;
-      if (typeof orig !== 'function' || orig._ig) return;
-      const wrapped = function(mode){
-        if (mode !== 'newvendo' && mode !== 'newsub') return orig.apply(this, arguments);
-        orig.apply(this, arguments);                     // the old note first; replaced only when the switch is on
-        switchOn().then(on => { if (on) { st.gap = null; load(mode, false); } });
-      };
-      wrapped._ig = true;
-      window.rpRenderTodo = wrapped;
+  // ── The two tabs ───────────────────────────────────────────────────────────────────────────────────────────────
+  const OFF_MSG = '<div class="ig-empty">🆕 New installs is switched off (hq_install_gaps).</div>';
+  if (typeof window !== 'undefined') {
+    // Vendos → 🆕 New installs (dash.19 calls this when the sub-tab opens)
+    window.newVendosTabShown = async function(){
+      const h = document.getElementById('newvendos-host'); if (!h) return;
+      addCss(); st.host.newvendo = h; st.gap = null;
+      if (!(await switchOn())) { h.innerHTML = OFF_MSG; return; }
+      load('newvendo', false);
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook); else hook();
+    // Subscribers → 🆕 New (dash.15 stGo('new') hands over its #st-body)
+    window.newSubsTabLoad = async function(body){
+      if (!body) return;
+      addCss(); st.host.newsub = body; st.gap = null;
+      if (!(await switchOn())) { body.innerHTML = OFF_MSG; return; }
+      load('newsub', false);
+    };
+  }
+  // Learn the switch, then let the two bars add or drop the tab. Before login the read fails → try again.
+  async function syncSwitch(){
+    const on = await switchOn();
+    if (on === window.__installGapsOn) return;
+    window.__installGapsOn = on;
+    try {
+      const act = document.querySelector('.panel.active');
+      if (act && typeof window.subnavRender === 'function') window.subnavRender(act.id.replace('panel-', ''));
+      if (typeof window.stBarRefresh === 'function') window.stBarRefresh();
+      if (!on && act && act.id === 'panel-newvendos' && typeof window.showP === 'function') window.showP('vendos', null);
+    } catch (_) {}
+  }
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.addEventListener) {
+    window.__installGapsOn = false;
+    const start = () => { [500, 5000, 20000, 60000].forEach(t => setTimeout(syncSwitch, t)); setInterval(syncSwitch, 5 * 60 * 1000); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   }
 
   // For tests (node): the pure parts.

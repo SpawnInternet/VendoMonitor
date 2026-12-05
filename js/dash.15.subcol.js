@@ -411,7 +411,8 @@
   let gcrOk;   // undefined = not asked yet, null = asking, true/false = answer
   const ST_TABS_REVIEW = ST_TABS_OLD;
   const ST_MORE_REVIEW = [['gcr','🔍 GCash review'],['gca','💳 GCash audit (all)'],['gcu','💰 Not on record (all)'],['gcd','📅 GCash per day'],['book','📒 Old book']];
-  const stTabs = () => gcrOk === true ? ST_TABS_REVIEW : ST_TABS_OLD;
+  // 2026-12-05: 🆕 New (new subscribers + what each is still missing, js/dash.26.installgaps.js) only while hq_install_gaps = on
+  const stTabs = () => (gcrOk === true ? ST_TABS_REVIEW : ST_TABS_OLD).concat(window.__installGapsOn === true ? [['new', '🆕 New']] : []);
   const stMore = () => gcrOk === true ? ST_MORE_REVIEW : ST_MORE_OLD;
   let stMoreOpen = false;
   let stTab = (()=>{ try { return localStorage.getItem('sub_tab') || 'pck'; } catch(e){ return 'pck'; } })();   // 2026-11-14: the book opens first
@@ -525,6 +526,7 @@
     else if (k === 'gca') gcaLoad();
     else if (k === 'gcu') gcuLoad();
     else if (k === 'gcd') gcdLoad();
+    else if (k === 'new') { if (typeof window.newSubsTabLoad === 'function') window.newSubsTabLoad(body); else body.innerHTML = '<div class="sc-empty">🆕 The new-installs script is not loaded.</div>'; }
   }
   async function bookLoad(force){
     if (book && !force && Date.now() - bookAt < 60000) return;
@@ -1394,7 +1396,8 @@
   }
 
   // The tab button calls subscribersInit(); route it through the sections.
-  window.subscribersInit = function(){ stGo(stTab); };
+  window.subscribersInit = function(){ if (stTab === 'new' && window.__installGapsOn !== true) stTab = 'pck'; stGo(stTab); };
+  window.stBarRefresh = () => { if (document.getElementById('st-bar')) stShell(false); };   // 2026-12-05: dash.26 adds/removes 🆕 New once it knows the switch
   window.subGoTab = k => stGo(k);   // 2026-11-20: deep links / "Fix it" (dash.22.nav.js) open a sub-tab, e.g. 'exc'
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', liveStart); else liveStart();
 })();
