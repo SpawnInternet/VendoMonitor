@@ -41,7 +41,9 @@ test('preciseFix', () => {
     { lat: 8.58, lng: 123.34, acc: 8 }, { lat: 8.58, lng: 123.34, acc: 10 },
     { lat: 8.58, lng: 123.34, acc: 12 }, { lat: 9, lng: 124, acc: 40 }]);
   assert.equal(r.n, 3);
-  assert.ok(r.acc <= 15);
+  assert.equal(r.acc, 10, 'R15: median accuracy of the accepted samples');
+  const five = SJ.preciseFix([1, 2, 3, 4, 5].map(() => ({ lat: 8.58, lng: 123.34, acc: 15 })));
+  assert.equal(five.acc, 15, 'five 15 m readings stay 15 m');
   assert.ok(Math.abs(r.lat - 8.58) < 1e-9);
 });
 

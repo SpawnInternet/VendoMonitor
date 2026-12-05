@@ -141,6 +141,8 @@ test('batch split at 500: one trail upload per <=500, all dropped on ok', async 
   await logged(m);
   await seedGps(m.store, 1203);
   const s = await m.api.flush();
+  assert.equal(m.calls.length, 2, 'at most 2 batches per flush');
+  await m.api.flush();
   const g = m.calls.filter((c) => c.fn === 'sj_gps_push_v2');
   assert.deepEqual(g.map((c) => c.body.p_points.length), [500, 500, 203]);
   assert.equal(g[0].body.p_session, 'S1');
@@ -410,4 +412,59 @@ test('pin: a transient "no fix yet" error does not abort; only denied does', asy
   const p2 = g2.pin({ id: J1, dispatched_at: 'D2' });
   geo.watches[geo.watches.length - 1].err({ code: 1 });
   assert.equal((await p2).reason, 'denied');
+});
+
+test('R15: five 15 m readings do NOT early-stop a pin (they wait for the time limit)', async () => {
+  const clock = { ms: MON_10 };
+  const m = mk(null, clock); await logged(m);
+  const geo = fakeGeo();
+  const g = SJGps.create({ api: m.api, geo, now: () => new Date(clock.ms), jobs: () => [], visible: () => true, pinMs: 80 });
+  let done = false;
+  const p = g.pin({ id: J1, dispatched_at: 'D1' }).then((r) => { done = true; return r; });
+  for (let i = 0; i < 6; i++) geo.emit(MON_10 + i * 1000, 8.58, 123.34, 15);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(done, false, 'still collecting');
+  const r = await p;
+  assert.equal(r.ok, true);
+  assert.equal(r.acc, 15);
+});
+
+test('gps backlog never delays field work: <=2 batches per flush, new steps go first, 20 s style timeout', async () => {
+  const clock = { ms: MON_10 + 3600000 };
+  let m; let injected = false;
+  const order = [];
+  // custom handler: while the first gps batch is "in flight", the lineman queues a Done
+  const handler = (b) => {
+    order.push(b.fn === 'sj_job_event_v2' ? 'event:' + b.body.p_action : b.fn);
+    if (b.fn === 'sj_gps_push_v2' && !injected) {
+      injected = true;
+      m.store.put('queue', 'done1', { id: 'done1', kind: 'event', at: new Date(clock.ms).toISOString(), state: 'waiting', reason: null,
+        payload: { job_id: J1, action: 'done', dk: 'D' } });
+    }
+    return { ok: true, result: 'ok' };
+  };
+  m = mk(handler, clock); await logged(m);
+  await seedGps(m.store, 1700);
+  const s = await m.api.flush();
+  assert.deepEqual(order, ['sj_gps_push_v2', 'event:done', 'sj_gps_push_v2'], 'Done is sent between the batches, then at most 2 batches');
+  assert.equal((await gpsItems(m)).length, 700, 'the rest waits for the next flush');
+  assert.equal(s.stopped, null);
+  await m.api.flush();
+  assert.equal((await gpsItems(m)).length, 0);
+});
+
+test('gps post has a timeout: a stalled batch frees the flush and keeps the points', async () => {
+  const clock = { ms: MON_10 + 3600000 };
+  const calls = [];
+  const fetch = (url, init) => { calls.push(JSON.parse(init.body)); return new Promise((_, rej) => { init.signal.addEventListener('abort', () => rej(new Error('aborted'))); }); };
+  const store = SJStore.memory();
+  const api = SJApi.create({ store, fetch, uuid, now: () => new Date(clock.ms), url: 'https://gw.test/fn', gpsTimeoutMs: 30 });
+  await store.put('kv', 'session', 'S1'); await store.put('kv', 'person', { name: 'Ana' });
+  await seedGps(store, 3);
+  const t0 = Date.now();
+  const s = await api.flush();
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(calls.length, 1);
+  assert.equal(s.stopped, null);
+  assert.equal((await store.all('queue')).length, 3);
 });

@@ -120,12 +120,14 @@
     hd.style.display = '';
     var name = day && day.person ? esc(day.person.name) : '';
     var dot = '<span class="dot' + (counts.waiting ? ' wait' : '') + '" aria-hidden="true"></span>';
-    var loc = gpsState === 'on' ? '<span class="loc" role="status"><i aria-hidden="true"></i>Location on</span>'
-      : gpsState === 'blocked' ? '<span class="loc blocked" role="status"><i aria-hidden="true"></i>Location blocked</span>' : '';
+    var locTxt = gpsState === 'on' ? 'Location on' : gpsState === 'blocked' ? 'Location blocked' : '';
+    var locCls = gpsState === 'blocked' ? ' blocked' : '';
+    var loc = locTxt ? '<span class="loc' + locCls + '" role="status"><i aria-hidden="true"></i>' + locTxt + '</span>' : '';
+    var locDot = locTxt ? '<span class="locdot' + locCls + '" role="status" aria-label="' + locTxt + '" title="' + locTxt + '"><i aria-hidden="true"></i></span>' : '';
     if (view === 'job' || view === 'attention') {
-      hd.innerHTML = '<button class="back" data-act="back">&#8249; My day</button>' + loc + '<span class="who"><span class="nm">' + name + '</span>' + dot + '</span>';
+      hd.innerHTML = '<button class="back" data-act="back">&#8249; My day</button><span class="who">' + locDot + '<span class="nm">' + name + '</span>' + dot + '</span>';
     } else {
-      hd.innerHTML = '<span class="brand">Spawn Jobs</span>' + loc + '<span class="who"><span class="nm">' + name + '</span>' + dot +
+      hd.innerHTML = '<span class="lft"><span class="brand">Spawn Jobs</span>' + loc + '</span><span class="who"><span class="nm">' + name + '</span>' + dot +
         '<button class="out" data-act="logout">Log out</button></span>';
     }
   }

@@ -43,7 +43,8 @@
   }
 
   // Accuracy-weighted mean of samples with acc <= 15 (weight 1/acc^2). Needs >= 3.
-  // Returned acc = sqrt(1 / sum(w)) = standard error of the weighted mean; always <= the best sample's acc (<= 15).
+  // R15: position = accuracy-weighted mean; returned acc = MEDIAN accuracy of the accepted samples (honest: averaging does not
+  // make a 15 m phone reading a 7 m one). Always <= 15.
   // Server pin location (sj-06 line 279) rejects acc > 15 or missing.
   function preciseFix(samples) {
     var good = (samples || []).filter(function (s) {
@@ -55,7 +56,10 @@
       var w = 1 / Math.pow(Math.max(s.acc, 0.5), 2); // clamp so acc 0 cannot take infinite weight
       sw += w; la += w * s.lat; ln += w * s.lng;
     });
-    return { lat: la / sw, lng: ln / sw, acc: Math.sqrt(1 / sw), n: good.length };
+    var accs = good.map(function (s) { return s.acc; }).sort(function (a, b) { return a - b; });
+    var mid = accs.length >> 1;
+    var med = accs.length % 2 ? accs[mid] : (accs[mid - 1] + accs[mid]) / 2;
+    return { lat: la / sw, lng: ln / sw, acc: med, n: good.length };
   }
 
   // ---- Done gate. Mirrors sj_job_event_v2 'done' branch (sj-03 lines 332-378) ----
