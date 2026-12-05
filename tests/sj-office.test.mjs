@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const O = createRequire(import.meta.url)('../jobs/js/sj-office.js');
+const people = [
+  { name: 'Rex', role: 'lineman', partner: 'Jayson' },
+  { name: 'Jayson', role: 'lineman', partner: null },
+  { name: 'Ben', role: 'field', partner: null }
+];
+
+test('pickable hides linemen for key jobs', () => {
+  const r = O.pickable({ needs_key: true }, people);
+  assert.deepEqual(r.map((p) => p.name), ['Ben']);
+});
+test('pickable shows everyone for non-key jobs', () => {
+  assert.equal(O.pickable({ needs_key: false }, people).length, 3);
+  assert.equal(O.pickable({}, people).length, 3);
+});
+test('deliveryTicks', () => {
+  assert.equal(O.deliveryTicks({ sent_at: 'a' }), 'sent');
+  assert.equal(O.deliveryTicks({ sent_at: 'a', received_at: 'b' }), 'received');
+  assert.equal(O.deliveryTicks({ sent_at: 'a', received_at: 'b', seen_at: 'c' }), 'seen');
+  assert.equal(O.deliveryTicks({ sent_at: 'a', seen_at: 'c' }), 'seen');
+});
+test('ageLabel', () => {
+  const now = new Date('2026-12-07T10:00:00Z');
+  const ago = (s) => new Date(now.getTime() - s * 1000).toISOString();
+  assert.equal(O.ageLabel(ago(59), now), 'just now');
+  assert.equal(O.ageLabel(ago(60), now), '1 min ago');
+  assert.equal(O.ageLabel(ago(38 * 60), now), '38 min ago');
+  assert.equal(O.ageLabel(ago(3 * 3600), now), '3 h ago');
+  assert.equal(O.ageLabel(ago(50 * 3600), now), '2 d ago');
+  assert.equal(O.ageLabel(null, now), '');
+});
+test('errorText maps codes to plain words', () => {
+  assert.match(O.errorText('not_enabled'), /sj_v3/);
+  assert.match(O.errorText('forbidden'), /Steph is not set up/);
+  assert.match(O.errorText('key_job_needs_field'), /field personnel only/);
+  assert.match(O.errorText('bad_status'), /refreshing/);
+  assert.match(O.errorText('weird'), /weird/);
+});
+test('readAuth: ok, missing, old, not ok', () => {
+  const now = 1000000000000;
+  const mk = (v) => ({ getItem: () => v });
+  assert.equal(O.readAuth(mk(JSON.stringify({ ok: true, token: 't', ts: now - 1000, user: 'Steph' })), now).token, 't');
+  assert.equal(O.readAuth(mk(null), now), null);
+  assert.equal(O.readAuth(mk('garbage'), now), null);
+  assert.equal(O.readAuth(mk(JSON.stringify({ ok: false, token: 't', ts: now })), now), null);
+  assert.equal(O.readAuth(mk(JSON.stringify({ ok: true, token: 't', ts: now - 25 * 3600 * 1000 })), now), null);
+});
+test('outByPerson: pair job appears under both', () => {
+  const jobs = [
+    { id: 1, status: 'dispatched', crew: ['Rex', 'Jayson'] },
+    { id: 2, status: 'in_progress', crew: ['Rex'] },
+    { id: 3, status: 'approved', crew: [] }
+  ];
+  const g = O.outByPerson(jobs);
+  assert.deepEqual(g.Rex.map((j) => j.id), [1, 2]);
+  assert.deepEqual(g.Jayson.map((j) => j.id), [1]);
+  assert.equal(g.undefined, undefined);
+});
+test('partnerOffers: offers partner not already picked', () => {
+  assert.deepEqual(O.partnerOffers(['Rex'], people, [people[2]].concat(people)).map((p) => p.name), ['Jayson']);
+  assert.deepEqual(O.partnerOffers(['Rex', 'Jayson'], people, people), []);
+});
+test('buildPairs drops empty rows', () => {
+  assert.deepEqual(O.buildPairs([['Rex', 'Jayson'], ['', '']]), [{ a: 'Rex', b: 'Jayson' }]);
+});

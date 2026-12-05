@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spawn Jobs - command center</title>
+<link rel="stylesheet" href="css/sj-office.css">
+</head>
+<body>
+<div id="sjo-app">
+  <header class="topbar">
+    <div class="brandline"><span class="mark" aria-hidden="true"></span><h1>Spawn Jobs</h1><span class="sub">Command center</span></div>
+    <div class="tools">
+      <label class="field-inline">Day <input type="date" id="sjo-day"></label>
+      <button type="button" class="btn light" id="sjo-refresh">Refresh</button>
+      <span class="updated" id="sjo-updated"></span>
+      <span class="who-now">Steph · command center</span>
+    </div>
+  </header>
+  <p class="banner-error" id="sjo-error" role="alert" hidden></p>
+
+  <main class="cols">
+    <div class="col">
+      <section class="card" aria-labelledby="h-review">
+        <h2 id="h-review">Needs a yes/no <span class="count" id="sjo-review-n">0</span></h2>
+        <div id="sjo-review"></div>
+      </section>
+      <section class="card" aria-labelledby="h-ready">
+        <h2 id="h-ready">Ready to send <span class="count" id="sjo-ready-n">0</span></h2>
+        <div id="sjo-ready"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-labelledby="h-out">
+        <h2 id="h-out">Out now <span class="count" id="sjo-out-n">0</span></h2>
+        <div id="sjo-out"></div>
+      </section>
+      <section class="card" aria-labelledby="h-done">
+        <h2 id="h-done"><button type="button" class="toggle" id="sjo-done-toggle" aria-expanded="false" aria-controls="sjo-done">Done today <span class="count" id="sjo-done-n">0</span></button></h2>
+        <div id="sjo-done" hidden></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-labelledby="h-pairs">
+        <h2 id="h-pairs">Today's pairs</h2>
+        <div id="sjo-pairs"></div>
+      </section>
+      <section class="card" aria-labelledby="h-banner">
+        <h2 id="h-banner">Banner</h2>
+        <form id="sjo-b-form" class="stack">
+          <label>Day <input type="date" id="sjo-b-day"></label>
+          <label>Text <textarea id="sjo-b-text" rows="2" maxlength="300"></textarea></label>
+          <label>Who sees it
+            <select id="sjo-b-aud">
+              <option value="all">Everyone</option>
+              <option value="group">A group</option>
+              <option value="person">One person</option>
+            </select>
+          </label>
+          <label id="sjo-b-val-wrap" hidden>Which one <select id="sjo-b-val"></select></label>
+          <button type="submit" class="btn primary">Post banner</button>
+        </form>
+        <div id="sjo-banners"></div>
+      </section>
+      <section class="card" aria-labelledby="h-sugg">
+        <h2 id="h-sugg">Location suggestions <span class="count" id="sjo-sugg-n">0</span></h2>
+        <div id="sjo-sugg"></div>
+      </section>
+      <section class="card" aria-labelledby="h-people">
+        <h2 id="h-people">People</h2>
+        <div id="sjo-people"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="sjo-toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="sjo-picker" aria-labelledby="sjo-picker-title">
+    <form id="sjo-picker-form" method="dialog" class="stack">
+      <h2 id="sjo-picker-title">Send to</h2>
+      <div id="sjo-picker-body"></div>
+      <label class="check"><input type="checkbox" id="sjo-urgent"> Urgent</label>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="sjo-picker-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="sjo-picker-send" disabled>Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sjo-reason" aria-labelledby="sjo-reason-label">
+    <form id="sjo-reason-form" method="dialog" class="stack">
+      <label id="sjo-reason-label" for="sjo-reason-text">Reason</label>
+      <textarea id="sjo-reason-text" rows="2" maxlength="300"></textarea>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="sjo-reason-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="sjo-reason-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sjo-pin" aria-labelledby="sjo-pin-title">
+    <form id="sjo-pin-form" method="dialog" class="stack" autocomplete="off">
+      <h2 id="sjo-pin-title">Set or reset PIN for <span id="sjo-pin-who"></span></h2>
+      <p class="meta">Owner PIN needed — Wendell types it.</p>
+      <label>Owner PIN <input type="password" id="sjo-pin-owner" autocomplete="off" inputmode="numeric"></label>
+      <label>New PIN <input type="password" id="sjo-pin-new" autocomplete="off" inputmode="numeric"></label>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="sjo-pin-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Save PIN</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+<script src="js/sj-office.js"></script>
+</body>
+</html>
