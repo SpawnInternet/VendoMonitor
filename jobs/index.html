@@ -18,6 +18,7 @@
 <script src="js/sj-store.js"></script>
 <script src="js/sj-api.js"></script>
 <script src="js/sj-done.js"></script>
+<script src="js/sj-gps.js"></script>
 <script>
 (function () {
   'use strict';
@@ -37,6 +38,16 @@
   var didMap = {};        // 'jobid|dispatched_at' -> steps the server accepted (or still waiting to send)
   var sentMap = {};       // same key -> steps the server accepted (waiting ones not included)
   var resMap = {};        // same key -> what the server answered to Done (line check)
+  var pinnedMap = {};     // same key -> what the server said to our pin ('filled' | 'suggested')
+  var pinWaiting = {};    // job id -> a pin is queued and not sent yet
+  var pinUi = null;       // {jobId, running, readings, n, acc} while collecting, {jobId, msg} after a refusal
+  var pinCancel = {};
+  var gps = null, gpsState = 'off', push = null;
+  var locAsk = false;     // show the one-line "why we ask for location" card
+  var alertAsk = false;   // show the "Turn on job alerts" card
+  var alertNote = '';     // quiet note when alerts cannot be used
+  var servicesFor = '';   // person the location/alerts set-up already ran for
+  var pendingJob = (new URLSearchParams(location.search)).get('job') || ''; // ?job=<id> from a notification
   function dk(j) { return j && j.dispatched_at ? String(j.dispatched_at) : ''; }
   function lk(j) { return j.id + '|' + dk(j); }
 
@@ -51,6 +62,13 @@
     return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
   function sentence(t) { t = String(t || '').replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); }
+  var PIN_MSG = {
+    too_rough: 'Too rough \u2014 move to open sky and try again',
+    denied: 'Location is blocked on this phone',
+    unsupported: 'This phone cannot share its location',
+    unavailable: 'No location yet. Try again outside.',
+    storage: 'Could not save the location on this phone'
+  };
   var LABEL = { seen: 'Seen', onway: 'On the way', arrived: 'Arrived', done: 'Done', cantfix: "Can't fix" };
   var STEPS = ['Sent', 'Seen', 'On the way', 'Arrived', 'Done'];
   var STATUS_WORD = { dispatched: 'Sent to you', approved: 'Sent to you', in_progress: 'Working', open: 'Open', new: 'New' };
@@ -80,12 +98,13 @@
 
   function refreshCounts() {
     var name = day && day.person ? personKey(day.person.name) : '';
-    return Promise.all([A.counts(), A.store.all('queue'), A.store.get('kv', 'seen:' + name), A.store.get('kv', 'did:' + name), A.store.get('kv', 'res:' + name)]).then(function (v) {
-      counts = v[0]; seenMap = v[2] || {}; didMap = v[3] || {}; resMap = v[4] || {};
-      pendingByJob = {};
+    return Promise.all([A.counts(), A.store.all('queue'), A.store.get('kv', 'seen:' + name), A.store.get('kv', 'did:' + name), A.store.get('kv', 'res:' + name), A.store.get('kv', 'pinned:' + name)]).then(function (v) {
+      counts = v[0]; seenMap = v[2] || {}; didMap = v[3] || {}; resMap = v[4] || {}; pinnedMap = v[5] || {};
+      pendingByJob = {}; pinWaiting = {};
       var copy = {}, c2 = {}; Object.keys(didMap).forEach(function (k) { copy[k] = didMap[k].slice(); c2[k] = didMap[k].slice(); });
       didMap = copy; sentMap = c2;
       v[1].forEach(function (it) {
+        if (it.state === 'waiting' && it.kind === 'pin') pinWaiting[it.payload.job_id] = true;
         if (it.state === 'waiting' && it.kind === 'event' && it.payload.action !== 'seen') {
           (pendingByJob[it.payload.job_id] = pendingByJob[it.payload.job_id] || []).push(LABEL[it.payload.action] || it.payload.action);
           // a waiting step counts on the rail (amber) until the server answers; a refused one never does
@@ -101,10 +120,12 @@
     hd.style.display = '';
     var name = day && day.person ? esc(day.person.name) : '';
     var dot = '<span class="dot' + (counts.waiting ? ' wait' : '') + '" aria-hidden="true"></span>';
+    var loc = gpsState === 'on' ? '<span class="loc" role="status"><i aria-hidden="true"></i>Location on</span>'
+      : gpsState === 'blocked' ? '<span class="loc blocked" role="status"><i aria-hidden="true"></i>Location blocked</span>' : '';
     if (view === 'job' || view === 'attention') {
-      hd.innerHTML = '<button class="back" data-act="back">&#8249; My day</button><span class="who">' + name + ' ' + dot + '</span>';
+      hd.innerHTML = '<button class="back" data-act="back">&#8249; My day</button>' + loc + '<span class="who"><span class="nm">' + name + '</span>' + dot + '</span>';
     } else {
-      hd.innerHTML = '<span class="brand">Spawn Jobs</span><span class="who">' + name + ' ' + dot +
+      hd.innerHTML = '<span class="brand">Spawn Jobs</span>' + loc + '<span class="who"><span class="nm">' + name + '</span>' + dot +
         '<button class="out" data-act="logout">Log out</button></span>';
     }
   }
@@ -155,8 +176,52 @@
     return '<span class="chip' + (j.down_hours >= 24 ? ' down' : '') + '">down ' + j.down_hours + ' h</span>';
   }
 
+  function askCards() {
+    var h = '';
+    if (gpsState === 'blocked') {
+      h += '<div class="slip ask"><div class="ask-t">Location is blocked</div><p>Tap the lock icon next to the address, choose Permissions, and allow Location. ' +
+        'Jobs still work without it.</p></div>';
+    } else if (locAsk) {
+      h += '<div class="slip ask"><div class="ask-t">Location</div><p>So the office can see you\u2019re safe and route jobs.</p>' +
+        '<button class="btn primary block" data-loc="1">Allow location</button></div>';
+    }
+    if (alertAsk) {
+      h += '<div class="slip ask"><div class="ask-t">Job alerts</div><p>Get a buzz on this phone when the office sends you a job.</p>' +
+        '<button class="btn primary block" data-alerts="1">Turn on job alerts</button>' +
+        '<button class="link" data-alerts-later="1" style="display:block;margin:2px auto 0">Not now</button></div>';
+    }
+    if (alertNote) h += '<p class="hint">' + esc(alertNote) + '</p>';
+    return h;
+  }
+
+  function canPin(j, rec, stage) {
+    if (!rec || stage >= 4 || !navigator.geolocation) return false;
+    if (typeof rec.lat === 'number' && typeof rec.lng === 'number') return false;
+    if (pinnedMap[lk(j)] || pinWaiting[j.id]) return false;
+    return !(pinUi && pinUi.running);
+  }
+  function pinPanel(j) {
+    if (pinUi && pinUi.jobId === j.id && pinUi.running) {
+      var acc = pinUi.acc ? ' &middot; about ' + Math.max(1, Math.round(pinUi.acc)) + ' m' : '';
+      return '<div class="result warn" id="pinpanel" role="status"><span>Pinning. Stand still\u2026 ' + pinUi.readings + (pinUi.readings === 1 ? ' reading' : ' readings') + acc +
+        '</span><button class="link" data-pincancel="1" style="margin-left:auto;min-height:44px">Cancel</button></div>';
+    }
+    if (pinUi && pinUi.jobId === j.id && pinUi.msg) return '<div class="result bad" role="status">' + esc(pinUi.msg) + '</div>';
+    var r = pinnedMap[lk(j)];
+    if (r === 'suggested') return '<div class="result ok" role="status">Sent to the office to check</div>';
+    if (r) return '<div class="result ok" role="status">Location saved</div>';
+    if (pinWaiting[j.id]) return '<div class="result warn" role="status">Location waiting to send</div>';
+    return '';
+  }
+  function updatePinPanel() {
+    var el = document.getElementById('pinpanel');
+    var j = pinUi && findJob(pinUi.jobId);
+    if (!el || !j) return;
+    el.outerHTML = pinPanel(j);
+  }
+
   function renderDay() {
-    var h = strip();
+    var h = strip() + askCards();
     if (day && day.partner_today) h += '<p class="partner">Partner today: <b>' + esc(day.partner_today) + '</b></p>';
     ((day && day.banners) || []).forEach(function (b) {
       h += '<div class="slip banner' + (b.read ? ' read' : '') + '"><div>' + esc(b.text) + '</div><div class="by">' + esc(b.by || 'Office') + '</div>' +
@@ -207,6 +272,7 @@
       '<div class="t-title">' + esc(jobTitle(j)) + '</div>' +
       '<div class="t-sub">' + esc([j.area || (rec && rec.area), (rec && rec.address) || j.address].filter(Boolean).join(' · ')) + '</div>' +
       (rl ? '<div class="result ' + rl.tone + '" role="status">' + esc(rl.text) + '</div>' : '') +
+      pinPanel(j) +
       '<hr class="tear"><ol class="rail" aria-label="Progress">' +
       STEPS.map(function (s, i) {
         var cls = stage >= 4 || i < stage ? 'done' : i === stage ? 'now' : '';
@@ -234,6 +300,7 @@
       nav = '<a class="btn outline" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=' +
         rec.lat + ',' + rec.lng + '">Navigate</a>';
     }
+    if (!nav && canPin(j, rec, stage)) nav = '<button class="btn outline" data-pin="1">Pin this location</button>';
     var prim = next === 'onway' ? '<button class="btn primary" data-evt="onway">I’m on the way</button>'
       : next === 'arrived' ? '<button class="btn primary" data-evt="arrived">I’ve arrived</button>'
       : next === 'done' ? '<button class="btn primary" data-done="1">Done</button>'
@@ -248,7 +315,7 @@
     counts.flagged.forEach(function (it) {
       var p = it.payload || {};
       var j = findJob(p.job_id);
-      h += '<div class="ticket flag" style="padding:14px 14px 14px 18px"><div class="t-row"><b>' + esc(LABEL[p.action] || it.kind) + '</b><span class="t-sub">' + esc(hhmm(it.at)) + '</span></div>' +
+      h += '<div class="ticket flag" style="padding:14px 14px 14px 18px"><div class="t-row"><b>' + esc(it.kind === 'pin' ? 'Pin location' : (LABEL[p.action] || it.kind)) + '</b><span class="t-sub">' + esc(hhmm(it.at)) + '</span></div>' +
         '<div class="t-title" style="font-size:22px">' + esc(j ? jobTitle(j) : 'Job') + '</div>' +
         '<div style="margin:4px 0 10px">' + esc(it.reason || 'The office needs to look at this.') + '</div>' +
         (it.kind === 'event' ? '<button class="btn quiet block" data-retry="' + esc(it.id) + '">Send again</button>' : '') +
@@ -265,7 +332,64 @@
         msg = 'Could not load jobs.'; if (!day) view = 'login'; return;
       }
       day = d; if (view === 'login') view = 'day';
-    }).then(render);
+      applyDeepLink();
+    }).then(function () { startServices(); render(); });
+  }
+
+  // ?job=<id> (from a tapped notification): go straight to that job once the day is loaded.
+  function applyDeepLink() {
+    if (!pendingJob || !day) return;
+    var id = pendingJob; pendingJob = '';
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    var j = findJob(id);
+    if (!j) return;
+    openJob = id; view = 'job'; window.scrollTo(0, 0);
+    A.markSeen(id, dk(j)).then(flushSoon);
+  }
+
+  // Location and job alerts are set up once per login, after the day has loaded.
+  function startServices() {
+    if (!A || !day || !day.person || view === 'login') return;
+    var who = personKey(day.person.name);
+    if (servicesFor === who) { if (gps) gps.evaluate(); return; }
+    servicesFor = who;
+    gps = SJGps.create({
+      api: A, jobs: function () { return (day && day.jobs) || []; },
+      onState: function (st) { gpsState = st; header(); if (view === 'day') renderDay(); }
+    });
+    locCheck();
+    push = SJPush.create({ api: A });
+    alertCheck();
+  }
+  function locCheck() {
+    if (!navigator.geolocation) return;
+    function go(state) {
+      if (state === 'granted') { locAsk = false; gps.unblock(); gps.start(); }
+      else if (state === 'denied') { locAsk = false; gps.block(); }
+      else { locAsk = true; }
+      if (view === 'day') renderDay();
+    }
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(function (ps) {
+        go(ps.state);
+        ps.onchange = function () { if (gps) go(ps.state); };
+      }, function () { A.store.get('kv', 'loc_asked').then(function (v) { go(v ? 'granted' : 'prompt'); }); });
+    } else {
+      A.store.get('kv', 'loc_asked').then(function (v) { go(v ? 'granted' : 'prompt'); });
+    }
+  }
+  function alertCheck() {
+    alertAsk = false; alertNote = '';
+    var s = push.status();
+    if (s === 'unsupported') { alertNote = 'Job alerts are not available on this phone. New jobs still show here.'; }
+    else if (s === 'denied') { alertNote = 'Job alerts are off. You can turn them on in the browser settings for this site.'; }
+    else if (s === 'granted') { push.register(); } // refresh the registration quietly, no prompt
+    else {
+      A.store.get('kv', 'push_later').then(function (t) {
+        alertAsk = !(t && Date.now() - t < 3 * 86400000);
+        if (view === 'day') renderDay();
+      });
+    }
   }
 
   function withFix(cb) { // best-effort GPS, never blocks the action for long
@@ -286,8 +410,40 @@
 
   app.addEventListener('input', function (e) { if (e.target.id === 'nm') loginName = e.target.value; });
   function onClick(e) {
-    var t = e.target.closest('[data-pad],[data-act],[data-job],[data-ack],[data-evt],[data-retry],[data-remove],[data-done],[data-cantfix]');
+    var t = e.target.closest('[data-pin],[data-pincancel],[data-loc],[data-alerts],[data-alerts-later],[data-pad],[data-act],[data-job],[data-ack],[data-evt],[data-retry],[data-remove],[data-done],[data-cantfix]');
     if (!t || t.disabled) return;
+    if (t.dataset.loc) {
+      A.store.put('kv', 'loc_asked', true);
+      return gps.askPermission().then(function (r) {
+        if (r === 'granted') { locAsk = false; gps.start(); } else if (r === 'denied') { locAsk = false; }
+        render();
+      });
+    }
+    if (t.dataset.alerts) {
+      return push.register({ ask: true }).then(function (r) {
+        alertAsk = false;
+        if (!r.ok) alertNote = r.reason === 'denied' ? 'Job alerts are off. You can turn them on in the browser settings for this site.'
+          : r.reason === 'network' ? 'No signal. Job alerts will be set up next time.' : 'Job alerts could not be turned on. New jobs still show here.';
+        render();
+      });
+    }
+    if (t.dataset.alertsLater) { alertAsk = false; A.store.put('kv', 'push_later', Date.now()); return render(); }
+    if (t.dataset.pincancel) { if (pinCancel.cancel) pinCancel.cancel(); return; }
+    if (t.dataset.pin) {
+      var pj = findJob(openJob);
+      if (!pj || !gps || (pinUi && pinUi.running)) return;
+      pinUi = { jobId: pj.id, running: true, readings: 0, n: 0, acc: null };
+      pinCancel = {};
+      render();
+      return gps.pin(pj, {
+        cancelRef: pinCancel,
+        onProgress: function (p) { if (pinUi && pinUi.running) { pinUi.readings = p.readings; pinUi.n = p.n; pinUi.acc = p.acc; updatePinPanel(); } }
+      }).then(function (r) {
+        if (r.ok) { pinUi = null; return flushSoon().then(render); }
+        pinUi = r.reason === 'cancelled' ? null : { jobId: pj.id, msg: PIN_MSG[r.reason] || PIN_MSG.unavailable };
+        render();
+      });
+    }
     if (t.dataset.pad) {
       var p = t.dataset.pad;
       pin = SJDone.padApply(pin, p);
@@ -339,7 +495,7 @@
         return r;
       }).then(function (r) {
         if (!r) return;
-        if (r.ok) { day = null; view = 'login'; msg = ''; pin = ''; } else { alert('Updates are still waiting to send. Connect to the internet first.'); }
+        if (r.ok) { day = null; view = 'login'; msg = ''; pin = ''; if (gps) gps.stop(); gps = null; gpsState = 'off'; servicesFor = ''; locAsk = false; alertAsk = false; alertNote = ''; pinUi = null; } else { alert('Updates are still waiting to send. Connect to the internet first.'); }
         render();
       });
     }
@@ -372,6 +528,13 @@
       });
     }).catch(function (e) { app.innerHTML = '<div class="slip err">Could not start: ' + esc(e && e.message) + '</div>'; });
     window.addEventListener('online', function () { if (A) flushSoon().then(render); });
+    document.addEventListener('visibilitychange', function () { if (gps) gps.evaluate(); });
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) {
+      var m = e.data;
+      if (!m || m.type !== 'sj-open' || !A || view === 'login') return;
+      try { pendingJob = new URL(m.url).searchParams.get('job') || ''; } catch (x) { pendingJob = ''; }
+      if (pendingJob) A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; applyDeepLink(); render(); });
+    });
     setInterval(function () { if (A && view !== 'login') flushSoon().then(function () { if (view === 'day') render(); }); }, 60000);
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw-jobs.js', { scope: './' }).catch(function () {});
   }

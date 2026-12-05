@@ -150,7 +150,11 @@
     no_such_job: 'This job no longer exists',
     note_required: "A note is needed for Can't fix",
     photo_required: 'A photo is needed to finish this job',
-    materials_required: 'Materials (or none with PIN) are needed'
+    materials_required: 'Materials (or none with PIN) are needed',
+    // sj_pin_location_v1 (sj-06): refusals the lineman should hear about
+    not_your_job: 'This is not your job any more',
+    no_record: 'This job has no vendo or subscriber record to pin',
+    too_rough: 'Location was too rough - try again in open sky'
   };
 
   function failCode(res) { return res.error || res.result || null; }
@@ -160,13 +164,25 @@
     if (!res || res.networkError) return null;
     var code = failCode(res);
     if (!code) return null;
-    if (res.ok === true && !res.error) return null;
+    if (res.ok === true && !res.error && code !== 'too_rough') return null;
     if (REASONS[code]) return REASONS[code];
     if (code === 'session_revoked' || code === 'bad_session' || code === 'not_enabled') return null;
     return 'Server said: ' + code;
   }
 
+  // sj_pin_location_v1 (sj-06): filled / suggested are done; too_rough is decided on the phone first, so a server
+  // too_rough is flagged; not_your_job / no_record / bad_input are flagged with plain reasons.
+  function onPinResult(res) {
+    if (!res || res.networkError) return 'keep';
+    if (res.error === 'session_revoked' || res.error === 'bad_session') return 'keep_relogin';
+    if (res.error === 'not_enabled') return 'keep';
+    if (res.error) return 'keep_flag';
+    if (res.result === 'filled' || res.result === 'suggested') return 'drop';
+    return 'keep_flag';
+  }
+
   function onServerResult(item, res) {
+    if (item && item.kind === 'pin') return onPinResult(res);
     if (!res || res.networkError) return 'keep';
     if (res.error === 'session_revoked' || res.error === 'bad_session') return 'keep_relogin';
     if (res.error === 'not_enabled') return 'keep';
@@ -194,7 +210,7 @@
     inDuty: inDuty, keepPoint: keepPoint, preciseFix: preciseFix, haversineM: haversineM,
     needsPhoto: needsPhoto, materialsValid: materialsValid, doneGate: doneGate,
     pinHashMatches: pinHashMatches, failCode: failCode, photoTarget: photoTarget, nextQuality: nextQuality,
-    sortJobs: sortJobs, queueOrder: queueOrder, onServerResult: onServerResult, flagReason: flagReason
+    sortJobs: sortJobs, queueOrder: queueOrder, onServerResult: onServerResult, onPinResult: onPinResult, flagReason: flagReason
   };
   root.SJ = api;
   if (typeof module !== 'undefined') module.exports = api;

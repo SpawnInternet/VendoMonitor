@@ -77,7 +77,7 @@
       return rpc('sj_login_v1', { p_name: name, p_pin: pin, p_device: device() }).then(function (r) {
         if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'bad_login' };
         return Promise.all([store.get('kv', 'person'), store.all('queue')]).then(function (v) {
-          var prev = v[0], pending = v[1].filter(function (q) { return q.state === 'waiting'; });
+          var prev = v[0], pending = v[1].filter(function (q) { return q.state === 'waiting' && q.kind !== 'gps'; }); // trail points are telemetry: never block a login
           if (prev && prev.name && pending.length &&
               String(prev.name).toLowerCase() !== String(r.person.name).toLowerCase()) {
             return { ok: false, error: 'pending_other' };
@@ -94,7 +94,7 @@
     // (kept in IndexedDB, hidden, never sent).
     function logout(opts) {
       return store.all('queue').then(function (q) {
-        if (q.some(function (x) { return x.state === 'waiting'; })) return { ok: false, error: 'pending' };
+        if (q.some(function (x) { return x.state === 'waiting' && x.kind !== 'gps'; })) return { ok: false, error: 'pending' };
         var fl = q.filter(function (x) { return x.state === 'flag'; });
         if (fl.length && !(opts && opts.confirmRemove)) return { ok: false, error: 'flagged', count: fl.length };
         return Promise.all(fl.map(function (x) { x.state = 'removed'; return store.put('queue', x.id, x); })).then(function () {
@@ -142,6 +142,46 @@
     function enqueue(kind, payload) {
       var item = { id: uuid(), kind: kind, at: iso(), payload: payload || {}, state: 'waiting', reason: null };
       return store.put('queue', item.id, item).then(function () { emit(); return item; });
+    }
+
+    // ---- GPS trail + precise pin (Task 11) ----
+    // Trail points are telemetry: one queue item per kept point, written quietly (no UI refresh), tagged with the
+    // person they belong to so they can never be sent under someone else's session.
+    var GPS_BATCH = 500, GPS_MAX_AGE = 7 * 86400000, GPS_MAX_ITEMS = 5000;
+    var gpsSinceTrim = 0;
+
+    // Drop trail points that must not be sent (another person, unreadable time, older than 7 days) and, beyond the
+    // storage cap, the oldest. Resolves the remaining waiting points, oldest first.
+    function pruneGps(person, q) {
+      var cut = now().getTime() - GPS_MAX_AGE, keep = [], drop = [];
+      q.filter(function (x) { return x.kind === 'gps' && x.state === 'waiting'; }).forEach(function (x) {
+        var t = Date.parse(x.payload && x.payload.t);
+        if (!x.payload || x.payload.person !== person || isNaN(t) || t < cut) drop.push(x); else keep.push(x);
+      });
+      keep.sort(function (a, b) { return Date.parse(a.payload.t) - Date.parse(b.payload.t); });
+      if (keep.length > GPS_MAX_ITEMS) drop = drop.concat(keep.splice(0, keep.length - GPS_MAX_ITEMS));
+      return Promise.all(drop.map(function (x) { return store.del('queue', x.id); })).then(function () { return keep; });
+    }
+
+    function enqueueGps(pt) {
+      return store.get('kv', 'person').then(function (person) {
+        if (!person || !person.name) return null;
+        var who = String(person.name).toLowerCase();
+        var item = { id: uuid(), kind: 'gps', at: pt.t, state: 'waiting', reason: null,
+          payload: { t: pt.t, lat: pt.lat, lng: pt.lng, acc: pt.acc, job: pt.job || null, person: who } };
+        return store.put('queue', item.id, item).then(function () {
+          if (++gpsSinceTrim >= 100) { gpsSinceTrim = 0; return store.all('queue').then(function (q) { return pruneGps(who, q); }); }
+        }).then(function () { return item; });
+      });
+    }
+
+    // fix = SJ.preciseFix result {lat,lng,acc,n}. client_id = the queue item id, so a replay is recognised by the server.
+    function enqueuePin(jobId, dispatchKey, fix) {
+      var id = uuid();
+      var item = { id: id, kind: 'pin', at: iso(), state: 'waiting', reason: null,
+        payload: { job_id: jobId, dk: dispatchKey || '', fn: 'sj_pin_location_v1',
+          args: { p_client_id: id, p_job_id: jobId, p_lat: fix.lat, p_lng: fix.lng, p_accuracy: fix.acc, p_samples: fix.n } } };
+      return store.put('queue', id, item).then(function () { emit(); return item; });
     }
 
     // Queue a photo for a waiting event. The Blob goes to the 'photos' store; the event is held back until the
@@ -315,6 +355,16 @@
     // For Done the server's answer (line check, proof) is kept too, so the card can show it in plain words.
     function rememberSent(item, res) {
       var p = item.payload || {};
+      if (item.kind === 'pin' && p.dk !== undefined) { // one pin per record per dispatch: remember what the server said
+        return store.get('kv', 'person').then(function (person) {
+          if (!person) return;
+          var key = 'pinned:' + String(person.name).toLowerCase();
+          return store.get('kv', key).then(function (m) {
+            m = m || {}; m[p.job_id + '|' + p.dk] = (res && res.result) || 'filled';
+            return store.put('kv', key, m);
+          });
+        });
+      }
       if (item.kind !== 'event' || p.dk === undefined || p.action === 'seen') return Promise.resolve();
       return store.get('kv', 'person').then(function (person) {
         if (!person) return;
@@ -378,13 +428,38 @@
       return Promise.resolve({ ok: false, error: 'bad_action' });
     }
 
+    // Trail upload: prune first (other person / older than 7 days / cap), then batches of <= 500 in time order.
+    // Telemetry never reports a stop for the real work, except a lost login.
+    function flushGps(session, summary) {
+      return Promise.all([store.get('kv', 'person'), store.all('queue')]).then(function (v) {
+        var who = v[0] && v[0].name ? String(v[0].name).toLowerCase() : '';
+        return pruneGps(who, v[1]);
+      }).then(function (items) {
+        if (summary.stopped) return null;
+        function next(i) {
+          if (i >= items.length) return Promise.resolve();
+          var batch = items.slice(i, i + GPS_BATCH);
+          var pts = batch.map(function (x) { var p = x.payload; return { t: p.t, lat: p.lat, lng: p.lng, acc: p.acc, job: p.job }; });
+          return rpc('sj_gps_push_v2', { p_session: session, p_points: pts }).then(function (res) {
+            if (res && res.ok === true) { // includes off:true - the server deliberately discards while the switch is off
+              return Promise.all(batch.map(function (x) { return store.del('queue', x.id); })).then(function () { return next(i + GPS_BATCH); });
+            }
+            var code = res && res.error;
+            if (code === 'bad_session' || code === 'session_revoked') { summary.stopped = 'relogin'; return markRelogin(); }
+            return null; // not_enabled or anything else: keep, try later (age and cap bound the backlog)
+          }, function (err) { if (err instanceof NetworkError) return null; throw err; });
+        }
+        return next(0);
+      });
+    }
+
     function doFlush() {
       var summary = { sent: 0, flagged: 0, waiting: 0, stopped: null };
       return Promise.all([store.get('kv', 'session'), store.get('kv', 'needs_login'), store.all('queue')]).then(function (v) {
         var session = v[0];
         if (!session) { summary.stopped = 'relogin'; return summary; }
         if (v[1]) { summary.stopped = 'relogin'; return summary; }
-        var items = SJ.queueOrder(v[2].filter(function (q) { return q.state === 'waiting'; }));
+        var items = SJ.queueOrder(v[2].filter(function (q) { return q.state === 'waiting' && q.kind !== 'gps'; }));
         var byId = {}; v[2].forEach(function (q) { byId[q.id] = q; });
 
         function step(i) {
@@ -454,10 +529,10 @@
             });
           }).then(function () { return step(i + 1); });
         }
-        return step(0).then(function () { return summary; });
+        return step(0).then(function () { return flushGps(session, summary); }).then(function () { return summary; });
       }).then(function (s) {
         return store.all('queue').then(function (q) {
-          s.waiting = q.filter(function (x) { return x.state === 'waiting'; }).length;
+          s.waiting = q.filter(function (x) { return x.state === 'waiting' && x.kind !== 'gps'; }).length;
           return s;
         });
       });
@@ -477,14 +552,14 @@
     function counts() {
       return store.all('queue').then(function (q) {
         return {
-          waiting: q.filter(function (x) { return x.state === 'waiting' && x.kind !== 'photo'; }).length,
-          flagged: q.filter(function (x) { return x.state === 'flag' && x.kind !== 'photo'; })
+          waiting: q.filter(function (x) { return x.state === 'waiting' && x.kind !== 'photo' && x.kind !== 'gps'; }).length,
+          flagged: q.filter(function (x) { return x.state === 'flag' && x.kind !== 'photo' && x.kind !== 'gps'; })
         };
       });
     }
 
     return {
-      rpc: rpc, login: login, logout: logout, loadDay: loadDay, enqueue: enqueue, enqueuePhotoEvent: enqueuePhotoEvent,
+      rpc: rpc, enqueueGps: enqueueGps, enqueuePin: enqueuePin, login: login, logout: logout, loadDay: loadDay, enqueue: enqueue, enqueuePhotoEvent: enqueuePhotoEvent,
       resubmit: resubmit, remove: remove, sendEvent: sendEvent, markSeen: markSeen, flush: flush, ackBanner: ackBanner, counts: counts,
       onChange: function (f) { listeners.push(f); }, store: store
     };
