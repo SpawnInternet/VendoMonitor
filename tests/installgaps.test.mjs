@@ -53,12 +53,31 @@ test('only a name is needed to quick-add; same-name check runs before the POST',
   assert.doesNotMatch(qa, /required[^\n]*(phone|address|area)/i);
 });
 
-test('switch hq_install_gaps (or ?gaps=1) — off keeps the old Reports note', () => {
+test('switch hq_install_gaps (or ?gaps=1) decides window.__installGapsOn; off hides both tabs', () => {
   assert.match(src, /v_hq_switches_v1\?select=key,value&key=eq\.hq_install_gaps/);
-  assert.match(src, /\[\?&\]gaps=1\\b/);
-  const hook = src.split('const wrapped = function(mode){')[1].split('};')[0];
-  assert.match(hook, /return orig\.apply\(this, arguments\)/);
-  assert.match(hook, /switchOn\(\)\.then\(on => \{ if \(on\)/);
+  assert.match(src, /\[\?&\]gaps=1\b/);
+  assert.match(src, /window\.__installGapsOn = on;/);
+  assert.match(src, /window\.subnavRender\(/);
+  assert.match(src, /window\.stBarRefresh\(\)/);
+  assert.doesNotMatch(src, /rpRenderTodo/, 'no longer in Reports');
+});
+
+test('Vendos sub-bar shows 🆕 New installs only while the switch is on, and opens it', () => {
+  const emp = readFileSync(join(here, '..', 'js', 'dash.19.employee.js'), 'utf8');
+  assert.match(emp, /\['vendos', '📟 Telegram vendos'\], \['newvendos', '🆕 New installs'\]/);
+  assert.match(emp, /pid !== 'newvendos' \|\| window\.__installGapsOn === true/);
+  assert.match(emp, /id === 'newvendos' && typeof window\.newVendosTabShown === 'function'/);
+  const html = readFileSync(join(here, '..', 'dashboard.html'), 'utf8');
+  assert.match(html, /<div id="panel-newvendos" class="panel"><div id="newvendos-host"/);
+  assert.match(html, /js\/dash\.26\.installgaps\.js\?v=/);
+});
+
+test('Subscribers bar gets 🆕 New only while on; a remembered "new" tab falls back to Payments when off', () => {
+  const sub = readFileSync(join(here, '..', 'js', 'dash.15.subcol.js'), 'utf8');
+  assert.match(sub, /concat\(window\.__installGapsOn === true \? \[\['new', '🆕 New'\]\] : \[\]\)/);
+  assert.match(sub, /k === 'new'\) \{ if \(typeof window\.newSubsTabLoad === 'function'\) window\.newSubsTabLoad\(body\)/);
+  assert.match(sub, /if \(stTab === 'new' && window\.__installGapsOn !== true\) stTab = 'pck';/);
+  assert.match(src, /window\.newSubsTabLoad = async function\(body\)/);
 });
 
 test('reads only active rows and pages vendo_installs ids in chunks', () => {
