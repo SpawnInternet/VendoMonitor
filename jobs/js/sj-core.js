@@ -84,11 +84,15 @@
   }
 
   // sj-03 lines 337-350: materials, or "none" confirmed by PIN. Then proof (photo).
+  // draft.repeat: this person's own repeat Done after "line still down" - the server skips the materials rule (R8).
+  // draft.noPhoto: the lineman confirmed "send without photo" - the server decides (it waives the photo when the
+  // line check confirms). Never for vendo_pullout: the server always needs that photo (sj-03 lines 354-355).
   function doneGate(job, draft) {
     draft = draft || {};
-    var matsOk = materialsValid(draft.materials) || (!!draft.noMaterials && !!draft.pinOk);
+    var matsOk = !!draft.repeat || materialsValid(draft.materials) || (!!draft.noMaterials && !!draft.pinOk);
     if (!matsOk) return { ok: false, need: 'materials' };
-    if (needsPhoto(job) && !draft.photo) return { ok: false, need: 'photo' };
+    var skipPhoto = !!draft.noPhoto && !(job && job.type === 'vendo_pullout');
+    if (needsPhoto(job) && !draft.photo && !skipPhoto) return { ok: false, need: 'photo' };
     return { ok: true, need: null };
   }
 
@@ -189,7 +193,7 @@
     jobStage: jobStage, nextStep: nextStep,
     inDuty: inDuty, keepPoint: keepPoint, preciseFix: preciseFix, haversineM: haversineM,
     needsPhoto: needsPhoto, materialsValid: materialsValid, doneGate: doneGate,
-    pinHashMatches: pinHashMatches, photoTarget: photoTarget, nextQuality: nextQuality,
+    pinHashMatches: pinHashMatches, failCode: failCode, photoTarget: photoTarget, nextQuality: nextQuality,
     sortJobs: sortJobs, queueOrder: queueOrder, onServerResult: onServerResult, flagReason: flagReason
   };
   root.SJ = api;

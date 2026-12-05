@@ -128,3 +128,28 @@ test('onServerResult mapping', () => {
   // unknown failure: keep and flag
   assert.equal(f({ ok: false, result: 'weird' }), 'keep_flag');
 });
+
+// ---- Task 10 ----
+test('doneGate offline pin uses hash', async () => {
+  const crypto = await import('node:crypto');
+  const hash = crypto.createHash('sha256').update('salt1' + '4821').digest('hex');
+  const good = await SJ.pinHashMatches('salt1', '4821', hash);
+  assert.equal(good, true);
+  assert.equal(await SJ.pinHashMatches('salt1', '0000', hash), false);
+  const repair = { type: 'vendo_repair', record: { kind: 'vendo' } };
+  assert.equal(SJ.doneGate(repair, { materials: [], noMaterials: true, pinOk: good }).ok, true);
+  assert.equal(SJ.doneGate(repair, { materials: [], noMaterials: true, pinOk: false }).ok, false);
+});
+
+test('doneGate: repeat Done skips materials; no-photo fallback never for pull-outs', () => {
+  const repair = { type: 'vendo_repair', record: { kind: 'vendo' } };
+  const noRec = { type: 'install', record: null };
+  const pull = { type: 'vendo_pullout', record: { kind: 'vendo' } };
+  assert.equal(SJ.doneGate(repair, { repeat: true }).ok, true);
+  assert.equal(SJ.doneGate(noRec, { repeat: true }).need, 'photo');
+  assert.equal(SJ.doneGate(noRec, { repeat: true, noPhoto: true }).ok, true);
+  assert.equal(SJ.doneGate(noRec, { materials: [{ item: 'clamp', qty: 1 }] }).need, 'photo');
+  assert.equal(SJ.doneGate(noRec, { materials: [{ item: 'clamp', qty: 1 }], noPhoto: true }).ok, true);
+  assert.equal(SJ.doneGate(pull, { materials: [{ item: 'clamp', qty: 1 }], noPhoto: true }).need, 'photo');
+  assert.equal(SJ.doneGate(pull, { repeat: true, noPhoto: true }).need, 'photo');
+});

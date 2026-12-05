@@ -171,6 +171,67 @@
       });
     }
 
+    // ---- Done / Can't fix (Task 10) ----
+    function copy(o) { var r = {}; for (var k in o) r[k] = o[k]; return r; }
+
+    // Queue an event under a given id and field time (so a replay after a lost answer is recognised by the server),
+    // with its photo (held back until the upload returns a path) when there is one.
+    function queueEvent(id, at, payload, blob) {
+      var evp = copy(payload);
+      var evItem = { id: id, kind: 'event', at: at, payload: evp, state: 'waiting', reason: null };
+      if (!blob) return store.put('queue', id, evItem).then(function () { emit(); return evItem; });
+      var photo = { id: uuid(), kind: 'photo', at: at, payload: { job_id: payload.job_id }, state: 'waiting', reason: null };
+      evp.photo_ref = photo.id;
+      return store.put('photos', photo.id, blob)
+        .then(function () { return store.put('queue', photo.id, photo); })
+        .then(function () { return store.put('queue', id, evItem); })
+        .then(function () { emit(); return evItem; });
+    }
+
+    function uploadNow(blob, jobId, session) {
+      return blobToBase64(blob).then(function (b64) {
+        return post({ kind: 'job_photo', session: session, job_id: jobId, data_base64: b64 });
+      }).then(function (r) { return r && r.ok === true && r.path ? { ok: true, path: r.path } : { ok: false }; },
+        function (err) { if (err instanceof NetworkError) return { ok: false }; throw err; });
+    }
+
+    // Send a Done / Can't fix event. Returns {mode:'sent'|'queued'|'flagged', res?, item?}.
+    // R14: the raw PIN (opts.pin) lives only in this call. It is never written to the store and never in a queued
+    // payload. Online: sent at once with p_pin (the server checks it). Offline, or the network fails: queued with
+    // pin_offline=true (the phone already checked the PIN against pin_check) and the SAME client id.
+    function sendEvent(payload, opts) {
+      opts = opts || {};
+      var pin = opts.pin ? String(opts.pin) : null, blob = opts.blob || null;
+      var id = uuid(), at = iso();
+      var clean = copy(payload); delete clean.pin; delete clean.pin_offline;
+      function queue() {
+        var pl = copy(clean); if (pin) pl.pin_offline = true;
+        return queueEvent(id, at, pl, blob).then(function (item) { return { mode: 'queued', item: item }; });
+      }
+      if (!pin || !opts.online) return queue();
+      return store.get('kv', 'session').then(function (session) {
+        if (!session) return queue();
+        var up = blob ? uploadNow(blob, clean.job_id, session) : Promise.resolve({ ok: true, path: null });
+        return up.then(function (u) {
+          if (!u.ok) return queue(); // network, session or refused photo: the queue (flush) sorts it out
+          var item = { id: id, kind: 'event', at: at, payload: copy(clean), state: 'waiting', reason: null };
+          if (u.path) item.payload.photo = u.path;
+          var args = eventArgs(session, item);
+          args.p_pin = pin; args.p_pin_offline = false;
+          return rpc('sj_job_event_v2', args).then(function (res) {
+            var d = SJ.onServerResult(item, res);
+            if (d === 'drop') return rememberSent(item, res).then(function () { emit(); return { mode: 'sent', res: res }; });
+            if (d === 'keep_flag') return flag(item, res).then(function () { emit(); return { mode: 'flagged', res: res, item: item }; });
+            if (d === 'keep_relogin') return markRelogin().then(queue);
+            return queue();
+          }, function (err) {
+            if (err instanceof NetworkError) return queue();
+            throw err;
+          });
+        });
+      });
+    }
+
     function markSeen(jobId, dispatchKey) {
       return store.get('kv', 'person').then(function (person) {
         if (!person) return null;
@@ -199,6 +260,7 @@
 
     function flag(item, res, fallback) {
       item.state = 'flag';
+      item.code = (res && !res.networkError && SJ.failCode(res)) || null; // lets the card say "Photo needed" etc.
       item.reason = SJ.flagReason(res) || fallback || 'The office needs to look at this';
       return store.put('queue', item.id, item);
     }
@@ -213,17 +275,26 @@
     }
 
     // Remember on this phone which steps the server accepted, per dispatch (job id + dispatch key).
-    function rememberSent(item) {
+    // For Done the server's answer (line check, proof) is kept too, so the card can show it in plain words.
+    function rememberSent(item, res) {
       var p = item.payload || {};
       if (item.kind !== 'event' || p.dk === undefined || p.action === 'seen') return Promise.resolve();
       return store.get('kv', 'person').then(function (person) {
         if (!person) return;
-        var key = 'did:' + String(person.name).toLowerCase();
+        var who = String(person.name).toLowerCase();
+        var key = 'did:' + who;
         return store.get('kv', key).then(function (m) {
           m = m || {}; var mk = p.job_id + '|' + p.dk;
           m[mk] = m[mk] || [];
           if (m[mk].indexOf(p.action) < 0) m[mk].push(p.action);
-          return store.put('kv', key, m);
+          return store.put('kv', key, m).then(function () {
+            if (p.action !== 'done' || !res) return;
+            return store.get('kv', 'res:' + who).then(function (r) {
+              r = r || {};
+              r[mk] = { action: 'done', result: res.result || null, line: res.line || null, proof: res.proof || null };
+              return store.put('kv', 'res:' + who, r);
+            });
+          });
         });
       });
     }
@@ -313,7 +384,7 @@
               if (!ok) return null;
               return sendItem(item, session).then(function (res) {
                 var d = SJ.onServerResult(item, res);
-                if (d === 'drop') { summary.sent++; return rememberSent(item).then(function () { return store.del('queue', item.id); }); }
+                if (d === 'drop') { summary.sent++; return rememberSent(item, res).then(function () { return store.del('queue', item.id); }); }
                 if (d === 'keep_flag') { summary.flagged++; return flag(item, res); }
                 if (d === 'keep_relogin') { summary.stopped = 'relogin'; return markRelogin(); }
                 summary.stopped = 'server'; // keep (e.g. not_enabled): stop, try again later
@@ -356,7 +427,7 @@
 
     return {
       rpc: rpc, login: login, logout: logout, loadDay: loadDay, enqueue: enqueue, enqueuePhotoEvent: enqueuePhotoEvent,
-      resubmit: resubmit, remove: remove, markSeen: markSeen, flush: flush, ackBanner: ackBanner, counts: counts,
+      resubmit: resubmit, remove: remove, sendEvent: sendEvent, markSeen: markSeen, flush: flush, ackBanner: ackBanner, counts: counts,
       onChange: function (f) { listeners.push(f); }, store: store
     };
   }

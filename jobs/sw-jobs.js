@@ -1,9 +1,9 @@
 /* Spawn Jobs service worker. Scope is jobs/ only (registered with scope './'), so it cannot control the other apps
    hosted on this origin. Gateway calls are never cached. Only 'spawn-jobs-*' caches are ever touched. */
-const CACHE = 'spawn-jobs-v0.1';
+const CACHE = 'spawn-jobs-v0.2';
 const FILES = [
   './', 'index.html', 'jobs-manifest.json', 'spawn-jobs-192.png', 'spawn-jobs-512.png',
-  'css/sj.css', 'js/sj-core.js', 'js/sj-store.js', 'js/sj-api.js'
+  'css/sj.css', 'js/sj-core.js', 'js/sj-store.js', 'js/sj-api.js', 'js/sj-done.js'
 ];
 
 self.addEventListener('install', (e) => {

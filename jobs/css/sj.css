@@ -9,7 +9,7 @@
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.45 var(--body);font-variant-numeric:tabular-nums;overflow-x:hidden}
-button,input{font:inherit;color:inherit}
+button,input,textarea{font:inherit;color:inherit}
 a{color:var(--blue)}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .nums{font-variant-numeric:tabular-nums}
@@ -114,6 +114,57 @@ dl.defs dd{margin:0;overflow-wrap:anywhere}
 .pad button.fn{font:600 17px/1.1 var(--body);color:var(--muted);background:transparent;box-shadow:none}
 .pad button:active{background:#dbe6f5}
 .err{color:var(--red);font-weight:700;min-height:26px;margin:8px 0}
+
+
+/* bar: quiet secondary link (Can't fix) */
+.bar .alt{max-width:560px;margin:2px auto -6px;text-align:center}
+.link{background:none;border:0;color:var(--muted);text-decoration:underline;font-size:17px;min-height:48px;padding:0 16px;cursor:pointer}
+.btn.danger{background:var(--red);border-color:var(--red)}
+.btn.danger:disabled{background:#dfe5ec;border-color:#dfe5ec}
+
+/* result line on the card */
+.result{display:flex;align-items:center;gap:8px;margin:0 0 4px;padding:10px 12px;border-radius:10px;background:var(--paper);font-weight:700;font-size:17px;border-left:6px solid var(--edge)}
+.result.ok{border-left-color:var(--green)}
+.result.warn{border-left-color:var(--amber)}
+.result.bad{border-left-color:var(--red);color:var(--red)}
+
+/* Done sheet: bottom sheet in the ticket style */
+body.sheet-open{overflow:hidden}
+.scrim{position:fixed;inset:0;z-index:20;background:rgba(20,38,63,.55)}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-width:560px;margin:0 auto;max-height:92vh;display:flex;flex-direction:column;background:var(--slip);border-radius:18px 18px 0 0;padding:8px var(--gutter) 0;box-shadow:0 -2px 0 var(--edge)}
+.sheet .grab{width:44px;height:5px;border-radius:3px;background:var(--edge);margin:4px auto 8px}
+.s-hd{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.s-title{font:700 24px/1.1 var(--voice);overflow-wrap:anywhere}
+.s-x{background:none;border:0;color:var(--muted);text-decoration:underline;min-height:48px;padding:0 4px;font-size:17px;cursor:pointer}
+.srail{display:flex;list-style:none;counter-reset:s;margin:6px 0 4px;padding:0}
+.srail li{flex:1;counter-increment:s;text-align:center;font-size:15px;color:var(--muted);position:relative;padding-top:34px;min-width:0}
+.srail li::before{content:counter(s);position:absolute;top:0;left:50%;width:28px;height:28px;margin-left:-14px;border-radius:50%;background:var(--slip);border:3px solid var(--edge);font:700 15px/22px var(--voice);color:var(--muted);z-index:1}
+.srail li::after{content:"";position:absolute;top:12px;left:-50%;width:100%;height:4px;background:var(--edge)}
+.srail li:first-child::after{display:none}
+.srail li.done,.srail li.now{color:var(--ink)}
+.srail li.done::before{background:var(--green);border-color:var(--green);color:#fff}
+.srail li.done::after,.srail li.now::after{background:var(--green)}
+.srail li.now{font-weight:700}
+.srail li.now::before{background:var(--blue);border-color:var(--blue);color:#fff}
+.s-note{margin:4px 0 0;color:var(--muted);font-size:15px}
+.s-body{overflow-y:auto;padding:4px 2px 12px;flex:1}
+.s-q{font:700 26px/1.1 var(--voice);margin:10px 0 8px}
+.s-p{margin:0 0 10px;color:var(--muted);font-size:16px}
+.s-foot{display:flex;gap:10px;padding:10px 0 calc(12px + env(safe-area-inset-bottom));border-top:2px dashed var(--edge)}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:64px;border-bottom:1px solid var(--paper)}
+.opt.col{flex-direction:column;align-items:stretch;gap:6px;padding:8px 0}
+.o-name{font-size:19px;font-weight:600}
+.stp{display:flex;align-items:center;gap:6px}
+.stp button{width:56px;height:56px;border-radius:12px;border:2px solid var(--blue);background:var(--slip);color:var(--blue);font:700 28px/1 var(--voice);cursor:pointer}
+.stp button:active{background:#dbe6f5}
+.stp output{min-width:44px;text-align:center;font:700 28px/1 var(--voice)}
+.fib{display:flex;align-items:center;gap:8px}
+.fib .field{width:110px;text-align:right}
+.field.ta{font-size:19px;min-height:120px;resize:vertical}
+.shot{display:block;width:100%;max-height:34vh;object-fit:cover;border-radius:12px;margin:4px 0 8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);opacity:0}
+.sheet .btn.block{margin-top:6px}
+.sheet .pad button{min-height:64px}
 
 @media (prefers-reduced-motion:reduce){
   *{transition:none!important;animation:none!important}
