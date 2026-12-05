@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#025AC6">
+<title>Spawn Jobs</title>
+<link rel="manifest" href="jobs-manifest.json">
+<link rel="icon" href="spawn-jobs-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#eef2f7;color:#14202e}
+header{background:#025AC6;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header b{font-size:19px}
+header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px}
+main{padding:12px;max-width:560px;margin:0 auto}
+.bar{background:#fff;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.bar .off{color:#b45309;font-weight:700}
+.card{background:#fff;border-radius:12px;padding:14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card.job{cursor:pointer}
+.banner{background:#fff7d6;border:1px solid #f0d36b}
+.banner.read{opacity:.6}
+.chip{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;margin-right:6px;background:#e3e8ef;color:#334}
+.chip.urgent{background:#d92d20;color:#fff}
+.chip.wait{background:#fde68a;color:#7a4a00}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:16px;font-size:19px;font-weight:700;margin-top:10px;background:#025AC6;color:#fff}
+.btn.alt{background:#e3e8ef;color:#14202e}
+.btn.green{background:#16794c}
+.btn:disabled{opacity:.45}
+h2{margin:6px 2px 8px;font-size:18px}
+.k{color:#5b6877;font-size:14px}
+.row{margin:6px 0}
+input[type=text]{width:100%;font-size:20px;padding:14px;border:2px solid #b9c4d2;border-radius:10px}
+.pin{letter-spacing:10px;text-align:center;font-size:28px;padding:12px;margin:10px 0;background:#fff;border-radius:10px;min-height:56px}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pad button{font-size:26px;padding:16px 0;border:0;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.err{color:#b42318;font-weight:700;margin:8px 0;min-height:22px}
+.flag{border-left:5px solid #d92d20}
+a{color:#025AC6}
+</style>
+</head>
+<body>
+<header><b>Spawn Jobs</b><span id="who"></span></header>
+<main id="app"></main>
+
+<script src="js/sj-core.js"></script>
+<script src="js/sj-store.js"></script>
+<script src="js/sj-api.js"></script>
+<script>
+(function () {
+  'use strict';
+  var app = document.getElementById('app');
+  var whoEl = document.getElementById('who');
+  var A = null;           // SJApi instance
+  var day = null;         // last loaded day answer
+  var view = 'login';     // login | day | job | attention
+  var openJob = null;     // job id
+  var pin = '';
+  var loginName = '';
+  var msg = '';
+  var counts = { waiting: 0, flagged: [] };
+  var pendingByJob = {};  // job id -> waiting action labels
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function hhmm(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d) ? '' : ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  var LABEL = { seen: 'Seen', onway: 'On the way', arrived: 'Arrived', done: 'Done', cantfix: "Can't fix" };
+  var LOGIN_ERR = {
+    bad_login: 'Wrong name or PIN.', not_enrolled: 'Your PIN is not set up yet. Ask the office.',
+    not_enabled: 'Spawn Jobs is not turned on for you yet.', locked: 'Too many tries. Wait 10 minutes.',
+    pending_other: "Another person's updates are still waiting to send on this phone. Ask the office."
+  };
+
+  function refreshCounts() {
+    return A.counts().then(function (c) {
+      counts = c;
+      return A.store.all('queue');
+    }).then(function (q) {
+      pendingByJob = {};
+      q.forEach(function (it) {
+        if (it.state === 'waiting' && it.kind === 'event' && it.payload.action !== 'seen') {
+          (pendingByJob[it.payload.job_id] = pendingByJob[it.payload.job_id] || []).push(LABEL[it.payload.action] || it.payload.action);
+        }
+      });
+    });
+  }
+
+  function syncBar() {
+    var wait = counts.waiting;
+    var t = day && day.last_sync ? hhmm(day.last_sync) : '--:--';
+    var left = day && day.offline ? '<span class="off">Offline</span> - saved ' + t : 'Synced ' + t;
+    return '<div class="bar"><span>' + left + '</span><span>' +
+      (wait ? wait + ' waiting to send' : 'All sent') + '</span></div>' +
+      (counts.flagged.length ? '<button class="btn alt" data-act="attention" style="margin:0 0 10px">' +
+        counts.flagged.length + ' need attention</button>' : '');
+  }
+
+  function render() {
+    whoEl.innerHTML = view !== 'login' && day && day.person ? esc(day.person.name) + ' <button data-act="logout">Log out</button>' : '';
+    if (view === 'login') return renderLogin();
+    refreshCounts().then(function () {
+      if (view === 'day') renderDay();
+      else if (view === 'job') renderJob();
+      else if (view === 'attention') renderAttention();
+    });
+  }
+
+  function renderLogin() {
+    app.innerHTML = '<div class="card"><h2>Log in</h2>' +
+      '<input type="text" id="nm" placeholder="Your name" autocomplete="off" autocapitalize="words" value="' + esc(loginName) + '">' +
+      '<div class="pin" id="pinv">' + esc(pin.replace(/./g, '\u2022')) + '</div>' +
+      '<div class="pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-pad="' + n + '">' + n + '</button>'; }).join('') +
+      '<button data-pad="x">Clear</button><button data-pad="0">0</button><button data-pad="b">&larr;</button></div>' +
+      '<div class="err" id="err">' + esc(msg) + '</div>' +
+      '<button class="btn" data-act="login">Log in</button></div>';
+  }
+
+  function renderDay() {
+    var h = syncBar();
+    if (day && day.partner_today) h += '<div class="card"><span class="k">Partner today</span><br><b>' + esc(day.partner_today) + '</b></div>';
+    ((day && day.banners) || []).forEach(function (b) {
+      h += '<div class="card banner' + (b.read ? ' read' : '') + '"><b>' + esc(b.text) + '</b>' +
+        '<div class="k">' + esc(b.by || 'Office') + '</div>' +
+        (b.read ? '' : '<button class="btn alt" data-ack="' + esc(b.id) + '">Got it</button>') + '</div>';
+    });
+    var jobs = SJ.sortJobs((day && day.jobs) || []);
+    h += '<h2>My jobs (' + jobs.length + ')</h2>';
+    if (!jobs.length) h += '<div class="card k">No jobs for you right now.</div>';
+    jobs.forEach(function (j) {
+      var rec = j.record || {};
+      var title = rec.name || j.customer || 'Job';
+      h += '<div class="card job" data-job="' + esc(j.id) + '">' +
+        (j.priority === 'urgent' ? '<span class="chip urgent">URGENT</span>' : '') +
+        '<span class="chip">' + esc((j.type || '').replace(/_/g, ' ')) + '</span>' +
+        '<span class="chip">' + esc(j.status) + '</span>' +
+        (pendingByJob[j.id] ? '<span class="chip wait">' + esc(pendingByJob[j.id].join(', ')) + ' (waiting)</span>' : '') +
+        '<div class="row"><b>' + esc(title) + '</b></div>' +
+        '<div class="k">' + esc(j.issue || '') + '</div>' +
+        '<div class="k">' + esc(j.area || rec.area || '') + (typeof j.down_hours === 'number' ? ' - down ' + j.down_hours + ' h' : '') + '</div></div>';
+    });
+    app.innerHTML = h;
+  }
+
+  function findJob(id) {
+    var js = (day && day.jobs) || [];
+    for (var i = 0; i < js.length; i++) if (js[i].id === id) return js[i];
+    return null;
+  }
+
+  function renderJob() {
+    var j = findJob(openJob);
+    if (!j) { view = 'day'; return renderDay(); }
+    var rec = j.record || null;
+    var h = '<button class="btn alt" data-act="back" style="margin:0 0 10px">&larr; My jobs</button>' + syncBar() + '<div class="card">' +
+      (j.priority === 'urgent' ? '<span class="chip urgent">URGENT</span>' : '') +
+      '<span class="chip">' + esc((j.type || '').replace(/_/g, ' ')) + '</span><span class="chip">' + esc(j.status) + '</span>' +
+      (pendingByJob[j.id] ? '<span class="chip wait">' + esc(pendingByJob[j.id].join(', ')) + ' (waiting)</span>' : '');
+    function row(k, v) { return v ? '<div class="row"><span class="k">' + k + '</span><br>' + v + '</div>' : ''; }
+    h += row('Issue', esc(j.issue));
+    h += row('Customer', esc(j.customer));
+    h += row('Phone', j.contact ? '<a href="tel:' + esc(j.contact) + '">' + esc(j.contact) + '</a>' : '');
+    h += row('Address', esc(j.address));
+    h += row('Area', esc(j.area));
+    h += row('Office notes', esc(j.notes));
+    h += row('Your note', esc(j.lineman_note));
+    h += row('Crew', esc((j.crew || []).join(', ')));
+    h += j.needs_key ? row('Key', 'This job needs a key') : '';
+    if (rec) {
+      h += row(rec.kind === 'vendo' ? 'Vendo' : 'Subscriber', esc(rec.name) + (rec.online === true ? ' - online' : rec.online === false ? ' - OFFLINE' : ''));
+      h += row('Record address', esc(rec.address));
+      h += row('Record phone', rec.contact ? '<a href="tel:' + esc(rec.contact) + '">' + esc(rec.contact) + '</a>' : '');
+    }
+    h += '</div>';
+    if (rec && typeof rec.lat === 'number' && typeof rec.lng === 'number') {
+      h += '<a class="btn green" style="text-align:center;text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=' +
+        rec.lat + ',' + rec.lng + '">Navigate</a>';
+    }
+    h += '<button class="btn" data-evt="onway">On the way</button>' +
+      '<button class="btn" data-evt="arrived">Arrived</button>' +
+      '<button class="btn alt" disabled>Done (next update)</button>' +
+      '<button class="btn alt" disabled>' + "Can't fix (next update)" + '</button>';
+    app.innerHTML = h;
+  }
+
+  function renderAttention() {
+    var h = '<button class="btn alt" data-act="back" style="margin:0 0 10px">&larr; My jobs</button><h2>Needs attention</h2>';
+    if (!counts.flagged.length) h += '<div class="card k">Nothing needs attention.</div>';
+    counts.flagged.forEach(function (it) {
+      var p = it.payload || {};
+      var j = findJob(p.job_id);
+      h += '<div class="card flag"><b>' + esc(LABEL[p.action] || it.kind) + '</b> - ' + esc(j && j.record && j.record.name || (j && j.customer) || 'job') +
+        '<div class="k">' + esc(hhmm(it.at)) + '</div><div class="row">' + esc(it.reason || '') + '</div>' +
+        (it.kind === 'event' ? '<button class="btn alt" data-retry="' + esc(it.id) + '">Send again</button>' : '') + '</div>';
+    });
+    app.innerHTML = h;
+  }
+
+  function loadAndShow() {
+    return A.loadDay().then(function (d) {
+      if (d && d.ok === false) {
+        if (d.error === 'bad_session' || d.error === 'session_revoked') { view = 'login'; msg = 'Please log in again. Your updates are kept.'; return; }
+        if (d.error === 'not_enabled') { view = 'login'; msg = LOGIN_ERR.not_enabled; return; }
+        day = day || null; msg = 'Could not load jobs.'; view = day ? view : 'login'; return;
+      }
+      day = d; if (view === 'login') view = 'day';
+    }).then(render);
+  }
+
+  function withFix(cb) { // best-effort GPS, never blocks the action for long
+    if (!navigator.geolocation) return cb(null);
+    var done = false;
+    var t = setTimeout(function () { if (!done) { done = true; cb(null); } }, 4000);
+    navigator.geolocation.getCurrentPosition(function (p) {
+      if (done) return; done = true; clearTimeout(t);
+      cb({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy });
+    }, function () { if (!done) { done = true; clearTimeout(t); cb(null); } }, { enableHighAccuracy: true, timeout: 3500, maximumAge: 10000 });
+  }
+
+  function flushSoon() { return A.flush().then(refreshAfterFlush, function () {}); }
+  function refreshAfterFlush(s) {
+    if (s && s.stopped === 'relogin') { view = 'login'; msg = 'Please log in again. Your updates are kept.'; }
+    else if (s && s.sent && view !== 'login') return A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; });
+  }
+
+  app.addEventListener('input', function (e) { if (e.target.id === 'nm') loginName = e.target.value; });
+  app.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-pad],[data-act],[data-job],[data-ack],[data-evt],[data-retry]');
+    if (!t || t.disabled) return;
+    if (t.dataset.pad) {
+      var p = t.dataset.pad;
+      if (p === 'x') pin = ''; else if (p === 'b') pin = pin.slice(0, -1); else if (pin.length < 8) pin += p;
+      document.getElementById('pinv').textContent = pin.replace(/./g, '\u2022');
+      return;
+    }
+    if (t.dataset.job) { openJob = t.dataset.job; view = 'job'; A.markSeen(openJob).then(flushSoon); return render(); }
+    if (t.dataset.ack) {
+      return A.ackBanner(t.dataset.ack).then(function (r) { if (r && r.ok) return A.loadDay().then(function (d) { if (d && d.ok !== false) day = d; }); })
+        .catch(function () {}).then(render);
+    }
+    if (t.dataset.evt) {
+      t.disabled = true;
+      return withFix(function (fix) {
+        var pl = { job_id: openJob, action: t.dataset.evt };
+        if (fix) { pl.lat = fix.lat; pl.lng = fix.lng; pl.accuracy = fix.accuracy; }
+        A.enqueue('event', pl).then(flushSoon).then(render);
+      });
+    }
+    if (t.dataset.retry) { return A.resubmit(t.dataset.retry, {}).then(flushSoon).then(render); }
+    var act = t.dataset.act;
+    if (act === 'back') { view = 'day'; return render(); }
+    if (act === 'attention') { view = 'attention'; return render(); }
+    if (act === 'logout') {
+      return A.logout().then(function (r) {
+        if (r.ok) { day = null; view = 'login'; msg = ''; pin = ''; } else { alert('Updates are still waiting to send. Connect to the internet first.'); }
+        render();
+      });
+    }
+    if (act === 'login') {
+      var name = (document.getElementById('nm').value || '').trim();
+      if (!name || pin.length < 4) { msg = 'Type your name and PIN.'; return render(); }
+      t.disabled = true; msg = '';
+      return A.login(name, pin).then(function (r) {
+        pin = '';
+        if (!r.ok) { msg = LOGIN_ERR[r.error] || 'Could not log in.'; return render(); }
+        view = 'day'; return loadAndShow().then(flushSoon);
+      }, function () { msg = 'No signal. Log in needs internet.'; pin = ''; render(); });
+    }
+  });
+
+  function start() {
+    SJApi.boot().then(function (a) {
+      A = a;
+      A.onChange(function () { if (view !== 'login') refreshCounts().then(function () { if (view === 'day') renderDay(); }); });
+      return A.store.get('kv', 'session').then(function (s) {
+        if (!s) return render();
+        view = 'day';
+        return A.store.get('kv', 'needs_login').then(function (nl) {
+          if (nl) { view = 'login'; msg = 'Please log in again. Your updates are kept.'; }
+          return loadAndShow().then(flushSoon).then(render);
+        });
+      });
+    }).catch(function (e) { app.innerHTML = '<div class="card err">Could not start: ' + esc(e && e.message) + '</div>'; });
+    window.addEventListener('online', function () { if (A) flushSoon().then(render); });
+    setInterval(function () { if (A && view !== 'login') flushSoon().then(function () { if (view === 'day') render(); }); }, 60000);
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw-jobs.js', { scope: './' }).catch(function () {});
+  }
+  start();
+})();
+</script>
+</body>
+</html>
