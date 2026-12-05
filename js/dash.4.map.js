@@ -992,6 +992,21 @@ function gUpdateBackBtn(id) {
   }
 }
 
+// 2026-12-06 Spawn Jobs tab switch (switch sj_cc_tab). One tiny RPC (sj_cc_config_v1) answers {cc_tab, v3}; the fetch shim in dash.0.core.js
+// sends it through the admin gateway. Anything but cc_tab 'on' (error, timeout, junk) keeps the old page.
+window.sjFrameSrc=function(cfg){return (cfg&&typeof cfg==='object'&&cfg.cc_tab==='on')?'jobs/office.html':'spawn-jobs.html';};
+var _sjCfg=null,_sjCfgAt=0;
+function sjResolveFrame(){
+  if(_sjCfg && Date.now()-_sjCfgAt<300000) return Promise.resolve(window.sjFrameSrc(_sjCfg));
+  var ctl=new AbortController(),tm=setTimeout(function(){ctl.abort();},3000);
+  return fetch(`${SB_URL}/rest/v1/rpc/sj_cc_config_v1`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctl.signal})
+    .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
+    .then(function(j){ _sjCfg=(j&&typeof j==='object')?j:{}; _sjCfgAt=Date.now(); return window.sjFrameSrc(_sjCfg); })
+    .catch(function(){ return window.sjFrameSrc(null); })
+    .finally(function(){ clearTimeout(tm); });
+}
+function sjSetOpenLink(src){ var a=document.getElementById('spawnjobs-open'); if(a) a.setAttribute('href',src); }
+
 function showP(id, btn) {
   // Hide all fixed overlays when switching panels
   var _ph=document.getElementById('panel-harvest'); var _leavingHarvest = !!(_ph && _ph.classList.contains('active'));
@@ -1047,7 +1062,7 @@ function showP(id, btn) {
   if(id==="spawnjobs"){
     var frm=document.getElementById('spawnjobs-frame');
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
-      frm.src='spawn-jobs.html';
+      sjResolveFrame().then(function(src){ frm.src=src; sjSetOpenLink(src); });
     }
   }
   if(id==="spawncloud"){

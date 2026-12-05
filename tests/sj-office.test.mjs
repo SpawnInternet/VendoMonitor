@@ -104,3 +104,27 @@ test('makeGuard frees the key when the call fails', async () => {
   await assert.rejects(g.run('k', () => Promise.reject(new Error('boom'))));
   assert.equal(g.busy('k'), false);
 });
+
+// ---------- Task 13: live map helpers ----------
+const M = createRequire(import.meta.url)('../jobs/js/sj-office-map.js');
+test('staleness: >10 min marks stale', () => {
+  const now = new Date('2026-12-07T10:00:00Z');
+  const ago = (m) => new Date(now.getTime() - m * 60000).toISOString();
+  assert.deepEqual(M.staleness(ago(9), now), { ageMin: 9, stale: false });
+  assert.deepEqual(M.staleness(ago(10), now), { ageMin: 10, stale: false });
+  assert.deepEqual(M.staleness(ago(11), now), { ageMin: 11, stale: true });
+  assert.deepEqual(M.staleness(null, now), { ageMin: null, stale: true });
+  assert.deepEqual(M.staleness(undefined, now), { ageMin: null, stale: true });
+});
+test('markerLabel formats name, age and signal', () => {
+  const now = new Date('2026-12-07T10:00:00Z');
+  const ago = (m) => new Date(now.getTime() - m * 60000).toISOString();
+  assert.equal(M.markerLabel({ name: 'Jun', last_point: { at: ago(38) } }, now).startsWith('Jun · 38 min ago'), true);
+  // 38 min is stale: 09:22 UTC = 17:22 Manila
+  assert.equal(M.markerLabel({ name: 'Jun', last_point: { at: ago(38) } }, now), 'Jun · 38 min ago · no signal since 17:22');
+  assert.equal(M.markerLabel({ name: 'Rex', last_point: { at: ago(4) } }, now), 'Rex · 4 min ago');
+});
+test('sjFrameSrc: only cc_tab \'on\' chooses the new page', () => {
+  for (const cfg of [null, undefined, {}, { cc_tab: 'off' }, { cc_tab: 'ON' }, 'on', 5]) assert.equal(M.sjFrameSrc(cfg), 'spawn-jobs.html');
+  assert.equal(M.sjFrameSrc({ cc_tab: 'on' }), 'jobs/office.html');
+});

@@ -194,6 +194,7 @@
       S.board = res;
       if (!S.pairsDirty) S.pairs = pairsFromPeople(res.people);
       render();
+      if (root.SJOfficeMap && root.SJOfficeMap.update) { try { root.SJOfficeMap.update(res, new Date()); } catch (e) { /* the map must never break the board */ } }
       return loadPeople();
     }).catch(function (e) { if (e.message !== 'login') showBoardError('Could not reach the server — will retry'); });
   }
