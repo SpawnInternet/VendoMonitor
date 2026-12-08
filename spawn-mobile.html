@@ -1239,9 +1239,10 @@ function mobNetBars(d){
 function mobHero(ov){
   var N=function(v){ return Number(v)||0; };
   var harv=N(ov.harvest_month), sub=N(ov.sub_month);
-  var exp=N(ov.exp_daily_month)+N(ov.exp_admin_month);
-  // Net = Harvest + Subscriber Collection − Daily Expense − Admin Expense
-  var net=harv+sub-exp;
+  var bm=ov.books_month||null;
+  var exp=bm?N(bm.expense):N(ov.exp_daily_month)+N(ov.exp_admin_month);
+  // Net Income from SPAWN Finance → Books (income − expense); old formula only if Books is missing
+  var net=bm?N(bm.net):harv+sub-exp;
   var el=document.getElementById('hl-net');
   if(el){ el.textContent=peso(net); el.style.color=(net<0?'#FFB4C0':'#fff'); }
   function put(id,val,col,tap){
@@ -1373,9 +1374,10 @@ function mobKpis(ov){
   var m=mobCurMonth();
   var mShort=m.replace(/ \d{4}$/,'');
   var harv=N(ov.harvest_month), sub=N(ov.sub_month);
-  var expD=N(ov.exp_daily_month), expA=N(ov.exp_admin_month), expT=expD+expA;
-  // Net = Harvest + Subscriber Collection − Daily Expense − Admin Expense
-  var net=harv+sub-expT;
+  var bm=ov.books_month||null;
+  var expD=bm?N(bm.exp_daily):N(ov.exp_daily_month), expA=bm?N(bm.exp_admin):N(ov.exp_admin_month), expT=expD+expA;
+  // Net Income from SPAWN Finance → Books (income − expense); old formula only if Books is missing
+  var net=bm?N(bm.net):harv+sub-expT;
 
   function k(label,value,color,sub2,tap,wide){
     return '<div class="kpi'+(wide?' wide':'')+(tap?' tap':'')+'" style="border-left-color:'+color+'"'
@@ -1425,11 +1427,13 @@ function mobMonthLabels(){
 }
 function mobLastMonth(ov){
   var el=document.getElementById('mob-lastmonth'); if(!el) return;
-  var expTot=Number(ov.prev_exp_daily||0)+Number(ov.prev_exp_admin||0);
+  var bp=ov.books_prev||null;
+  var expTot=bp?Number(bp.expense||0):Number(ov.prev_exp_daily||0)+Number(ov.prev_exp_admin||0);
+  var expDaily=bp?bp.exp_daily:ov.prev_exp_daily, expAdmin=bp?bp.exp_admin:ov.prev_exp_admin;
   var subInc=Number(ov.prev_sub||0);
   MOB_BRK_YM=ov.prev_ym||null;
-  // Net = Harvest + Subscriber Collection \u2212 Daily Expense \u2212 Admin Expense
-  var net=Number(ov.prev_harvest||0)+subInc-expTot;
+  // Net Income from SPAWN Finance \u2192 Books (income \u2212 expense); falls back to the old formula if Books is missing
+  var net=bp?Number(bp.net||0):Number(ov.prev_harvest||0)+subInc-expTot;
   function cell(label,value,color,sub,wide,tap){
     return '<div style="background:#f7f9fc;border-radius:10px;border-bottom:3px solid '+color+';padding:10px 11px;'+(wide?'grid-column:1/-1;':'')+(tap?'cursor:pointer;':'')+'"'
       +(tap?' onclick="mobBreak(\''+tap+'\')"':'')+'>'
@@ -1449,8 +1453,8 @@ function mobLastMonth(ov){
     +cell('Subscriber Income',peso(subInc),'#FFB725',null,false,'subscriber')
     +cell('Spawn Cloud',peso(ov.prev_cloud),'#311A8E')
     +cell('Suspicious Txns',Number(ov.prev_sus_cnt||0).toLocaleString(),'#DF1A35',peso(ov.prev_sus_amt))
-    +cell('Expense',peso(expTot),'#C01176','Daily '+mobShort(ov.prev_exp_daily)+' \u00B7 Admin '+(Number(ov.prev_exp_admin||0)?mobShort(ov.prev_exp_admin):'\u2014'),false,'expense')
-    +cell('Net Income',peso(net),(net<0?'#DF1A35':'#0F6E56'),'Harvest '+mobShort(ov.prev_harvest)+' + subscriber '+mobShort(subInc)+' \u2212 expense '+mobShort(expTot),true,'net')
+    +cell('Expense',peso(expTot),'#C01176','Daily '+mobShort(expDaily)+' \u00B7 Admin '+(Number(expAdmin||0)?mobShort(expAdmin):'\u2014'),false,'expense')
+    +cell('Net Income',peso(net),(net<0?'#DF1A35':'#0F6E56'),bp?('Books: income '+mobShort(bp.income)+' \u2212 expense '+mobShort(bp.expense)+(bp.closed?' \u00B7 closed':'')):('Harvest '+mobShort(ov.prev_harvest)+' + subscriber '+mobShort(subInc)+' \u2212 expense '+mobShort(expTot)),true,'net')
     +'</div></div>';
 }
 var MOB_CP=[], MOB_CP_MONTH=null;

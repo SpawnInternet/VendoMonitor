@@ -181,23 +181,28 @@ const _fmtTime = (t)=>{ try{ return (typeof fmtTime==='function')? fmtTime(t) : 
 // Net = Harvested Spawn + Subscriber Collections - Daily Expense - Admin Expense.
 // Telegram Sales and Spawn Cloud are sales figures for money not yet harvested,
 // so they are shown as cards but MUST NOT be added to net (would double-count).
+// Since 2026-12-08 the Net Income figure comes from SPAWN Finance → Books (books_month / books_prev):
+// Income = cash handed in + subscriber payments + other; Expense = Daily + Admin expense books. One number everywhere.
 function _expTotal(ov){
+  const b = ov.books_month; if (b) return Number(b.expense||0);
   return Number(ov.exp_daily_month||0) + Number(ov.exp_admin_month||0);
 }
 function _netTotal(ov){
+  const b = ov.books_month; if (b) return Number(b.net||0);
   return Number(ov.harvest_month||0) + Number(ov.sub_month||0) - _expTotal(ov);
 }
 function _netCardHtml(ov, mlbl){
   const net = _netTotal(ov);
   const pos = net >= 0;
   const col = pos ? BRAND.teal : BRAND.red;
+  const b = ov.books_month;
+  const sub = b ? `Books: income ${_php(b.income)} &minus; expense ${_php(b.expense)}`
+                : `Harvest + Subscribers &minus; expense: ${_php(ov.harvest_month)} + ${_php(ov.sub_month)} &minus; ${_php(_expTotal(ov))}`;
   return `
-    <div class="stat" style="border-bottom-color:${col};border-width:0 0 3px 0;background:linear-gradient(135deg,rgba(2,136,103,.05),rgba(2,90,198,.05))" title="Harvest + Subscriber - Daily - Admin. Telegram and Cloud are not included: that money is not harvested yet.">
+    <div class="stat" style="border-bottom-color:${col};border-width:0 0 3px 0;background:linear-gradient(135deg,rgba(2,136,103,.05),rgba(2,90,198,.05))" title="${b?'From SPAWN Finance Books. Income = cash handed in + subscriber payments + other. Expense = Daily + Admin expense books.':'Harvest + Subscriber - Daily - Admin.'}">
       <div class="sl" style="font-weight:800">Net Income &middot; ${mlbl}</div>
       <div class="sv" style="color:${col}">${_php(net)}</div>
-      <div style="font-size:9px;color:var(--mu);margin-top:1px;font-weight:600">
-        Harvest + Subscribers &minus; expense: ${_php(ov.harvest_month)} + ${_php(ov.sub_month)} &minus; ${_php(_expTotal(ov))}
-      </div>
+      <div style="font-size:9px;color:var(--mu);margin-top:1px;font-weight:600">${sub}</div>
     </div>`;
 }
 
@@ -621,10 +626,11 @@ function _cpShort(v){
 function lastMonthRender(ov){
   const el = document.getElementById('lastmonth-strip');
   if (!el) return;
-  const expTot = Number(ov.prev_exp_daily||0) + Number(ov.prev_exp_admin||0);
-  // Same formula as the current-month Net card: harvest + subscriber - daily - admin.
-  // Telegram and Spawn Cloud are excluded — that money is not harvested yet.
-  const net    = Number(ov.prev_harvest||0) + Number(ov.prev_sub||0) - expTot;
+  const bp = ov.books_prev;
+  const expTot = bp ? Number(bp.expense||0) : Number(ov.prev_exp_daily||0) + Number(ov.prev_exp_admin||0);
+  const expDaily = bp ? bp.exp_daily : ov.prev_exp_daily, expAdmin = bp ? bp.exp_admin : ov.prev_exp_admin;
+  // Net Income comes from SPAWN Finance → Books when available (income − expense, one number everywhere).
+  const net    = bp ? Number(bp.net||0) : Number(ov.prev_harvest||0) + Number(ov.prev_sub||0) - expTot;
   const cell = (label, value, color, sub) =>
       '<div style="background:#f7f9fc;border-radius:8px;border-bottom:3px solid '+color+';padding:8px 10px;">'
     +   '<div style="font-size:9px;color:var(--mu);font-weight:700;text-transform:uppercase;letter-spacing:.3px;line-height:1.3">'+label+'</div>'
@@ -647,9 +653,9 @@ function lastMonthRender(ov){
     +     cell('📶 Subscriber Collections', _php(ov.prev_sub), BRAND.sky)
     +     cell('Suspicious Txns', _fmtNum(ov.prev_sus_cnt), BRAND.red, _php(ov.prev_sus_amt))
     +     cell('Expense', _php(expTot), BRAND.magenta,
-             'Daily '+_cpShort(ov.prev_exp_daily)+' \u00B7 Admin '+(Number(ov.prev_exp_admin||0)?_cpShort(ov.prev_exp_admin):'\u2014'))
+             'Daily '+_cpShort(expDaily)+' \u00B7 Admin '+(Number(expAdmin||0)?_cpShort(expAdmin):'\u2014'))
     +     cell('Net Income', _php(net), net < 0 ? BRAND.red : '#0F6E56',
-             'Harvest + Subscribers \u2212 expense')
+             bp ? 'Books: income '+_cpShort(bp.income)+' \u2212 expense '+_cpShort(bp.expense)+(bp.closed?' \u00B7 closed':'') : 'Harvest + Subscribers \u2212 expense')
     +   '</div>'
     + '</div>';
 }
