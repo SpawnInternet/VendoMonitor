@@ -142,14 +142,19 @@ function fnFigures(ym){
   // NOT add to net (it never left the books). Only genuine other income adds.
   const addBack   = otherBack;
 
-  const totalRev = vendo + subInc + otherInc + addBack;
-  const dailyTot = daily.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0);
-  const adminTot = admin.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0);
+  var totalRev = vendo + subInc + otherInc + addBack;
+  var dailyTot = daily.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0);
+  var adminTot = admin.reduce(function(s,r){ return s + (Number(r.amount)||0); }, 0);
+  var net = totalRev - dailyTot - adminTot - expPaid;
+  // Months covered by SPAWN Finance → Books use the Books figures (owner rule 2026-12-08: net = income − expense, one number everywhere)
+  var bk = fnBy(fnPack.books||[])[ym];
+  if (bk) { totalRev = Number(bk.income)||0; dailyTot = Number(bk.exp_daily)||0; adminTot = Number(bk.exp_admin)||0; net = Number(bk.net)||0; }
 
   return { ym, rev, ret, sub, cash, hv,
-           vendo, subInc, otherInc, loanBack, otherBack, addBack, expPaid, loanOut,
+           vendo: bk ? (Number(bk.piso)||0) : vendo, subInc: bk ? (Number(bk.subs)||0) : subInc, otherInc: bk ? (Number(bk.other_income)||0) : otherInc,
+           loanBack, otherBack: bk ? 0 : otherBack, addBack: bk ? 0 : addBack, expPaid: bk ? 0 : expPaid, loanOut, books: !!bk,
            totalRev, dailyTot, adminTot,
-           net: totalRev - dailyTot - adminTot - expPaid,
+           net: net,
            chgBack: Number(ret.change_returned)||0,
            sukli:   Number(ret.sukli)||0,
            capital: Number(ret.capital)||0,

@@ -23,6 +23,10 @@
     const vendo = Number(rev.vendo_sales)||0, subInc = Number(sub.income)||0, other = (Number(rev.other_income)||0) + (Number(ret.other_income)||0);
     const expPaid = Number(ret.expense_paid)||0;
     const revenue = vendo + subInc + other, expense = daily + admin + expPaid;
+    // Months covered by SPAWN Finance → Books use the Books figures (owner rule 2026-12-08: net = income − expense, one number everywhere)
+    const bk = by(P.books)[ym];
+    if (bk) return { ym, vendo: Number(bk.piso)||0, subInc: Number(bk.subs)||0, other: Number(bk.other_income)||0, daily: Number(bk.exp_daily)||0, admin: Number(bk.exp_admin)||0, expPaid: 0,
+                     revenue: Number(bk.income)||0, expense: Number(bk.expense)||0, net: Number(bk.net)||0, books: true };
     return { ym, vendo, subInc, other, daily, admin, expPaid, revenue, expense, net: revenue - expense };
   }
 
