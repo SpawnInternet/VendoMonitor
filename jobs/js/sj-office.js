@@ -586,21 +586,50 @@
     typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow
   };
 
-  // the map is folded by default; the choice is remembered on this computer
-  function wireMap() {
-    var t = $('sjo-map-toggle'), m = $('sjo-map'); if (!t || !m) return;
-    var open = false; try { open = localStorage.getItem('sjo_map_open') === '1'; } catch (e) { /* private mode */ }
-    function apply() {
-      m.hidden = !open; t.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) { setTimeout(function () { try { window.dispatchEvent(new Event('resize')); if (root.SJOfficeMap && root.SJOfficeMap.update && S.board) root.SJOfficeMap.update(S.board, new Date()); } catch (e) { /* map never breaks the board */ } }, 50); }
+  // The big screen shows one panel (the map or a lane); the others sit in the rail. A click on a day tile or a panel's Show
+  // button moves that panel onto the screen and puts the previous one back where it came from. Panels keep their ids, so
+  // render() keeps writing into them wherever they sit. The choice is remembered on this computer.
+  function wireScreens() {
+    var screen = $('sjo-screen'), rail = $('sjo-rail'); if (!screen || !rail) return;
+    var slots = {};
+    function panelFor(key) { return doc.querySelector('.panel[data-screen="' + key + '"]'); }
+    function afterMove(key) {
+      setTimeout(function () {
+        try { window.dispatchEvent(new Event('resize')); if (root.SJOfficeMap && root.SJOfficeMap.update && S.board) root.SJOfficeMap.update(S.board, new Date()); } catch (e) { /* the map never breaks the board */ }
+      }, 60);
     }
-    t.addEventListener('click', function () { open = !open; try { localStorage.setItem('sjo_map_open', open ? '1' : '0'); } catch (e) { /* ignore */ } apply(); });
-    apply();
+    function show(key) {
+      var next = panelFor(key); if (!next) return;
+      var cur = screen.firstElementChild;
+      if (cur === next) return;
+      if (cur) {
+        var back = slots[cur.getAttribute('data-screen')];
+        if (back && back.parentNode) back.parentNode.replaceChild(cur, back); else rail.insertBefore(cur, rail.firstChild);
+        cur.classList.remove('on-screen');
+      }
+      var ph = doc.createComment('screen slot');
+      next.parentNode.replaceChild(ph, next); slots[key] = ph;
+      screen.appendChild(next); next.classList.add('on-screen');
+      var tiles = doc.querySelectorAll('.flow a[data-screen]');
+      for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('on', tiles[i].getAttribute('data-screen') === key);
+      try { localStorage.setItem('sjo_screen', key); } catch (e) { /* private mode */ }
+      afterMove(key);
+    }
+    // the map starts on the screen; its rail slot is the top of the rail
+    var mapSlot = doc.createComment('screen slot'); rail.insertBefore(mapSlot, rail.firstChild); slots.map = mapSlot;
+    var first = screen.firstElementChild; if (first) first.classList.add('on-screen');
+    var tiles = doc.querySelectorAll('.flow a[data-screen]');
+    for (var i = 0; i < tiles.length; i++) (function (a) { a.addEventListener('click', function (ev) { ev.preventDefault(); show(a.getAttribute('data-screen')); }); })(tiles[i]);
+    var views = doc.querySelectorAll('.btn.view[data-view]');
+    for (var k = 0; k < views.length; k++) (function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-view')); }); })(views[k]);
+    var start = 'map'; try { start = localStorage.getItem('sjo_screen') || 'map'; } catch (e) { /* ignore */ }
+    if (start !== 'map' && panelFor(start) && !panelFor(start).hidden) show(start);
+    root.SJOfficeUI.showScreen = show;
   }
 
   function init() {
     if (!auth) { showLoginPanel(); return; }
-    setupBanner(); wireDialogs(); wireMap();
+    setupBanner(); wireDialogs(); wireScreens();
     var dc = $('sjo-detail-close'); if (dc) dc.addEventListener('click', function () { $('sjo-detail').close(); });
     $('sjo-day').addEventListener('change', function () { $('sjo-b-day').value = ''; S.pairsDirty = false; load(); });
     $('sjo-done-toggle').addEventListener('click', function () { S.doneOpen = !S.doneOpen; render(); });
