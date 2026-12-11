@@ -60,7 +60,16 @@
     bad_type: 'That job type is not known',
     not_found: 'That record was not found',
     not_office_link: 'That link was made by the bot — only links made here can be undone here',
-    duplicate: 'This one already has an open job'
+    duplicate: 'This one already has an open job',
+    // sj-11
+    people_off: 'The People board is switched off (sj_cc_people)',
+    bad_name: 'Name: 2 to 40 letters, digits, spaces, dots or dashes',
+    bad_role: 'That role is not known',
+    already_on_roster: 'That name is already on the roster',
+    inactive_on_roster: 'That name is on the roster but inactive — reactivate it instead',
+    owner_row: 'The owner row cannot be changed here',
+    self: 'You cannot deactivate yourself',
+    office_pin_elsewhere: 'Office people get their PIN from the finance tool, not here'
   };
   function errorText(code, name) {
     if (code === 'not_on_roster') return (name || 'This person') + ' is not on the Spawn Jobs roster';
@@ -239,9 +248,17 @@
     }).catch(function (e) { if (e.message !== 'login') showBoardError('Could not reach the server — will retry'); });
   }
   function loadPeople() {
-    return rpc('sj_office_people_v1', { p_by: OFFICE_BY }).then(function (res) {
-      if (!failed(res)) S.officePeople = res.people || [];
-      renderPeople();
+    // sj-11: js/sj-office-people.js draws the People board itself while switch sj_cc_people is on (one call, v2);
+    // otherwise, or if it is missing, the plain list below.
+    var M = root.SJOfficePeople;
+    var first = M && M.load ? M.load().catch(function () { return { handled: false }; }) : Promise.resolve({ handled: false });
+    return first.then(function (r) {
+      if (r && r.handled) { S.officePeople = r.people || []; return; }
+      if (r && r.people) { S.officePeople = r.people; renderPeople(); return; }
+      return rpc('sj_office_people_v1', { p_by: OFFICE_BY }).then(function (res) {
+        if (!failed(res)) S.officePeople = res.people || [];
+        renderPeople();
+      });
     }).catch(function () { /* board still works */ });
   }
   function showBoardError(msg) { var e = $('sjo-error'); e.textContent = msg; e.hidden = !msg; }
@@ -584,13 +601,16 @@
       ev.preventDefault();
       var d = $('sjo-pin'), owner = $('sjo-pin-owner').value, np = $('sjo-pin-new').value, name = d._name;
       if (!owner || !np) { toast('Enter the owner PIN and the new PIN', true); return; }
-      var body = { p_owner_pin: owner, p_name: name, p_new_pin: np };
+      // sj-11: while the People board is on, v2 (same owner-PIN rule; support / installer may get a PIN too; logged)
+      var v2 = !!(root.SJOfficePeople && root.SJOfficePeople.on && root.SJOfficePeople.on());
+      var body = v2 ? { p_by: OFFICE_BY, p_owner_pin: owner, p_name: name, p_new_pin: np } : { p_owner_pin: owner, p_name: name, p_new_pin: np };
       wipePin(); owner = np = null; // fields cleared as soon as the request is on its way
-      guard.run('pin', function () { return rpc('sj_office_pin_set_v1', body); }).then(function (res) {
+      guard.run('pin', function () { return rpc(v2 ? 'sj_office_pin_set_v2' : 'sj_office_pin_set_v1', body); }).then(function (res) {
         body = null;
         if (!res) return;
         if (failed(res)) { toast(errorText(res.error, name), true); return; }
-        d.close(); toast('PIN saved for ' + name + (res.created ? ' — account created' : ''));
+        d.close(); toast('PIN saved for ' + name + (res.created ? ' — login created' : ''));
+        if (v2) load();
       }).catch(function (e) { body = null; if (e.message !== 'login') toast('Could not reach the server', true); });
     });
   }
@@ -599,7 +619,7 @@
   root.SJOfficeUI = {
     h: h, clear: clear, pill: pill, btn: btn, rpc: rpc, act: act, failed: failed, toast: toast, askReason: askReason,
     ageLabel: ageLabel, manilaTime: manilaTime, errorText: errorText, guard: guard, by: OFFICE_BY, reload: load,
-    typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow
+    typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow, openPin: openPin
   };
 
   // The page is a board of small panels. A click on a day tile or a panel's Show button puts THAT panel on the big screen
