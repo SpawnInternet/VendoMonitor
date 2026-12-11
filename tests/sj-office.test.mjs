@@ -153,3 +153,23 @@ test('sjFrameSrc: whitespace around on is not on', () => {
   assert.equal(M.sjFrameSrc({ cc_tab: ' on' }), 'spawn-jobs.html');
   assert.equal(M.sjFrameSrc({ cc_tab: 'on ' }), 'spawn-jobs.html');
 });
+
+// sj-09 (2026-12-11): field-only job types route like key jobs
+test('fieldOnly: key jobs and the three field types', () => {
+  assert.equal(O.fieldOnly({ needs_key: true }), true);
+  assert.equal(O.fieldOnly({ type: 'harvest_request' }), true);
+  assert.equal(O.fieldOnly({ type: 'coin_exchange' }), true);
+  assert.equal(O.fieldOnly({ type: 'cash_pickup' }), true);
+  assert.equal(O.fieldOnly({ type: 'vendo_repair' }), false);
+  assert.equal(O.fieldOnly(null), false);
+});
+test('pickable hides linemen for field-only types', () => {
+  assert.deepEqual(O.pickable({ type: 'cash_pickup' }, people).map((p) => p.name), ['Ben']);
+  assert.equal(O.pickable({ type: 'vendo_transfer' }, people).length, 3);
+});
+test('typeLabel: chips only for the non-repair types', () => {
+  assert.equal(O.typeLabel('harvest_request'), 'Pa-harvest');
+  assert.equal(O.typeLabel('cash_pickup'), 'Cash pickup');
+  assert.equal(O.typeLabel('vendo_repair'), null);
+  assert.equal(O.typeLabel(undefined), null);
+});

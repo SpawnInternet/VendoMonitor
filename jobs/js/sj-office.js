@@ -9,10 +9,18 @@
   var AUTH_TTL = 24 * 60 * 60 * 1000;
   var OFFICE_BY = 'Steph'; // the command center is Steph's; the server checks she is an active office person
   var TZ = 'Asia/Manila';
+  // sj-09 (Wendell 2026-12-09): these job types go to field personnel only, one person at a time, like key jobs.
+  var FIELD_ONLY_TYPES = ['harvest_request', 'coin_exchange', 'cash_pickup'];
+  var TYPE_LABELS = {
+    harvest_request: 'Pa-harvest', coin_exchange: 'Coin exchange', cash_pickup: 'Cash pickup', vendo_transfer: 'Transfer',
+    relocation: 'Relocation', vendo_pullout: 'Pull-out', vendo_installation: 'Install (taod)', subscriber_installation: 'Install (taod)'
+  };
 
   // ---------- pure helpers ----------
+  function fieldOnly(job) { return !!job && (!!job.needs_key || FIELD_ONLY_TYPES.indexOf(job.type) >= 0); }
+  function typeLabel(t) { return TYPE_LABELS[t] || null; }
   function pickable(job, people) {
-    var key = !!(job && job.needs_key);
+    var key = fieldOnly(job);
     return (people || []).filter(function (p) { return !key || p.role === 'field'; });
   }
   function deliveryTicks(d) {
@@ -45,7 +53,14 @@
     person_not_found: 'This person has no staff record — PIN cannot be set here',
     bad_pin: 'Wrong owner PIN',
     too_many_attempts: 'Too many tries — wait 10 minutes',
-    locked: 'Too many tries — wait 10 minutes'
+    locked: 'Too many tries — wait 10 minutes',
+    // sj-09
+    chats_off: 'The chats lane is switched off (sj_cc_chats)',
+    addjob_off: 'Add job order is switched off (sj_cc_addjob)',
+    bad_type: 'That job type is not known',
+    not_found: 'That record was not found',
+    not_office_link: 'That link was made by the bot — only links made here can be undone here',
+    duplicate: 'This one already has an open job'
   };
   function errorText(code, name) {
     if (code === 'not_on_roster') return (name || 'This person') + ' is not on the Spawn Jobs roster';
@@ -127,7 +142,8 @@
   var helpers = {
     pickable: pickable, deliveryTicks: deliveryTicks, ageLabel: ageLabel, errorText: errorText, rpcError: rpcError, makeGuard: makeGuard, readAuth: readAuth,
     outByPerson: outByPerson, partnerOffers: partnerOffers, buildPairs: buildPairs, pairsFromPeople: pairsFromPeople,
-    lineFlagView: lineFlagView, clockTime: clockTime, noMaterialsText: noMaterialsText
+    lineFlagView: lineFlagView, clockTime: clockTime, noMaterialsText: noMaterialsText,
+    fieldOnly: fieldOnly, typeLabel: typeLabel, FIELD_ONLY_TYPES: FIELD_ONLY_TYPES
   };
   root.SJOffice = helpers;
   if (typeof module !== 'undefined') module.exports = helpers;
@@ -217,6 +233,7 @@
       if (!S.pairsDirty) S.pairs = pairsFromPeople(res.people);
       render();
       if (root.SJOfficeMap && root.SJOfficeMap.update) { try { root.SJOfficeMap.update(res, new Date()); } catch (e) { /* the map must never break the board */ } }
+      if (root.SJOfficeChats && root.SJOfficeChats.load) { try { root.SJOfficeChats.load(); } catch (e) { /* sj-09 lane must never break the board */ } }
       return loadPeople();
     }).catch(function (e) { if (e.message !== 'login') showBoardError('Could not reach the server — will retry'); });
   }
@@ -259,6 +276,8 @@
     var head = [pill(statusWord(j.status), 'st-' + j.status)];
     if (j.priority === 'urgent') head.push(pill('Urgent', 'urgent'));
     if (j.needs_key) head.push(pill('Needs a key', 'key'));
+    var tl = typeLabel(j.type);   // sj-09: chip for the non-repair types (pa-harvest, coin exchange, cash pickup, transfer, relocation, pull-out, install)
+    if (tl) head.push(pill(tl, FIELD_ONLY_TYPES.indexOf(j.type) >= 0 ? 'field' : 'type'));
     head.push(h('span', { class: 'age', text: ageLabel(j.created_at, now) }));
     var rows = [h('div', { class: 'row-head' }, head), h('p', { class: 'issue', text: j.issue || j.type || 'Job' })];
     var meta = [j.area, j.address, j.customer, j.contact, j.group_code && ('Group ' + j.group_code), j.record && j.record.name].filter(Boolean);
@@ -462,6 +481,7 @@
     var ok = pickable(P.job, people), okNames = ok.map(function (p) { return p.name; });
     box.appendChild(h('p', { class: 'issue', text: P.job.issue || P.job.type || 'Job' }));
     if (P.job.needs_key) box.appendChild(h('p', { class: 'meta', text: 'This job needs a key, so only field personnel can take it.' }));
+    else if (fieldOnly(P.job)) box.appendChild(h('p', { class: 'meta', text: 'This kind of job goes to field personnel only — one person, like a key job.' }));
     ['lineman', 'field'].forEach(function (role) {
       var group = people.filter(function (p) { return p.role === role; });
       if (!group.length) return;
@@ -473,7 +493,7 @@
           [p.name + (p.open_jobs ? ' (' + p.open_jobs + ' open)' : ''), !enabled ? h('small', { text: ' needs a key' }) : null]);
       })));
     });
-    var offers = partnerOffers(P.sel, people, ok);
+    var offers = fieldOnly(P.job) ? [] : partnerOffers(P.sel, people, ok);   // one person only for field-only jobs
     if (offers.length) {
       box.appendChild(h('div', { class: 'chips offers' }, offers.map(function (p) {
         return h('button', { type: 'button', class: 'chip offer', onclick: function () { toggle(p.name); }, text: '+ ' + p.name });
@@ -485,7 +505,8 @@
   }
   function toggle(name) {
     var i = S.picker.sel.indexOf(name);
-    if (i >= 0) S.picker.sel.splice(i, 1); else S.picker.sel.push(name);
+    if (i >= 0) S.picker.sel.splice(i, 1);
+    else { if (fieldOnly(S.picker.job)) S.picker.sel = []; S.picker.sel.push(name); }   // field-only: a new pick replaces the old one
     renderPicker();
   }
   function wipePin() { $('sjo-pin-owner').value = ''; $('sjo-pin-new').value = ''; }
@@ -521,6 +542,13 @@
       }).catch(function (e) { body = null; if (e.message !== 'login') toast('Could not reach the server', true); });
     });
   }
+
+  // sj-09: the small toolkit the chats-lane module (js/sj-office-chats.js) builds on. Same gateway call, same office person.
+  root.SJOfficeUI = {
+    h: h, clear: clear, pill: pill, btn: btn, rpc: rpc, act: act, failed: failed, toast: toast, askReason: askReason,
+    ageLabel: ageLabel, manilaTime: manilaTime, errorText: errorText, guard: guard, by: OFFICE_BY, reload: load,
+    typeLabel: typeLabel, fieldOnly: fieldOnly
+  };
 
   function init() {
     if (!auth) { showLoginPanel(); return; }
