@@ -115,7 +115,9 @@
   }
   function update(id, status, prio, msg) { act('sj_handoff_update_v1', { p_by: U.by, p_id: id, p_status: status, p_priority: prio }, msg); }
   function prefillFrom(x) {
-    var type = BOARD_TYPE[x.board] || (x.vendo_id ? 'vendo_repair' : x.subscriber_id ? 'subscriber_repair' : 'unrecognized');
+    // the bot's reason wins when it names a job type (harvest -> pa-harvest); else the board; else repair by link kind
+    var byReason = { harvest: 'harvest_request', coin_exchange: 'coin_exchange', transfer: 'vendo_transfer', relocation: 'relocation', pullout: 'vendo_pullout' }[x.reason];
+    var type = byReason || BOARD_TYPE[x.board] || (x.vendo_id ? 'vendo_repair' : x.subscriber_id ? 'subscriber_repair' : 'unrecognized');
     return { handoff_id: x.id, type: type, customer: x.vendo_name || x.subscriber_name || x.fb_name || '', vendo_id: x.vendo_id || null,
              subscriber_id: x.subscriber_id || null, issue: x.summary || '', from: 'From FB chat with ' + (x.fb_name || 'unknown account') };
   }
