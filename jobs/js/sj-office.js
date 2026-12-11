@@ -270,10 +270,26 @@
     renderPeople();
     $('sjo-updated').textContent = 'Updated ' + manilaTime(now);
   }
+  // a lane lists its cards grouped by where they came from (Server, FB, Harvest, Office, Text), in that order
+  var SOURCE_ORDER = ['Server', 'FB', 'Harvest', 'Office', 'Text', 'Telegram'];
   function renderList(id, items, empty, build) {
     var box = $(id); clear(box);
     if (!items.length) { box.appendChild(h('p', { class: 'empty', text: empty })); return; }
-    items.forEach(function (j) { box.appendChild(build(j)); });
+    var groups = {}, names = [];
+    items.forEach(function (j) {
+      var k = sourceLabel(j.source) || 'Other';
+      if (!groups[k]) { groups[k] = []; names.push(k); }
+      groups[k].push(j);
+    });
+    names.sort(function (a, b) { var ia = SOURCE_ORDER.indexOf(a), ib = SOURCE_ORDER.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b); });
+    names.forEach(function (k) {
+      var src = groups[k][0].source;
+      var sec = h('section', { class: 'source-group' }, [
+        h('h3', {}, [pill(k, 'src src-' + src), h('span', { class: 'count', text: groups[k].length })]),
+        h('div', { class: 'job-grid' }, groups[k].map(build))
+      ]);
+      box.appendChild(sec);
+    });
   }
   function btn(text, cls, fn) { return h('button', { type: 'button', class: 'btn ' + cls, onclick: fn, text: text }); }
 
@@ -390,14 +406,13 @@
     $('sjo-done-toggle').setAttribute('aria-expanded', S.doneOpen ? 'true' : 'false');
     box.hidden = !S.doneOpen;
     if (!S.doneOpen) return;
-    if (!done.length) { box.appendChild(h('p', { class: 'empty', text: 'Nothing finished yet today.' })); return; }
-    done.forEach(function (j) {
+    renderList('sjo-done', done, 'Nothing finished yet today.', function (j) {
       var extra = h('div', { class: 'done-extra' }, [
         j.completed_at ? h('p', { class: 'meta', text: 'Finished ' + manilaTime(j.completed_at) + (j.crew && j.crew.length ? ' by ' + j.crew.join(', ') : '') }) : null,
         j.proof ? h('p', { class: 'note', text: 'Proof: ' + j.proof }) : null,
         noMaterialsText(j) ? h('p', { class: 'meta', text: noMaterialsText(j) }) : null
       ]);
-      box.appendChild(jobCard(j, now, null, extra));
+      return jobCard(j, now, null, extra);
     });
   }
 
@@ -586,44 +601,47 @@
     typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow
   };
 
-  // The big screen shows one panel (the map or a lane); the others sit in the rail. A click on a day tile or a panel's Show
-  // button moves that panel onto the screen and puts the previous one back where it came from. Panels keep their ids, so
-  // render() keeps writing into them wherever they sit. The choice is remembered on this computer.
+  // The page is a board of small panels. A click on a day tile or a panel's Show button puts THAT panel on the big screen
+  // (left) and lines the others up in a rail (right); Close, or the same tile again, puts the board back. Panels keep their
+  // ids, so render() keeps writing into them wherever they sit. The choice is remembered on this computer.
   function wireScreens() {
     var screen = $('sjo-screen'), rail = $('sjo-rail'); if (!screen || !rail) return;
-    var slots = {};
+    var slots = {}, current = null;
     function panelFor(key) { return doc.querySelector('.panel[data-screen="' + key + '"]'); }
-    function afterMove(key) {
+    function afterMove() {
       setTimeout(function () {
         try { window.dispatchEvent(new Event('resize')); if (root.SJOfficeMap && root.SJOfficeMap.update && S.board) root.SJOfficeMap.update(S.board, new Date()); } catch (e) { /* the map never breaks the board */ }
       }, 60);
     }
+    function putBack() {
+      var cur = screen.firstElementChild; if (!cur) return;
+      var back = slots[cur.getAttribute('data-screen')];
+      if (back && back.parentNode) back.parentNode.replaceChild(cur, back); else rail.insertBefore(cur, rail.firstChild);
+      cur.classList.remove('on-screen');
+      var vb = cur.querySelector('h2 .btn.view'); if (vb) vb.textContent = 'Show';
+    }
+    function mark(key) {
+      var tiles = doc.querySelectorAll('.flow a[data-screen]');
+      for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('on', !!key && tiles[i].getAttribute('data-screen') === key);
+      doc.body.classList.toggle('has-screen', !!key);
+      try { localStorage.setItem('sjo_screen', key || ''); } catch (e) { /* private mode */ }
+    }
     function show(key) {
+      if (!key || key === current) { putBack(); current = null; mark(null); afterMove(); return; }
       var next = panelFor(key); if (!next) return;
-      var cur = screen.firstElementChild;
-      if (cur === next) return;
-      if (cur) {
-        var back = slots[cur.getAttribute('data-screen')];
-        if (back && back.parentNode) back.parentNode.replaceChild(cur, back); else rail.insertBefore(cur, rail.firstChild);
-        cur.classList.remove('on-screen');
-      }
+      putBack();
       var ph = doc.createComment('screen slot');
       next.parentNode.replaceChild(ph, next); slots[key] = ph;
       screen.appendChild(next); next.classList.add('on-screen');
-      var tiles = doc.querySelectorAll('.flow a[data-screen]');
-      for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('on', tiles[i].getAttribute('data-screen') === key);
-      try { localStorage.setItem('sjo_screen', key); } catch (e) { /* private mode */ }
-      afterMove(key);
+      var vb = next.querySelector('h2 .btn.view'); if (vb) vb.textContent = 'Close';
+      current = key; mark(key); afterMove();
     }
-    // the map starts on the screen; its rail slot is the top of the rail
-    var mapSlot = doc.createComment('screen slot'); rail.insertBefore(mapSlot, rail.firstChild); slots.map = mapSlot;
-    var first = screen.firstElementChild; if (first) first.classList.add('on-screen');
     var tiles = doc.querySelectorAll('.flow a[data-screen]');
     for (var i = 0; i < tiles.length; i++) (function (a) { a.addEventListener('click', function (ev) { ev.preventDefault(); show(a.getAttribute('data-screen')); }); })(tiles[i]);
     var views = doc.querySelectorAll('.btn.view[data-view]');
     for (var k = 0; k < views.length; k++) (function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-view')); }); })(views[k]);
-    var start = 'map'; try { start = localStorage.getItem('sjo_screen') || 'map'; } catch (e) { /* ignore */ }
-    if (start !== 'map' && panelFor(start) && !panelFor(start).hidden) show(start);
+    var start = ''; try { start = localStorage.getItem('sjo_screen') || ''; } catch (e) { /* ignore */ }
+    if (start && panelFor(start) && !panelFor(start).hidden) show(start);
     root.SJOfficeUI.showScreen = show;
   }
 
