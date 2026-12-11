@@ -21,42 +21,57 @@
   </header>
   <p class="banner-error" id="sjo-error" role="alert" hidden></p>
 
+  <nav class="flow" aria-label="Today at a glance">
+    <a href="#h-chats" class="chats" id="sjo-flow-chats" hidden><span class="n">0</span><span class="l">Chats waiting</span><span class="s"></span></a>
+    <a href="#h-review" class="decide" id="sjo-flow-decide"><span class="n">0</span><span class="l">Need a yes or no</span><span class="s"></span></a>
+    <a href="#h-ready" class="send" id="sjo-flow-send"><span class="n">0</span><span class="l">Ready to send</span><span class="s"></span></a>
+    <a href="#h-out" class="road" id="sjo-flow-road"><span class="n">0</span><span class="l">On the road</span><span class="s"></span></a>
+    <a href="#h-done" class="done" id="sjo-flow-done"><span class="n">0</span><span class="l">Done today</span><span class="s"></span></a>
+  </nav>
+
   <section class="card map-card" aria-labelledby="h-map">
-    <h2 id="h-map">Live map <span class="meta">people and out-now jobs</span></h2>
-    <div id="sjo-map" role="region" aria-label="Map of people and jobs"></div>
+    <h2 id="h-map"><button type="button" class="toggle" id="sjo-map-toggle" aria-expanded="false" aria-controls="sjo-map">Live map <span class="meta">people and out-now jobs</span></button></h2>
+    <div id="sjo-map" role="region" aria-label="Map of people and jobs" hidden></div>
   </section>
 
   <main class="cols">
     <div class="col">
-      <section class="card" aria-labelledby="h-review">
-        <h2 id="h-review">Needs a yes/no <span class="count" id="sjo-review-n">0</span></h2>
-        <div id="sjo-review"></div>
+      <section class="card lane decide" aria-labelledby="h-review">
+        <h2 id="h-review">Need a yes or no <span class="count" id="sjo-review-n">0</span></h2>
+        <p class="hint">Jobs the machine made. Yes moves them to Ready to send; No cancels with a reason.</p>
+        <div class="body" id="sjo-review"></div>
       </section>
-      <section class="card" id="sjo-chats-card" aria-labelledby="h-chats" hidden>
+      <section class="card lane chats" id="sjo-chats-card" aria-labelledby="h-chats" hidden>
         <h2 id="h-chats">Chats that need staff <span class="count" id="sjo-chats-n">0</span></h2>
+        <p class="hint">The FB bot could not finish these. Answer on the Page, then press Mark answered. Red = waiting over 2 hours.</p>
         <div class="chips filter" id="sjo-chats-filter"></div>
-        <div id="sjo-chats"></div>
-        <h3><button type="button" class="toggle" id="sjo-unlinked-toggle" aria-expanded="false" aria-controls="sjo-unlinked">Unlinked FB accounts <span class="count" id="sjo-unlinked-n">0</span></button></h3>
-        <div id="sjo-unlinked" hidden></div>
+        <div class="body" id="sjo-chats"></div>
+        <h3 class="sub-h"><button type="button" class="toggle" id="sjo-unlinked-toggle" aria-expanded="false" aria-controls="sjo-unlinked">Unlinked FB accounts <span class="count" id="sjo-unlinked-n">0</span></button></h3>
+        <div class="body" id="sjo-unlinked" hidden></div>
       </section>
-      <section class="card" aria-labelledby="h-ready">
+    </div>
+
+    <div class="col">
+      <section class="card lane send" aria-labelledby="h-ready">
         <h2 id="h-ready">Ready to send <span class="count" id="sjo-ready-n">0</span></h2>
-        <div id="sjo-ready"></div>
+        <p class="hint">Approved and waiting for a lineman. Send picks who goes; key jobs and pa-harvest go to one field person.</p>
+        <div class="body" id="sjo-ready"></div>
       </section>
     </div>
 
     <div class="col">
-      <section class="card" aria-labelledby="h-out">
-        <h2 id="h-out">Out now <span class="count" id="sjo-out-n">0</span></h2>
-        <div id="sjo-out"></div>
+      <section class="card lane road" aria-labelledby="h-out">
+        <h2 id="h-out">On the road <span class="count" id="sjo-out-n">0</span></h2>
+        <p class="hint">Sent to a lineman. Ticks show the phone got it; Arrived and Done come from the app.</p>
+        <div class="body" id="sjo-out"></div>
       </section>
-      <section class="card" aria-labelledby="h-done">
+      <section class="card lane done" aria-labelledby="h-done">
         <h2 id="h-done"><button type="button" class="toggle" id="sjo-done-toggle" aria-expanded="false" aria-controls="sjo-done">Done today <span class="count" id="sjo-done-n">0</span></button></h2>
-        <div id="sjo-done" hidden></div>
+        <div class="body" id="sjo-done" hidden></div>
       </section>
     </div>
 
-    <div class="col">
+    <div class="col side">
       <section class="card" aria-labelledby="h-pairs">
         <h2 id="h-pairs">Today's pairs</h2>
         <div id="sjo-pairs"></div>
@@ -90,6 +105,11 @@
   </main>
 
   <div id="sjo-toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="sjo-detail" class="detail" aria-labelledby="sjo-detail-title">
+    <div class="detail-top"><h2 id="sjo-detail-title">Details</h2><button type="button" class="btn ghost small" id="sjo-detail-close">Close</button></div>
+    <div id="sjo-detail-body"></div>
+  </dialog>
 
   <dialog id="sjo-picker" aria-labelledby="sjo-picker-title">
     <form id="sjo-picker-form" method="dialog" class="stack">

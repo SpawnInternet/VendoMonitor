@@ -48,10 +48,16 @@
     var d = C.data; if (!d) return;
     $('sjo-addjob-btn').hidden = !d.addjob_on;
     $('sjo-chats-card').hidden = !d.chats_on;
+    var tile = $('sjo-flow-chats'); if (tile) tile.hidden = !d.chats_on;
     if (!d.chats_on) return;
     var now = d.server_time || new Date().toISOString();
     var all = d.handoffs || [];
-    $('sjo-chats-n').textContent = all.filter(function (x) { return x.status === 'waiting'; }).length;
+    var waiting = all.filter(function (x) { return x.status === 'waiting'; });
+    $('sjo-chats-n').textContent = waiting.length;
+    if (U.setFlow) {
+      var oldest = waiting.length ? waiting.reduce(function (a, x) { return new Date(x.created_at) < new Date(a.created_at) ? x : a; }) : null;
+      U.setFlow('sjo-flow-chats', waiting.length, oldest ? 'oldest ' + U.ageLabel(oldest.created_at, now) : (d.closed_today ? d.closed_today + ' closed today' : ''));
+    }
     renderFilter(all);
     var list = C.filter ? all.filter(function (x) { return x.board === C.filter; }) : all;
     var box = $('sjo-chats'); clear(box);
@@ -110,8 +116,11 @@
     }
     var hi = x.priority === 'high' || x.priority === 'urgent';
     actions.push(btn(hi ? 'Normal priority' : 'High priority', 'ghost small', function () { update(x.id, null, hi ? 'normal' : 'high', hi ? 'Priority normal' : 'Priority high'); }));
-    rows.push(h('div', { class: 'actions' }, actions));
-    return h('article', { class: 'job' + (x.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    var card = h('article', { class: 'job' + (x.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    // the chat itself opens in the popup so the lane stays short
+    if (U.openDetail && (x.chat && x.chat.length || x.summary)) actions.push(btn('Chat', 'ghost small details', function () { U.openDetail(card, x.fb_name || 'Chat'); }));
+    card.appendChild(h('div', { class: 'actions' }, actions));
+    return card;
   }
   function update(id, status, prio, msg) { act('sj_handoff_update_v1', { p_by: U.by, p_id: id, p_status: status, p_priority: prio }, msg); }
   function prefillFrom(x) {

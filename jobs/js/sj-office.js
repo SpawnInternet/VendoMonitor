@@ -259,6 +259,11 @@
     $('sjo-ready-n').textContent = ready.length;
     renderOut(jobs, now);
     renderDone(done, now);
+    var out = by(['dispatched', 'in_progress']);
+    setFlow('sjo-flow-decide', review.length, countBy(review, function (j) { return sourceLabel(j.source); }));
+    setFlow('sjo-flow-send', ready.length, (function () { var k = ready.filter(function (j) { return fieldOnly(j); }).length; return k ? k + ' for field people only' : (ready.length ? 'pick who goes' : ''); })());
+    setFlow('sjo-flow-road', out.length, Object.keys(outByPerson(out)).sort().join(', '));
+    setFlow('sjo-flow-done', done.length, done.length ? 'finished today' : 'nothing finished yet');
     renderPairs();
     renderBanners(b.banners || [], now);
     renderSuggestions(b.suggestions || [], now);
@@ -272,20 +277,51 @@
   }
   function btn(text, cls, fn) { return h('button', { type: 'button', class: 'btn ' + cls, onclick: fn, text: text }); }
 
+  // where a job came from (job_orders.source) - shown as a quiet chip on every card
+  var SOURCE_LABELS = { mikrotik: 'Server', spawnfi: 'Server', facebook: 'FB', harvest: 'Harvest', office: 'Office', sms: 'Text', spawn_text: 'Text', telegram: 'Telegram' };
+  function sourceLabel(s) { return s ? (SOURCE_LABELS[s] || s) : null; }
+
   function jobCard(j, now, actions, extra) {
     var head = [pill(statusWord(j.status), 'st-' + j.status)];
     if (j.priority === 'urgent') head.push(pill('Urgent', 'urgent'));
     if (j.needs_key) head.push(pill('Needs a key', 'key'));
     var tl = typeLabel(j.type);   // sj-09: chip for the non-repair types (pa-harvest, coin exchange, cash pickup, transfer, relocation, pull-out, install)
     if (tl) head.push(pill(tl, FIELD_ONLY_TYPES.indexOf(j.type) >= 0 ? 'field' : 'type'));
+    var sl = sourceLabel(j.source);
+    if (sl) head.push(pill(sl, 'src src-' + j.source));
     head.push(h('span', { class: 'age', text: ageLabel(j.created_at, now) }));
     var rows = [h('div', { class: 'row-head' }, head), h('p', { class: 'issue', text: j.issue || j.type || 'Job' })];
     var meta = [j.area, j.address, j.customer, j.contact, j.group_code && ('Group ' + j.group_code), j.record && j.record.name].filter(Boolean);
     if (meta.length) rows.push(h('p', { class: 'meta', text: meta.join(' · ') }));
     if (j.notes) rows.push(h('p', { class: 'note', text: j.notes }));
     if (extra) rows.push(extra);
-    if (actions && actions.length) rows.push(h('div', { class: 'actions' }, actions));
-    return h('article', { class: 'job' + (j.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    var card = h('article', { class: 'job' + (j.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    // the board keeps cards short (CSS hides notes, proofs, materials); anything hidden opens in the popup
+    var acts = (actions || []).slice();
+    if (card.querySelector('.note')) acts.push(btn('Details', 'ghost small details', function () { openDetail(card, j.issue || j.type || 'Job'); }));
+    if (acts.length) card.appendChild(h('div', { class: 'actions' }, acts));
+    return card;
+  }
+  // popup with the whole card: a copy with the full class (CSS shows everything) and no buttons
+  function openDetail(card, title) {
+    var dlg = $('sjo-detail'); if (!dlg) return;
+    var copy = card.cloneNode(true);
+    copy.classList.add('full');
+    var a = copy.querySelector('.actions'); if (a) a.remove();
+    $('sjo-detail-title').textContent = title || 'Details';
+    var body = $('sjo-detail-body'); clear(body); body.appendChild(copy);
+    dlg.showModal();
+  }
+  // the five tiles under the top bar: one number and one line each
+  function setFlow(id, n, sub) {
+    var el = $(id); if (!el) return;
+    el.querySelector('.n').textContent = n;
+    el.querySelector('.s').textContent = sub || '';
+    el.classList.toggle('zero', !n);
+  }
+  function countBy(items, key) {
+    var m = {}; items.forEach(function (x) { var k = key(x); if (k) m[k] = (m[k] || 0) + 1; });
+    return Object.keys(m).map(function (k) { return m[k] + ' from ' + k; }).join(', ');
   }
   function statusWord(s) {
     return { pending_review: 'Needs a yes/no', 'new': 'New', open: 'Open', approved: 'Approved', dispatched: 'Sent', in_progress: 'In progress', resolved: 'Done' }[s] || s;
@@ -356,7 +392,7 @@
     if (!S.doneOpen) return;
     if (!done.length) { box.appendChild(h('p', { class: 'empty', text: 'Nothing finished yet today.' })); return; }
     done.forEach(function (j) {
-      var extra = h('div', {}, [
+      var extra = h('div', { class: 'done-extra' }, [
         j.completed_at ? h('p', { class: 'meta', text: 'Finished ' + manilaTime(j.completed_at) + (j.crew && j.crew.length ? ' by ' + j.crew.join(', ') : '') }) : null,
         j.proof ? h('p', { class: 'note', text: 'Proof: ' + j.proof }) : null,
         noMaterialsText(j) ? h('p', { class: 'meta', text: noMaterialsText(j) }) : null
@@ -547,12 +583,25 @@
   root.SJOfficeUI = {
     h: h, clear: clear, pill: pill, btn: btn, rpc: rpc, act: act, failed: failed, toast: toast, askReason: askReason,
     ageLabel: ageLabel, manilaTime: manilaTime, errorText: errorText, guard: guard, by: OFFICE_BY, reload: load,
-    typeLabel: typeLabel, fieldOnly: fieldOnly
+    typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow
   };
+
+  // the map is folded by default; the choice is remembered on this computer
+  function wireMap() {
+    var t = $('sjo-map-toggle'), m = $('sjo-map'); if (!t || !m) return;
+    var open = false; try { open = localStorage.getItem('sjo_map_open') === '1'; } catch (e) { /* private mode */ }
+    function apply() {
+      m.hidden = !open; t.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) { setTimeout(function () { try { window.dispatchEvent(new Event('resize')); if (root.SJOfficeMap && root.SJOfficeMap.update && S.board) root.SJOfficeMap.update(S.board, new Date()); } catch (e) { /* map never breaks the board */ } }, 50); }
+    }
+    t.addEventListener('click', function () { open = !open; try { localStorage.setItem('sjo_map_open', open ? '1' : '0'); } catch (e) { /* ignore */ } apply(); });
+    apply();
+  }
 
   function init() {
     if (!auth) { showLoginPanel(); return; }
-    setupBanner(); wireDialogs();
+    setupBanner(); wireDialogs(); wireMap();
+    var dc = $('sjo-detail-close'); if (dc) dc.addEventListener('click', function () { $('sjo-detail').close(); });
     $('sjo-day').addEventListener('change', function () { $('sjo-b-day').value = ''; S.pairsDirty = false; load(); });
     $('sjo-done-toggle').addEventListener('click', function () { S.doneOpen = !S.doneOpen; render(); });
     $('sjo-refresh').addEventListener('click', load);
