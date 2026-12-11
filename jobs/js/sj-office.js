@@ -645,9 +645,16 @@
     root.SJOfficeUI.showScreen = show;
   }
 
+  // the clock in the header: Manila time, refreshed every half minute
+  function wireClock() {
+    var c = $('sjo-clock'); if (!c) return;
+    function tick() { try { c.textContent = new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { c.textContent = ''; } }
+    tick(); setInterval(tick, 30000);
+  }
+
   function init() {
     if (!auth) { showLoginPanel(); return; }
-    setupBanner(); wireDialogs(); wireScreens();
+    setupBanner(); wireDialogs(); wireScreens(); wireClock();
     var dc = $('sjo-detail-close'); if (dc) dc.addEventListener('click', function () { $('sjo-detail').close(); });
     $('sjo-day').addEventListener('change', function () { $('sjo-b-day').value = ''; S.pairsDirty = false; load(); });
     $('sjo-done-toggle').addEventListener('click', function () { S.doneOpen = !S.doneOpen; render(); });

@@ -11,99 +11,109 @@
 <link rel="stylesheet" href="css/sj-office.css">
 </head>
 <body>
-<div id="sjo-app">
-  <header class="topbar">
-    <div class="brandline"><span class="mark" aria-hidden="true"></span><h1>Spawn Jobs</h1><span class="sub">Command center</span></div>
-    <div class="tools">
+<div id="sjo-app" class="shell">
+  <aside class="side" aria-label="Menu">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><div><b>Spawn Jobs</b><small>Command center</small></div></div>
+    <nav class="flow tree" aria-label="Boards. Click one to put it on the big screen; click again to close">
+      <p class="tree-h">Today</p>
+      <a href="#h-review" class="decide" id="sjo-flow-decide" data-screen="review"><span class="l">Need a yes or no</span><span class="n">0</span><span class="s"></span></a>
+      <a href="#h-chats" class="chats" id="sjo-flow-chats" data-screen="chats" hidden><span class="l">Chats waiting</span><span class="n">0</span><span class="s"></span></a>
+      <a href="#h-ready" class="send" id="sjo-flow-send" data-screen="ready"><span class="l">Ready to send</span><span class="n">0</span><span class="s"></span></a>
+      <a href="#h-out" class="road" id="sjo-flow-road" data-screen="out"><span class="l">On the road</span><span class="n">0</span><span class="s"></span></a>
+      <a href="#h-done" class="done" id="sjo-flow-done" data-screen="done"><span class="l">Done today</span><span class="n">0</span><span class="s"></span></a>
+      <a href="#h-map" class="map" id="sjo-flow-map" data-screen="map"><span class="l">Live map</span><span class="s">people and jobs</span></a>
+      <p class="tree-h">Tools</p>
+      <a href="#h-pairs" class="tool" data-screen="pairs"><span class="l">Today's pairs</span></a>
+      <a href="#h-banner" class="tool" data-screen="banner"><span class="l">Banner</span></a>
+      <a href="#h-sugg" class="tool" data-screen="sugg"><span class="l">Location suggestions</span></a>
+      <a href="#h-people" class="tool" data-screen="people"><span class="l">People</span></a>
+    </nav>
+    <div class="side-foot">
       <label class="field-inline">Day <input type="date" id="sjo-day"></label>
-      <button type="button" class="btn light" id="sjo-refresh">Refresh</button>
-      <button type="button" class="btn light" id="sjo-addjob-btn" hidden>+ Add job order</button>
+      <button type="button" class="btn primary" id="sjo-refresh">Refresh</button>
+      <button type="button" class="btn" id="sjo-addjob-btn" hidden>+ Add job order</button>
       <span class="updated" id="sjo-updated"></span>
-      <span class="who-now">Steph · command center</span>
     </div>
-  </header>
-  <p class="banner-error" id="sjo-error" role="alert" hidden></p>
+  </aside>
 
-  <nav class="flow" aria-label="Today at a glance. Click a tile to put that lane on the big screen">
-    <a href="#h-map" class="map" id="sjo-flow-map" data-screen="map"><span class="n">&#9679;</span><span class="l">Live map</span><span class="s">click to enlarge</span></a>
-    <a href="#h-chats" class="chats" id="sjo-flow-chats" data-screen="chats" hidden><span class="n">0</span><span class="l">Chats waiting</span><span class="s"></span></a>
-    <a href="#h-review" class="decide" id="sjo-flow-decide" data-screen="review"><span class="n">0</span><span class="l">Need a yes or no</span><span class="s"></span></a>
-    <a href="#h-ready" class="send" id="sjo-flow-send" data-screen="ready"><span class="n">0</span><span class="l">Ready to send</span><span class="s"></span></a>
-    <a href="#h-out" class="road" id="sjo-flow-road" data-screen="out"><span class="n">0</span><span class="l">On the road</span><span class="s"></span></a>
-    <a href="#h-done" class="done" id="sjo-flow-done" data-screen="done"><span class="n">0</span><span class="l">Done today</span><span class="s"></span></a>
-  </nav>
+  <div class="main">
+    <header class="topbar">
+      <div><h1>Welcome, Steph</h1><span class="sub">Spawn Jobs command center</span></div>
+      <div class="clock" id="sjo-clock"></div>
+    </header>
+    <p class="banner-error" id="sjo-error" role="alert" hidden></p>
 
-  <main class="stage">
-    <div class="screen" id="sjo-screen" aria-live="polite"></div>
+    <main class="stage">
+      <div class="screen" id="sjo-screen" aria-live="polite"></div>
 
-    <aside class="rail" id="sjo-rail" aria-label="Lanes">
-      <section class="card panel lane decide" id="sjo-lane-review" data-screen="review" aria-labelledby="h-review">
-        <h2 id="h-review">Need a yes or no <span class="count" id="sjo-review-n">0</span><button type="button" class="btn view small" data-view="review">Show</button></h2>
-        <p class="hint">Jobs the machine made. Yes moves them to Ready to send; No cancels with a reason.</p>
-        <div class="body" id="sjo-review"></div>
-      </section>
-      <section class="card panel lane chats" id="sjo-chats-card" data-screen="chats" aria-labelledby="h-chats" hidden>
-        <h2 id="h-chats">Chats that need staff <span class="count" id="sjo-chats-n">0</span><button type="button" class="btn view small" data-view="chats">Show</button></h2>
-        <p class="hint">The FB bot could not finish these. Answer on the Page, then press Mark answered. Red = waiting over 2 hours.</p>
-        <div class="chips filter" id="sjo-chats-filter"></div>
-        <div class="body" id="sjo-chats"></div>
-        <h3 class="sub-h"><button type="button" class="toggle" id="sjo-unlinked-toggle" aria-expanded="false" aria-controls="sjo-unlinked">Unlinked FB accounts <span class="count" id="sjo-unlinked-n">0</span></button></h3>
-        <div class="body" id="sjo-unlinked" hidden></div>
-      </section>
-      <section class="card panel lane send" id="sjo-lane-ready" data-screen="ready" aria-labelledby="h-ready">
-        <h2 id="h-ready">Ready to send <span class="count" id="sjo-ready-n">0</span><button type="button" class="btn view small" data-view="ready">Show</button></h2>
-        <p class="hint">Approved and waiting for a lineman. Send picks who goes; key jobs and pa-harvest go to one field person.</p>
-        <div class="body" id="sjo-ready"></div>
-      </section>
-      <section class="card panel lane road" id="sjo-lane-out" data-screen="out" aria-labelledby="h-out">
-        <h2 id="h-out">On the road <span class="count" id="sjo-out-n">0</span><button type="button" class="btn view small" data-view="out">Show</button></h2>
-        <p class="hint">Sent to a lineman. Ticks show the phone got it; Arrived and Done come from the app.</p>
-        <div class="body" id="sjo-out"></div>
-      </section>
-      <section class="card panel lane done" id="sjo-lane-done" data-screen="done" aria-labelledby="h-done">
-        <h2 id="h-done"><button type="button" class="toggle" id="sjo-done-toggle" aria-expanded="false" aria-controls="sjo-done">Done today <span class="count" id="sjo-done-n">0</span></button><button type="button" class="btn view small" data-view="done">Show</button></h2>
-        <div class="body" id="sjo-done" hidden></div>
-      </section>
-      <section class="card panel map-card" id="sjo-map-card" data-screen="map" aria-labelledby="h-map">
-        <h2 id="h-map">Live map <span class="meta">people and out-now jobs</span><button type="button" class="btn view small" data-view="map">Show</button></h2>
-        <div id="sjo-map" role="region" aria-label="Map of people and jobs"></div>
-      </section>
+      <div class="rail" id="sjo-rail">
+        <section class="card panel lane decide" id="sjo-lane-review" data-screen="review" aria-labelledby="h-review">
+          <h2 id="h-review">Need a yes or no <span class="count" id="sjo-review-n">0</span><button type="button" class="btn view small" data-view="review">Show</button></h2>
+          <p class="hint">Jobs the machine made. Yes moves them to Ready to send; No cancels with a reason.</p>
+          <div class="body" id="sjo-review"></div>
+        </section>
+        <section class="card panel lane send" id="sjo-lane-ready" data-screen="ready" aria-labelledby="h-ready">
+          <h2 id="h-ready">Ready to send <span class="count" id="sjo-ready-n">0</span><button type="button" class="btn view small" data-view="ready">Show</button></h2>
+          <p class="hint">Approved and waiting for a lineman. Send picks who goes; key jobs and pa-harvest go to one field person.</p>
+          <div class="body" id="sjo-ready"></div>
+        </section>
+        <section class="card panel lane road" id="sjo-lane-out" data-screen="out" aria-labelledby="h-out">
+          <h2 id="h-out">On the road <span class="count" id="sjo-out-n">0</span><button type="button" class="btn view small" data-view="out">Show</button></h2>
+          <p class="hint">Sent to a lineman. Ticks show the phone got it; Arrived and Done come from the app.</p>
+          <div class="body" id="sjo-out"></div>
+        </section>
+        <section class="card panel map-card" id="sjo-map-card" data-screen="map" aria-labelledby="h-map">
+          <h2 id="h-map">Live map <span class="meta">people and out-now jobs</span><button type="button" class="btn view small" data-view="map">Show</button></h2>
+          <div id="sjo-map" role="region" aria-label="Map of people and jobs"></div>
+        </section>
+        <section class="card panel lane chats" id="sjo-chats-card" data-screen="chats" aria-labelledby="h-chats" hidden>
+          <h2 id="h-chats">Chats that need staff <span class="count" id="sjo-chats-n">0</span><button type="button" class="btn view small" data-view="chats">Show</button></h2>
+          <p class="hint">The FB bot could not finish these. Answer on the Page, then press Mark answered. Red = waiting over 2 hours.</p>
+          <div class="chips filter" id="sjo-chats-filter"></div>
+          <div class="body" id="sjo-chats"></div>
+          <h3 class="sub-h"><button type="button" class="toggle" id="sjo-unlinked-toggle" aria-expanded="false" aria-controls="sjo-unlinked">Unlinked FB accounts <span class="count" id="sjo-unlinked-n">0</span></button></h3>
+          <div class="body" id="sjo-unlinked" hidden></div>
+        </section>
+        <section class="card panel lane done" id="sjo-lane-done" data-screen="done" aria-labelledby="h-done">
+          <h2 id="h-done"><button type="button" class="toggle" id="sjo-done-toggle" aria-expanded="false" aria-controls="sjo-done">Done today <span class="count" id="sjo-done-n">0</span></button><button type="button" class="btn view small" data-view="done">Show</button></h2>
+          <div class="body" id="sjo-done" hidden></div>
+        </section>
 
-    <div class="rail-side">
-      <section class="card" aria-labelledby="h-pairs">
-        <h2 id="h-pairs">Today's pairs</h2>
-        <div id="sjo-pairs"></div>
-      </section>
-      <section class="card" aria-labelledby="h-banner">
-        <h2 id="h-banner">Banner</h2>
-        <form id="sjo-b-form" class="stack">
-          <label>Day <input type="date" id="sjo-b-day"></label>
-          <label>Text <textarea id="sjo-b-text" rows="2" maxlength="300"></textarea></label>
-          <label>Who sees it
-            <select id="sjo-b-aud">
-              <option value="all">Everyone</option>
-              <option value="group">A group</option>
-              <option value="person">One person</option>
-            </select>
-          </label>
-          <label id="sjo-b-val-wrap" hidden>Which one <select id="sjo-b-val"></select></label>
-          <button type="submit" class="btn primary">Post banner</button>
-        </form>
-        <div id="sjo-banners"></div>
-      </section>
-      <section class="card" aria-labelledby="h-sugg">
-        <h2 id="h-sugg">Location suggestions <span class="count" id="sjo-sugg-n">0</span></h2>
-        <div id="sjo-sugg"></div>
-      </section>
-      <section class="card" aria-labelledby="h-people">
-        <h2 id="h-people">People</h2>
-        <div id="sjo-people"></div>
-      </section>
-    </div>
-    </aside>
-  </main>
-
-  <div id="sjo-toast" class="toast" role="status" aria-live="polite"></div>
+        <section class="card panel tool" data-screen="pairs" aria-labelledby="h-pairs">
+          <h2 id="h-pairs">Today's pairs<button type="button" class="btn view small" data-view="pairs">Show</button></h2>
+          <div class="body" id="sjo-pairs"></div>
+        </section>
+        <section class="card panel tool" data-screen="banner" aria-labelledby="h-banner">
+          <h2 id="h-banner">Banner<button type="button" class="btn view small" data-view="banner">Show</button></h2>
+          <div class="body">
+            <form id="sjo-b-form" class="stack">
+              <label>Day <input type="date" id="sjo-b-day"></label>
+              <label>Text <textarea id="sjo-b-text" rows="2" maxlength="300"></textarea></label>
+              <label>Who sees it
+                <select id="sjo-b-aud">
+                  <option value="all">Everyone</option>
+                  <option value="group">A group</option>
+                  <option value="person">One person</option>
+                </select>
+              </label>
+              <label id="sjo-b-val-wrap" hidden>Which one <select id="sjo-b-val"></select></label>
+              <button type="submit" class="btn primary">Post banner</button>
+            </form>
+            <div id="sjo-banners"></div>
+          </div>
+        </section>
+        <section class="card panel tool" data-screen="sugg" aria-labelledby="h-sugg">
+          <h2 id="h-sugg">Location suggestions <span class="count" id="sjo-sugg-n">0</span><button type="button" class="btn view small" data-view="sugg">Show</button></h2>
+          <div class="body" id="sjo-sugg"></div>
+        </section>
+        <section class="card panel tool" data-screen="people" aria-labelledby="h-people">
+          <h2 id="h-people">People<button type="button" class="btn view small" data-view="people">Show</button></h2>
+          <div class="body" id="sjo-people"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
 
   <dialog id="sjo-detail" class="detail" aria-labelledby="sjo-detail-title">
     <div class="detail-top"><h2 id="sjo-detail-title">Details</h2><button type="button" class="btn ghost small" id="sjo-detail-close">Close</button></div>
