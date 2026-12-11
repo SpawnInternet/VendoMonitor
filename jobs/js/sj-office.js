@@ -234,6 +234,7 @@
       render();
       if (root.SJOfficeMap && root.SJOfficeMap.update) { try { root.SJOfficeMap.update(res, new Date()); } catch (e) { /* the map must never break the board */ } }
       if (root.SJOfficeChats && root.SJOfficeChats.load) { try { root.SJOfficeChats.load(); } catch (e) { /* sj-09 lane must never break the board */ } }
+      if (root.SJOfficeGroups && root.SJOfficeGroups.load) { try { root.SJOfficeGroups.load(); } catch (e) { /* sj-10 send board must never break the board */ } }
       return loadPeople();
     }).catch(function (e) { if (e.message !== 'login') showBoardError('Could not reach the server — will retry'); });
   }
@@ -663,5 +664,6 @@
     doc.addEventListener('visibilitychange', function () { if (!doc.hidden) load(); });
     load();
   }
-  init();
+  // first load after every script tag is parsed, so the sj-09 / sj-10 modules exist when the board answers
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init); else init();
 })(typeof self !== 'undefined' ? self : globalThis);

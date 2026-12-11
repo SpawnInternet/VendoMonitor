@@ -263,3 +263,62 @@ dialog.detail .detail-top h2{font-size:15px;color:var(--muted)}
 .login-card{max-width:420px;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center;background:#fff;border-radius:18px;padding:28px 30px;box-shadow:var(--card-shadow)}
 .login-card h1{font-size:22px}
 .login-card a.btn{text-decoration:none;display:inline-flex;align-items:center}
+
+/* ---------- sj-10: the grouped Send board ---------- */
+.lane.groups{--c:#B02577;--cbg:#FBE3EF}
+.tree .groups{--c:#B02577}
+.groups-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.panel:not(.on-screen) .groups-cols{grid-template-columns:1fr;gap:6px}
+.gcol h3{margin:2px 0 8px;font-size:13.5px;color:var(--ink);display:flex;flex-direction:column;gap:1px}
+.gcol h3 small{font-weight:500;color:var(--muted);font-size:12px}
+.panel:not(.on-screen) .gcol h3{margin-top:6px;font-size:12.5px}
+.panel:not(.on-screen) .gcol h3 small{display:none}
+.grows{display:flex;flex-direction:column;gap:6px}
+.grow{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"l n" "to to" "note note";align-items:center;column-gap:8px;text-align:left;
+  width:100%;padding:8px 11px;border:1px solid var(--border);border-radius:10px;background:#fff;cursor:pointer;font:inherit;color:var(--ink);border-left:4px solid var(--lane-send)}
+.gcol-A .grow{border-left-color:#1F56A3} .gcol-B .grow{border-left-color:#B02577} .gcol-C .grow{border-left-color:#1F6E5B}
+.grow:hover{background:var(--blue-light)}
+.grow.on{background:#FBE3EF;border-color:#E7A4C8}
+.grow.zero{opacity:.55}
+.grow .gl{grid-area:l;font-weight:600;font-size:13.5px}
+.grow .gn{grid-area:n;min-width:26px;text-align:center;padding:1px 8px;border-radius:999px;background:var(--spawn-navy);color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.grow.zero .gn{background:var(--blue-light);color:var(--muted)}
+.grow .gto{grid-area:to;font-size:12px;color:var(--muted)}
+.grow .gnote{grid-area:note;font-size:12px;color:#8A1710}
+.panel:not(.on-screen) .grow .gto,.panel:not(.on-screen) .grow .gnote{display:none}
+.groups-open{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:start}
+.panel:not(.on-screen) .groups-open{grid-template-columns:1fr}
+.panel:not(.on-screen) .gstrip{display:none}
+.gstrip{position:sticky;top:0;display:flex;flex-direction:column;gap:8px}
+.gstrip .grow{padding:6px 9px;border-left-width:3px}
+.gstrip .grow .gl{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gback{justify-content:flex-start}
+.gpanel{border:1px solid var(--border);border-radius:12px;background:#fff;overflow:hidden}
+.gpanel-h{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 14px;background:var(--blue-light);border-bottom:1px solid var(--border)}
+.gpanel-h .gtitle{display:flex;flex-direction:column;flex:1;min-width:160px}
+.gpanel-h .gtitle b{font-size:15.5px}
+.gpanel-h .gto-pick{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13.5px}
+.gpanel-h select{min-width:150px}
+.gpanel>.hint{padding:8px 14px 0;color:#8A1710}
+.gjobs{display:flex;flex-direction:column}
+.gjob{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 14px;border-bottom:1px solid var(--border)}
+.gjob:last-child{border-bottom:0}
+.gjob.dup{background:#FFF6F5}
+.gjob.held{opacity:.6}
+.gjob .gsel{padding-top:3px}
+.gjob .gsel input{width:18px;height:18px}
+.gjob .gact{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:360px}
+.gjob .gact select{max-width:150px}
+.gjob .issue{font-size:14.5px}
+.istages{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.istage{display:flex;align-items:center;gap:6px;font-size:13px}
+.istage.done{color:var(--green);font-weight:600}
+.istage select{max-width:130px}
+.istages .actions{margin-top:4px}
+.area{padding:8px 0;border-bottom:1px solid var(--border)}
+.area:last-of-type{border-bottom:0}
+.area h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14px;color:var(--ink)}
+.area .chips{margin-bottom:6px}
+.area .chip{padding:4px 11px;font-size:13px}
+.area .actions{margin-top:4px}
+@media (max-width:1099px){.groups-cols{grid-template-columns:1fr}.groups-open{grid-template-columns:1fr}.gstrip{position:static}}

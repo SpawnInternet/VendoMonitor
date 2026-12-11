@@ -16,6 +16,7 @@
     <div class="brand"><span class="mark" aria-hidden="true"></span><div><b>Spawn Jobs</b><small>Command center</small></div></div>
     <nav class="flow tree" aria-label="Boards. Click one to put it on the big screen; click again to close">
       <p class="tree-h">Today</p>
+      <a href="#h-groups" class="groups" id="sjo-flow-groups" data-screen="groups" hidden><span class="l">Send board</span><span class="n">0</span><span class="s"></span></a>
       <a href="#h-review" class="decide" id="sjo-flow-decide" data-screen="review"><span class="l">Need a yes or no</span><span class="n">0</span><span class="s"></span></a>
       <a href="#h-chats" class="chats" id="sjo-flow-chats" data-screen="chats" hidden><span class="l">Chats waiting</span><span class="n">0</span><span class="s"></span></a>
       <a href="#h-ready" class="send" id="sjo-flow-send" data-screen="ready"><span class="l">Ready to send</span><span class="n">0</span><span class="s"></span></a>
@@ -27,6 +28,7 @@
       <a href="#h-banner" class="tool" data-screen="banner"><span class="l">Banner</span></a>
       <a href="#h-sugg" class="tool" data-screen="sugg"><span class="l">Location suggestions</span></a>
       <a href="#h-people" class="tool" data-screen="people"><span class="l">People</span></a>
+      <a href="#h-areas" class="tool" id="sjo-flow-areas" data-screen="areas" hidden><span class="l">Areas</span></a>
     </nav>
     <div class="side-foot">
       <label class="field-inline">Day <input type="date" id="sjo-day"></label>
@@ -47,6 +49,11 @@
       <div class="screen" id="sjo-screen" aria-live="polite"></div>
 
       <div class="rail" id="sjo-rail">
+        <section class="card panel lane groups" id="sjo-groups-card" data-screen="groups" aria-labelledby="h-groups" hidden>
+          <h2 id="h-groups">Send board <span class="count" id="sjo-groups-n">0</span><button type="button" class="btn view small" data-view="groups">Show</button></h2>
+          <p class="hint">Every waiting job, already in its group. Click a group: pick who goes, tick the jobs, Send selected. Requests by type go one at a time.</p>
+          <div class="body" id="sjo-groups"></div>
+        </section>
         <section class="card panel lane decide" id="sjo-lane-review" data-screen="review" aria-labelledby="h-review">
           <h2 id="h-review">Need a yes or no <span class="count" id="sjo-review-n">0</span><button type="button" class="btn view small" data-view="review">Show</button></h2>
           <p class="hint">Jobs the machine made. Yes moves them to Ready to send; No cancels with a reason.</p>
@@ -110,10 +117,16 @@
           <h2 id="h-people">People<button type="button" class="btn view small" data-view="people">Show</button></h2>
           <div class="body" id="sjo-people"></div>
         </section>
+        <section class="card panel tool" id="sjo-areas-card" data-screen="areas" aria-labelledby="h-areas" hidden>
+          <h2 id="h-areas">Areas<button type="button" class="btn view small" data-view="areas">Show</button></h2>
+          <div class="body" id="sjo-areas"></div>
+        </section>
       </div>
     </main>
   </div>
 </div>
+
+  <div id="sjo-toast" class="toast" role="status" aria-live="polite"></div>
 
   <dialog id="sjo-detail" class="detail" aria-labelledby="sjo-detail-title">
     <div class="detail-top"><h2 id="sjo-detail-title">Details</h2><button type="button" class="btn ghost small" id="sjo-detail-close">Close</button></div>
@@ -239,5 +252,6 @@
 <script src="js/sj-office-map.js"></script>
 <script src="js/sj-office.js"></script>
 <script src="js/sj-office-chats.js"></script>
+<script src="js/sj-office-groups.js"></script>
 </body>
 </html>
