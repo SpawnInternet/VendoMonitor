@@ -1108,8 +1108,9 @@ function showP(id, btn) {
     var frm=document.getElementById('spawnjobs-frame');
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
       sjResolveFrame().then(function(src){
-        frm.src=src; sjSetOpenLink(src);
-        var p=document.getElementById('panel-spawnjobs'); if(p) p.classList.toggle('sj-full', src==='jobs/office.html');
+        var full=(src==='jobs/office.html');
+        frm.src=full?src+'?v=sj1214a':src; sjSetOpenLink(frm.src);   // token = cache bump for the office page (Pages caches 10 min)
+        var p=document.getElementById('panel-spawnjobs'); if(p) p.classList.toggle('sj-full', full);
         sjFitFrame();
       });
     }
