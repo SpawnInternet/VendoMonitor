@@ -5527,7 +5527,7 @@ function kvPane(p, btn){
   if(p==='borrow')   klLoad();
   if(p==='overview') kvoLoad();
   if(p==='changes')  kcLoad();
-  if(p==='installs') viLoad();
+  if(p==='installs') { viFormHome(); viLoad(); }   // 2026-12-14: bring the form back if the New installs panel borrowed it
   if(p==='transfer') { kcEnsureNames(); ktLoad(); }
   if(p==='genqr')    gqLoad();
   if(p==='fobs')     fobsLoad();
@@ -6263,6 +6263,7 @@ let _viRows = [], _viPicked = null, _viVT = null, _viTgVT = null, _viTg = null, 
 function viLoad(){
   const list = document.getElementById('vi-list');
   if(list) list.innerHTML = '<div style="padding:20px;text-align:center;color:#6b7280;">Loading…</div>';
+  const loc = document.getElementById('vi-gps-locate'); if(loc) loc.style.display = window.__installFormV2 ? '' : 'none';   // switch hq_install_form_v2 (dash.26 sets the flag)
   const dEl = document.getElementById('vi-date');
   if(dEl && !dEl.value){ const n=new Date(); dEl.value = n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0'); }
   kcEnsureNames();
@@ -6376,9 +6377,13 @@ async function viAdd(){
   const co = (document.getElementById('vi-k-co')||{}).checked;
   const cd = (document.getElementById('vi-k-cd')||{}).checked;
   const bd = (document.getElementById('vi-k-bd')||{}).checked;
-  if(!co && !cd && !bd){ viModal({ok:false, title:'No keys checked', lead:'Check at least one key that was received.'}); return; }
+  // 2026-12-14: relaxed mode = the form is inside Vendos → 🆕 New installs ("save first, fill in later"):
+  // no key, no installer and no TG name are fine there; the Keys tab keeps its stricter rules.
+  const relaxed = !!window.__viRelaxed;
+  if(!relaxed && !co && !cd && !bd){ viModal({ok:false, title:'No keys checked', lead:'Check at least one key that was received.'}); return; }
   const by = ((document.getElementById('vi-by')||{}).value||'').trim();
-  if(!by){ viModal({ok:false, title:'Missing installer', lead:'Enter who installed this vendo.'}); return; }
+  if(!relaxed && !by){ viModal({ok:false, title:'Missing installer', lead:'Enter who installed this vendo.'}); return; }
+  const noTg = !!_viNoTg || (relaxed && !_viTg);
 
   const area  = (document.getElementById('vi-area')||{}).value || '';
   const vlanS = ((document.getElementById('vi-vlan')||{}).value||'').trim();
@@ -6397,7 +6402,7 @@ async function viAdd(){
       const chk = await fetch(_SB+'/rest/v1/rpc/spawn_check_new_vendo', {
         method:'POST', headers:_HDR,
         body: JSON.stringify({ p_sheet_name:_viPicked.name, p_area:area,
-                               p_tg_name:_viNoTg?null:_viTg, p_no_tg:!!_viNoTg, p_vlan:vlan })
+                               p_tg_name:noTg?null:_viTg, p_no_tg:noTg, p_vlan:vlan })
       }).then(r=>r.json());
       if(chk && chk.ok === false){ viProblems(chk.errors||[]); return; }
     }
@@ -6419,9 +6424,9 @@ async function viAdd(){
       method:'POST', headers:_HDR,
       body: JSON.stringify(Object.assign({
         p_sheet_name:_viPicked.name, p_area: area || _viPicked.area || '',
-        p_tg_name: _viNoTg ? null : _viTg, p_no_tg: !!_viNoTg,
+        p_tg_name: noTg ? null : _viTg, p_no_tg: noTg,
         p_vlan: vlan, p_group_id: gid,
-        p_installed_by: by, p_install_date: idate,
+        p_installed_by: by || null, p_install_date: idate,
         p_key_coin_original: co, p_key_coin_duplicate: cd, p_key_board: bd,
         p_notes: notes, p_existing_vendo_id: _viPicked.id,
         p_server_name: _viSrv || null,
@@ -6475,7 +6480,7 @@ async function viAdd(){
       }catch(err){ photoUrl = null; extraNote += '<br><br>⚠️ Photo not saved: '+klEsc(String(err.message||err)); }
     }
     const savedGps = _viGps;
-    const _wasNoTg = _viNoTg;   // viResetForm clears it; the result window still needs it
+    const _wasNoTg = noTg;   // viResetForm clears it; the result window still needs it
 
     viResetForm();
     if(res.vendo_created){
@@ -6514,6 +6519,8 @@ async function viAdd(){
           body: JSON.stringify({ kind:'cache', fns:['write-vendo-cache','write-vendos-cache'] })
         });
       }catch(_){ /* cache refresh is best-effort; cron will catch up */ }
+      // inside Vendos → 🆕 New installs: refresh that list and open the new vendo's card (dash.26)
+      if(relaxed && typeof window.igAfterInstall === 'function'){ try{ window.igAfterInstall(vid, res.sheet_name, res.area); }catch(_){} }
     } else {
       viModal({ ok:true, title:'Install logged', btn:'Done',
         lead:'Logged against the existing vendo — no new vendo was created.',
@@ -7818,6 +7825,50 @@ function viGpsClear(){
   _viGps = null;
   viGpsParse();
 }
+
+/* 2026-12-14: GPS from this device (browser geolocation) — same as "Use my location" in the Keys app.
+   Shown only while hq_install_form_v2 is on. The paste box stays the main way; this just fills it. */
+function viGpsLocate(){
+  const el = document.getElementById('vi-gps'), st = document.getElementById('vi-gps-state');
+  const fail = why => { if(st){ st.style.color='#DF1A35'; st.textContent='❌ Location not available: '+why+' — paste the coordinates instead.'; } };
+  if(!navigator.geolocation){ fail('this browser has no GPS'); return; }
+  if(st){ st.style.color='#025AC6'; st.textContent='⏳ Asking this device for its position…'; }
+  navigator.geolocation.getCurrentPosition(
+    pos=>{
+      if(!el) return;
+      el.value = pos.coords.latitude.toFixed(6)+', '+pos.coords.longitude.toFixed(6);
+      viGpsParse();
+      if(st && _viGps && pos.coords.accuracy > 200) st.innerHTML += ' <span style="color:#b45309;">(±'+Math.round(pos.coords.accuracy)+' m — a PC guesses from its internet connection; check the pin)</span>';
+    },
+    err=>{ fail(err && err.message ? err.message : 'denied'); },
+    {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+}
+
+/* 2026-12-14: the same install form inside Vendos → 🆕 New installs (switch hq_install_form_v2).
+   viFormInto(host) moves #vi-form-card into the panel and turns on relaxed mode (name + area only);
+   viFormHome() puts it back where dashboard.html has it and resets the form. One form, one save path. */
+let _viHome = null;
+function viFormInto(host, again){   // again = re-attach after a panel re-render: no reload, no focus steal
+  const card = document.getElementById('vi-form-card'); if(!card || !host) return false;
+  if(!_viHome) _viHome = { parent: card.parentNode, next: card.nextSibling };
+  if(card.parentNode !== host) host.appendChild(card);
+  window.__viRelaxed = true;
+  const h = document.getElementById('vi-relaxed-hint'); if(h) h.style.display = 'block';
+  if(again) return true;
+  viLoad();
+  const n = document.getElementById('vi-vq'); if(n) n.focus();
+  return true;
+}
+function viFormHome(keep){   // keep = park it for a moment (panel re-render) without clearing what was typed
+  const card = document.getElementById('vi-form-card');
+  const was = !!window.__viRelaxed;
+  if(!keep){ window.__viRelaxed = false; const h = document.getElementById('vi-relaxed-hint'); if(h) h.style.display = 'none'; }
+  if(!card || !_viHome || card.parentNode === _viHome.parent) return was;
+  if(_viHome.next && _viHome.next.parentNode === _viHome.parent) _viHome.parent.insertBefore(card, _viHome.next); else _viHome.parent.appendChild(card);
+  if(!keep){ try{ viResetForm(); }catch(_){} }
+  return was;
+}
+window.viFormInto = viFormInto; window.viFormHome = viFormHome;
 
 function viPhotoView(){
   const pv = document.getElementById('vi-photo-prev'); if(!pv || !pv.src) return;

@@ -34,14 +34,23 @@
     return r.json();
   }
 
+  // Two switches in one read: hq_install_gaps (the tabs) and hq_install_form_v2 (2026-12-14: ＋ New vendo opens the
+  // Keys-tab install form — keys, fob codes, colours, GPS, photo — instead of the small form). Pure, so tests can run it.
+  const readSwitches = rows => {
+    const on = {}; (Array.isArray(rows) ? rows : []).forEach(r => { if (r && r.key) on[r.key] = String(r.value == null ? '' : r.value).trim().toLowerCase() === 'on'; });
+    return { gaps: !!on.hq_install_gaps, form2: !!on.hq_install_form_v2 };
+  };
   async function switchOn(){
+    const force2 = /[?&]form2=1\b/.test(location.search);
+    if (force2) { st.form2 = true; window.__installFormV2 = true; }
     if (/[?&]gaps=1\b/.test(location.search)) return true;
     if (swOn !== null && Date.now() - swAt < 5 * 60 * 1000) return swOn;
     try {
-      const r = await fetch(SB + '/rest/v1/v_hq_switches_v1?select=key,value&key=eq.hq_install_gaps', { headers: H });
+      const r = await fetch(SB + '/rest/v1/v_hq_switches_v1?select=key,value&key=in.(hq_install_gaps,hq_install_form_v2)', { headers: H });
       if (!r.ok) return swOn === true;
-      const j = await r.json();
-      swOn = !!(Array.isArray(j) && j[0] && String(j[0].value).trim().toLowerCase() === 'on');
+      const s = readSwitches(await r.json());
+      swOn = s.gaps;
+      if (!force2) { st.form2 = s.form2; window.__installFormV2 = s.form2; }
       swAt = Date.now();
     } catch (_) { return swOn === true; }
     return swOn;
@@ -117,8 +126,9 @@
     .ig-sub{font-size:11px;color:#64748b}
     .ig-form{display:none;flex-wrap:wrap;gap:8px;align-items:flex-end;padding:12px 14px;margin:8px 0;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px}
     .ig-form.open{display:flex}
-    .ig-form label{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:600;color:#475569}
-    .ig-form input,.ig-form select{height:30px;padding:0 9px;border:1px solid #c7d2fe;border-radius:8px;font-size:12.5px;font-family:inherit;background:#fff;min-width:120px}
+    .ig-form > label{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:600;color:#475569}
+    .ig-form > label input,.ig-form > label select{height:30px;padding:0 9px;border:1px solid #c7d2fe;border-radius:8px;font-size:12.5px;font-family:inherit;background:#fff;min-width:120px}
+    #ig-qv-host{max-width:760px}
     .ig-msg{flex-basis:100%;font-size:12px}
     .ig-empty{padding:26px;text-align:center;color:#64748b;background:#fff;border:1px dashed #cbd5e1;border-radius:12px}`;
   function addCss(){
@@ -144,6 +154,8 @@
     const counts = checks.map(c => [c[0], c[1], all.filter(r => r._gaps.indexOf(c[0]) >= 0).length]).filter(x => x[2] > 0);
     const what = isV ? 'vendo' : 'subscriber';
 
+    // the shared install form must not die with the old innerHTML — send it home first; wire() re-opens it
+    if (isV && st.form2 && typeof window.viFormHome === 'function') window.viFormHome(!!st.qvOpen);   // keep what was typed while open
     host.innerHTML = `<div class="ig-wrap">
       <div class="ig-head">
         <div style="flex:1;min-width:240px">
@@ -183,7 +195,13 @@
   // VLAN, server, owner… can follow. Same database path as the Keys app's 🆕 Install (spawn_check_new_vendo, then
   // spawn_log_install_and_create_vendo with no keys ticked), so the vendo joins its harvest group the same way and the
   // 🔑 Keys chip stays until a key is recorded. Owner + contact are written to the vendo right after.
+  // 2026-12-14 (switch hq_install_form_v2, Wendell "it must be like the new install in the key tab … the code in fobs are
+  // there also"): the Keys-tab form card (#vi-form-card, dash.1.harvest.js) is moved into #ig-qv-host while ＋ New vendo
+  // is open, in relaxed mode (name + area only), and moved home again on Cancel, on a re-render, or when the Keys tab opens.
   function qvFormHtml(){
+    if (st.form2) return `<div class="ig-form" id="ig-qv"${st.qvOpen ? ' data-reopen="1"' : ''}><div id="ig-qv-host" style="flex-basis:100%;min-width:0"></div>
+      <button type="button" class="ig-btn" data-ig="qv">✕ Cancel</button>
+      <div class="ig-msg" id="ig-qv-msg">Same form as Keys → 📦 New Vendo Install. Only the name and area are needed now; tick the keys you have and the fob codes fill in from the printed pool.</div></div>`;
     return `<div class="ig-form" id="ig-qv">
       <label>Vendo name *<input id="ig-qv-name" placeholder="Name on the sheet" autocomplete="off" style="min-width:200px"></label>
       <label>Area *<select id="ig-qv-area"><option value="">— pick —</option>${AREAS.map(a => `<option>${a}</option>`).join('')}</select></label>
@@ -355,12 +373,33 @@
       else if (a === 'nogap') { st.gap = null; render(mode); }
       else if (a === 'qa') { const f = document.getElementById('ig-qa'); if (f) { f.classList.toggle('open'); qaConfirmName = null; const n = document.getElementById('ig-qa-name'); if (f.classList.contains('open') && n) n.focus(); } }
       else if (a === 'qa-save') qaSave(mode);
+      else if (a === 'qv' && st.form2) qvToggleShared(mode);
       else if (a === 'qv') { const f = document.getElementById('ig-qv'); if (f) { f.classList.toggle('open'); const n = document.getElementById('ig-qv-name'); if (f.classList.contains('open') && n) n.focus(); } }
       else if (a === 'qv-save') qvSave(mode);
     });
     const n = host.querySelector('#ig-qa-name'); if (n) n.oninput = () => { qaConfirmName = null; };
     const qa = host.querySelector('#ig-qv-area'); if (qa) qa.onchange = qvFillGroups;
+    const re = host.querySelector('#ig-qv[data-reopen]'); if (re) qvToggleShared(mode, true);   // the form was open before this re-render
   }
+
+  // Shared Keys-tab form in the panel (hq_install_form_v2). open=true forces open (after a re-render).
+  async function qvToggleShared(mode, open){
+    const f = document.getElementById('ig-qv'), host = document.getElementById('ig-qv-host'); if (!f || !host) return;
+    const want = open === true ? true : !st.qvOpen;
+    if (!want) { st.qvOpen = false; f.classList.remove('open'); if (typeof window.viFormHome === 'function') window.viFormHome(); return; }
+    st.qvOpen = true; f.classList.add('open');
+    try { if (typeof window.ensureHarvest === 'function') await window.ensureHarvest(); } catch (_) {}
+    if (typeof window.viFormInto !== 'function' || !window.viFormInto(host, open === true)) {
+      host.innerHTML = '<div class="ig-empty" style="color:#b91c1c">The install form did not load — open Keys → 📦 New Vendo Install instead.</div>';
+    }
+  }
+  // dash.1 calls this after a save made from the panel: refresh the list and open the new vendo's card.
+  if (typeof window !== 'undefined') window.igAfterInstall = async function(id, name, area){
+    st.qvOpen = false;
+    if (typeof window.viFormHome === 'function') window.viFormHome();
+    try { await load('newvendo', true); } catch (_) {}
+    if (id && typeof window.htShowVendoProfile === 'function') window.htShowVendoProfile(name, area, 'info', Number(id));
+  };
 
   async function load(mode, force){
     const host = st.host[mode]; if (!host || !host.isConnected) return;
@@ -420,5 +459,5 @@
   }
 
   // For tests (node): the pure parts.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { VENDO_GAPS, SUB_GAPS, gapsOf, keysByVendo };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { VENDO_GAPS, SUB_GAPS, gapsOf, keysByVendo, readSwitches };
 })();
