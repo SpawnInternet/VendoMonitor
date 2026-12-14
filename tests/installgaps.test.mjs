@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const file = join(here, '..', 'js', 'dash.26.installgaps.js');
 const src = readFileSync(file, 'utf8');
-const { VENDO_GAPS, SUB_GAPS, gapsOf, keysByVendo } = createRequire(import.meta.url)(file);
+const { VENDO_GAPS, SUB_GAPS, gapsOf, keysByVendo, readSwitches } = createRequire(import.meta.url)(file);
 
 test('a vendo saved with only name + area shows every gap', () => {
   const v = { id: 1, sheet_name: 'Test Vendo', area: 'DIPOLOG', _keys: false };
@@ -54,7 +54,7 @@ test('only a name is needed to quick-add; same-name check runs before the POST',
 });
 
 test('switch hq_install_gaps (or ?gaps=1) decides window.__installGapsOn; off hides both tabs', () => {
-  assert.match(src, /v_hq_switches_v1\?select=key,value&key=eq\.hq_install_gaps/);
+  assert.match(src, /v_hq_switches_v1\?select=key,value&key=in\.\(hq_install_gaps,hq_install_form_v2\)/);   // 2026-12-14: both switches in one read
   assert.match(src, /\[\?&\]gaps=1\b/);
   assert.match(src, /window\.__installGapsOn = on;/);
   assert.match(src, /window\.subnavRender\(/);
@@ -110,4 +110,13 @@ test('＋ New vendo is a form in the list (not the Keys app): name + area only, 
   assert.match(qv, /if \(qvBusy\) return;/, 'double tap cannot create two vendos');
   assert.match(qv, /owner_name/);
   assert.match(qv, /contact_number/);
+});
+
+// 2026-12-14: hq_install_form_v2 — ＋ New vendo opens the Keys-tab install form (keys, fob codes, GPS, photo).
+test('readSwitches: both switches from one read; missing or off rows stay false; "on" is case/space tolerant', () => {
+  assert.deepEqual(readSwitches([{ key: 'hq_install_gaps', value: 'on' }, { key: 'hq_install_form_v2', value: 'off' }]), { gaps: true, form2: false });
+  assert.deepEqual(readSwitches([{ key: 'hq_install_gaps', value: 'on' }]), { gaps: true, form2: false }, 'no form2 row = old small form');
+  assert.deepEqual(readSwitches([{ key: 'hq_install_gaps', value: 'on' }, { key: 'hq_install_form_v2', value: ' ON ' }]), { gaps: true, form2: true });
+  assert.deepEqual(readSwitches(null), { gaps: false, form2: false });
+  assert.deepEqual(readSwitches([{ key: 'hq_install_form_v2', value: 'on' }]), { gaps: false, form2: true }, 'form2 alone never shows the tab');
 });

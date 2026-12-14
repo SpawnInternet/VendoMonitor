@@ -1628,7 +1628,9 @@ try { if (localStorage.getItem('sl_login_v') !== '2') { localStorage.removeItem(
           <div style="font-size:11px;color:#6b7280;margin-top:2px;">New install: which keys were received, and have they been turned over to the office?</div>
         </div>
         <div style="flex:1;overflow-y:auto;padding:14px;">
-          <div style="background:#fff;border:2px solid #028867;border-radius:10px;padding:14px;">
+          <!-- 2026-12-14: #vi-form-card is also shown inside Vendos → 🆕 New installs (viFormInto / viFormHome, switch hq_install_form_v2) -->
+          <div id="vi-form-card" style="background:#fff;border:2px solid #028867;border-radius:10px;padding:14px;">
+            <div id="vi-relaxed-hint" style="display:none;background:#eff6ff;border:1.5px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;font-weight:700;color:#1e3a8a;">🆕 Save first, fill in later — only the name and area are needed now. Keys, fob codes, GPS and photo can be added now or later on the vendo card.</div>
             <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin-bottom:4px;">📛 Sheet Name — display name (type new, or click to link existing)</label>
             <div style="position:relative;margin-bottom:10px;">
               <input id="vi-vq" placeholder="✏️ Type vendo / sheet name..." oninput="viVendoInput()" autocomplete="off" style="width:100%;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
@@ -1707,6 +1709,7 @@ try { if (localStorage.getItem('sl_login_v') !== '2') { localStorage.removeItem(
               <label style="font-size:11px;font-weight:700;color:#6b7280;display:block;margin:11px 0 4px;">📍 GPS — paste from Conota camera stamp / Google Maps</label>
               <div style="display:flex;gap:6px;">
                 <input id="vi-gps" placeholder="e.g. 8.59408, 123.35089" oninput="viGpsParse()" autocomplete="off" style="flex:1;min-width:0;padding:8px 10px;border:1.5px solid #e5e7eb;border-radius:8px;font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;">
+                <button type="button" id="vi-gps-locate" onclick="viGpsLocate()" title="Ask this device for its GPS position" style="display:none;padding:8px 11px;background:#fff;color:#025AC6;border:1.5px solid #025AC6;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;">📍 Use my location</button>
                 <button type="button" onclick="viGpsClear()" style="padding:8px 11px;background:#fff;color:#6b7280;border:1.5px solid #e5e7eb;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;">✕</button>
               </div>
               <div id="vi-gps-state" style="font-size:11px;margin-top:5px;font-weight:700;color:#9ca3af;">Paste coordinates — only real camera/Maps values, never estimated.</div>
@@ -4062,7 +4065,7 @@ try { if (localStorage.getItem('sl_login_v') !== '2') { localStorage.removeItem(
 <script defer src="js/dash.24.spawnfi.js?v=sfi1126a"></script>
 <script defer src="js/dash.25.agreements.js?v=agr1203e"></script>
 <!-- 🆕 New installs: save first, fill in later (2026-12-05; switch hq_install_gaps; test ?gaps=1) — Vendos → 🆕 New installs, Subscribers → 🆕 New -->
-<script defer src="js/dash.26.installgaps.js?v=ig1205d"></script>
+<script defer src="js/dash.26.installgaps.js?v=ig1214a"></script>
 <script defer src="js/dash.16.apps.js?v=ap1109r"></script>
 <script>(function(){
   /* Single loader. dash.0.core.js owns dash.1.harvest.js via window.ensureHarvest().
@@ -4074,7 +4077,7 @@ try { if (localStorage.getItem('sl_login_v') !== '2') { localStorage.removeItem(
     if (typeof window.ensureHarvest === 'function') return window.ensureHarvest();
     if (window.__hvLoaded) return; window.__hvLoaded = 1;   // fallback: core failed to load
     var s = document.createElement("script");
-    s.src = "js/dash.1.harvest.js?v=vp1126j"; s.async = false;
+    s.src = "js/dash.1.harvest.js?v=vp1214a"; s.async = false;
     document.head.appendChild(s);
   };
   if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",window.ensureHarvestJs);}else{window.ensureHarvestJs();}
