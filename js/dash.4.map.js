@@ -1045,7 +1045,9 @@ function sjSetOpenLink(src){ var a=document.getElementById('spawnjobs-open'); if
 // and the frame is sized to the space under the sticky top bar, so there is one scrollbar (the board's own). Switch off = old strip + old height.
 function sjFitFrame(){
   var p=document.getElementById('panel-spawnjobs'), f=document.getElementById('spawnjobs-frame');
-  if(!p||!f||!p.classList.contains('sj-full')||!p.classList.contains('active')) return;
+  var wide=!!(p&&f&&p.classList.contains('sj-full')&&p.classList.contains('active'));
+  document.body.classList.toggle('sj-wide', wide);   // full-width page wrapper only while this tab is on screen in full mode
+  if(!wide) return;
   var top=f.getBoundingClientRect().top+window.scrollY;
   f.style.height=Math.max(400, window.innerHeight-top)+'px';
 }
@@ -1104,6 +1106,7 @@ function showP(id, btn) {
   if(id==="joborders")  { colLoad(); }
   if((id==="spawntext"||id==="spawnfinance") && typeof window.spawnAppsShown==="function") window.spawnAppsShown(id);   // 2026-11-07 apps inside Vendo Monitor
   if(id==="employees" && typeof window.employeesTabShown==='function') window.employeesTabShown();   // 2026-11-19 digital employees chat
+  document.body.classList.toggle('sj-wide', false);   // any tab switch: back to the normal page width (sjFitFrame turns it on again for Spawn Jobs)
   if(id==="spawnjobs"){
     var frm=document.getElementById('spawnjobs-frame');
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
