@@ -1041,6 +1041,15 @@ function sjResolveFrame(){
   return Promise.race([call,limit]).then(function(v){ clearTimeout(timer); return v; });
 }
 function sjSetOpenLink(src){ var a=document.getElementById('spawnjobs-open'); if(a) a.setAttribute('href',src); }
+// 2026-12-14: with the switch on (src = jobs/office.html) the tab behaves like any other tab: the strip row is hidden (CSS .sj-full)
+// and the frame is sized to the space under the sticky top bar, so there is one scrollbar (the board's own). Switch off = old strip + old height.
+function sjFitFrame(){
+  var p=document.getElementById('panel-spawnjobs'), f=document.getElementById('spawnjobs-frame');
+  if(!p||!f||!p.classList.contains('sj-full')||!p.classList.contains('active')) return;
+  var top=f.getBoundingClientRect().top+window.scrollY;
+  f.style.height=Math.max(400, window.innerHeight-top)+'px';
+}
+window.addEventListener('resize', sjFitFrame);
 
 function showP(id, btn) {
   // Hide all fixed overlays when switching panels
@@ -1098,8 +1107,13 @@ function showP(id, btn) {
   if(id==="spawnjobs"){
     var frm=document.getElementById('spawnjobs-frame');
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
-      sjResolveFrame().then(function(src){ frm.src=src; sjSetOpenLink(src); });
+      sjResolveFrame().then(function(src){
+        frm.src=src; sjSetOpenLink(src);
+        var p=document.getElementById('panel-spawnjobs'); if(p) p.classList.toggle('sj-full', src==='jobs/office.html');
+        sjFitFrame();
+      });
     }
+    sjFitFrame();
   }
   if(id==="spawncloud"){
     // Panel is rendered natively into #sc-body (the old iframe is gone).
