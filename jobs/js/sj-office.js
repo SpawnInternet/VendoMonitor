@@ -9,10 +9,18 @@
   var AUTH_TTL = 24 * 60 * 60 * 1000;
   var OFFICE_BY = 'Steph'; // the command center is Steph's; the server checks she is an active office person
   var TZ = 'Asia/Manila';
+  // sj-09 (Wendell 2026-12-09): these job types go to field personnel only, one person at a time, like key jobs.
+  var FIELD_ONLY_TYPES = ['harvest_request', 'coin_exchange', 'cash_pickup'];
+  var TYPE_LABELS = {
+    harvest_request: 'Pa-harvest', coin_exchange: 'Coin exchange', cash_pickup: 'Cash pickup', vendo_transfer: 'Transfer',
+    relocation: 'Relocation', vendo_pullout: 'Pull-out', vendo_installation: 'Install (taod)', subscriber_installation: 'Install (taod)'
+  };
 
   // ---------- pure helpers ----------
+  function fieldOnly(job) { return !!job && (!!job.needs_key || FIELD_ONLY_TYPES.indexOf(job.type) >= 0); }
+  function typeLabel(t) { return TYPE_LABELS[t] || null; }
   function pickable(job, people) {
-    var key = !!(job && job.needs_key);
+    var key = fieldOnly(job);
     return (people || []).filter(function (p) { return !key || p.role === 'field'; });
   }
   function deliveryTicks(d) {
@@ -45,7 +53,23 @@
     person_not_found: 'This person has no staff record — PIN cannot be set here',
     bad_pin: 'Wrong owner PIN',
     too_many_attempts: 'Too many tries — wait 10 minutes',
-    locked: 'Too many tries — wait 10 minutes'
+    locked: 'Too many tries — wait 10 minutes',
+    // sj-09
+    chats_off: 'The chats lane is switched off (sj_cc_chats)',
+    addjob_off: 'Add job order is switched off (sj_cc_addjob)',
+    bad_type: 'That job type is not known',
+    not_found: 'That record was not found',
+    not_office_link: 'That link was made by the bot — only links made here can be undone here',
+    duplicate: 'This one already has an open job',
+    // sj-11
+    people_off: 'The People board is switched off (sj_cc_people)',
+    bad_name: 'Name: 2 to 40 letters, digits, spaces, dots or dashes',
+    bad_role: 'That role is not known',
+    already_on_roster: 'That name is already on the roster',
+    inactive_on_roster: 'That name is on the roster but inactive — reactivate it instead',
+    owner_row: 'The owner row cannot be changed here',
+    self: 'You cannot deactivate yourself',
+    office_pin_elsewhere: 'Office people get their PIN from the finance tool, not here'
   };
   function errorText(code, name) {
     if (code === 'not_on_roster') return (name || 'This person') + ' is not on the Spawn Jobs roster';
@@ -127,7 +151,8 @@
   var helpers = {
     pickable: pickable, deliveryTicks: deliveryTicks, ageLabel: ageLabel, errorText: errorText, rpcError: rpcError, makeGuard: makeGuard, readAuth: readAuth,
     outByPerson: outByPerson, partnerOffers: partnerOffers, buildPairs: buildPairs, pairsFromPeople: pairsFromPeople,
-    lineFlagView: lineFlagView, clockTime: clockTime, noMaterialsText: noMaterialsText
+    lineFlagView: lineFlagView, clockTime: clockTime, noMaterialsText: noMaterialsText,
+    fieldOnly: fieldOnly, typeLabel: typeLabel, FIELD_ONLY_TYPES: FIELD_ONLY_TYPES
   };
   root.SJOffice = helpers;
   if (typeof module !== 'undefined') module.exports = helpers;
@@ -217,13 +242,23 @@
       if (!S.pairsDirty) S.pairs = pairsFromPeople(res.people);
       render();
       if (root.SJOfficeMap && root.SJOfficeMap.update) { try { root.SJOfficeMap.update(res, new Date()); } catch (e) { /* the map must never break the board */ } }
+      if (root.SJOfficeChats && root.SJOfficeChats.load) { try { root.SJOfficeChats.load(); } catch (e) { /* sj-09 lane must never break the board */ } }
+      if (root.SJOfficeGroups && root.SJOfficeGroups.load) { try { root.SJOfficeGroups.load(); } catch (e) { /* sj-10 send board must never break the board */ } }
       return loadPeople();
     }).catch(function (e) { if (e.message !== 'login') showBoardError('Could not reach the server — will retry'); });
   }
   function loadPeople() {
-    return rpc('sj_office_people_v1', { p_by: OFFICE_BY }).then(function (res) {
-      if (!failed(res)) S.officePeople = res.people || [];
-      renderPeople();
+    // sj-11: js/sj-office-people.js draws the People board itself while switch sj_cc_people is on (one call, v2);
+    // otherwise, or if it is missing, the plain list below.
+    var M = root.SJOfficePeople;
+    var first = M && M.load ? M.load().catch(function () { return { handled: false }; }) : Promise.resolve({ handled: false });
+    return first.then(function (r) {
+      if (r && r.handled) { S.officePeople = r.people || []; return; }
+      if (r && r.people) { S.officePeople = r.people; renderPeople(); return; }
+      return rpc('sj_office_people_v1', { p_by: OFFICE_BY }).then(function (res) {
+        if (!failed(res)) S.officePeople = res.people || [];
+        renderPeople();
+      });
     }).catch(function () { /* board still works */ });
   }
   function showBoardError(msg) { var e = $('sjo-error'); e.textContent = msg; e.hidden = !msg; }
@@ -242,31 +277,85 @@
     $('sjo-ready-n').textContent = ready.length;
     renderOut(jobs, now);
     renderDone(done, now);
+    var out = by(['dispatched', 'in_progress']);
+    setFlow('sjo-flow-decide', review.length, countBy(review, function (j) { return sourceLabel(j.source); }));
+    setFlow('sjo-flow-send', ready.length, (function () { var k = ready.filter(function (j) { return fieldOnly(j); }).length; return k ? k + ' for field people only' : (ready.length ? 'pick who goes' : ''); })());
+    setFlow('sjo-flow-road', out.length, Object.keys(outByPerson(out)).sort().join(', '));
+    setFlow('sjo-flow-done', done.length, done.length ? 'finished today' : 'nothing finished yet');
     renderPairs();
     renderBanners(b.banners || [], now);
     renderSuggestions(b.suggestions || [], now);
     renderPeople();
     $('sjo-updated').textContent = 'Updated ' + manilaTime(now);
   }
+  // a lane lists its cards grouped by where they came from (Server, FB, Harvest, Office, Text), in that order
+  var SOURCE_ORDER = ['Server', 'FB', 'Harvest', 'Office', 'Text', 'Telegram'];
   function renderList(id, items, empty, build) {
     var box = $(id); clear(box);
     if (!items.length) { box.appendChild(h('p', { class: 'empty', text: empty })); return; }
-    items.forEach(function (j) { box.appendChild(build(j)); });
+    var groups = {}, names = [];
+    items.forEach(function (j) {
+      var k = sourceLabel(j.source) || 'Other';
+      if (!groups[k]) { groups[k] = []; names.push(k); }
+      groups[k].push(j);
+    });
+    names.sort(function (a, b) { var ia = SOURCE_ORDER.indexOf(a), ib = SOURCE_ORDER.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b); });
+    names.forEach(function (k) {
+      var src = groups[k][0].source;
+      var sec = h('section', { class: 'source-group' }, [
+        h('h3', {}, [pill(k, 'src src-' + src), h('span', { class: 'count', text: groups[k].length })]),
+        h('div', { class: 'job-grid' }, groups[k].map(build))
+      ]);
+      box.appendChild(sec);
+    });
   }
   function btn(text, cls, fn) { return h('button', { type: 'button', class: 'btn ' + cls, onclick: fn, text: text }); }
+
+  // where a job came from (job_orders.source) - shown as a quiet chip on every card
+  var SOURCE_LABELS = { mikrotik: 'Server', spawnfi: 'Server', facebook: 'FB', harvest: 'Harvest', office: 'Office', sms: 'Text', spawn_text: 'Text', telegram: 'Telegram' };
+  function sourceLabel(s) { return s ? (SOURCE_LABELS[s] || s) : null; }
 
   function jobCard(j, now, actions, extra) {
     var head = [pill(statusWord(j.status), 'st-' + j.status)];
     if (j.priority === 'urgent') head.push(pill('Urgent', 'urgent'));
     if (j.needs_key) head.push(pill('Needs a key', 'key'));
+    var tl = typeLabel(j.type);   // sj-09: chip for the non-repair types (pa-harvest, coin exchange, cash pickup, transfer, relocation, pull-out, install)
+    if (tl) head.push(pill(tl, FIELD_ONLY_TYPES.indexOf(j.type) >= 0 ? 'field' : 'type'));
+    var sl = sourceLabel(j.source);
+    if (sl) head.push(pill(sl, 'src src-' + j.source));
     head.push(h('span', { class: 'age', text: ageLabel(j.created_at, now) }));
     var rows = [h('div', { class: 'row-head' }, head), h('p', { class: 'issue', text: j.issue || j.type || 'Job' })];
     var meta = [j.area, j.address, j.customer, j.contact, j.group_code && ('Group ' + j.group_code), j.record && j.record.name].filter(Boolean);
     if (meta.length) rows.push(h('p', { class: 'meta', text: meta.join(' · ') }));
     if (j.notes) rows.push(h('p', { class: 'note', text: j.notes }));
     if (extra) rows.push(extra);
-    if (actions && actions.length) rows.push(h('div', { class: 'actions' }, actions));
-    return h('article', { class: 'job' + (j.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    var card = h('article', { class: 'job' + (j.priority === 'urgent' ? ' is-urgent' : '') }, rows);
+    // the board keeps cards short (CSS hides notes, proofs, materials); anything hidden opens in the popup
+    var acts = (actions || []).slice();
+    if (card.querySelector('.note')) acts.push(btn('Details', 'ghost small details', function () { openDetail(card, j.issue || j.type || 'Job'); }));
+    if (acts.length) card.appendChild(h('div', { class: 'actions' }, acts));
+    return card;
+  }
+  // popup with the whole card: a copy with the full class (CSS shows everything) and no buttons
+  function openDetail(card, title) {
+    var dlg = $('sjo-detail'); if (!dlg) return;
+    var copy = card.cloneNode(true);
+    copy.classList.add('full');
+    var a = copy.querySelector('.actions'); if (a) a.remove();
+    $('sjo-detail-title').textContent = title || 'Details';
+    var body = $('sjo-detail-body'); clear(body); body.appendChild(copy);
+    dlg.showModal();
+  }
+  // the five tiles under the top bar: one number and one line each
+  function setFlow(id, n, sub) {
+    var el = $(id); if (!el) return;
+    el.querySelector('.n').textContent = n;
+    el.querySelector('.s').textContent = sub || '';
+    el.classList.toggle('zero', !n);
+  }
+  function countBy(items, key) {
+    var m = {}; items.forEach(function (x) { var k = key(x); if (k) m[k] = (m[k] || 0) + 1; });
+    return Object.keys(m).map(function (k) { return m[k] + ' from ' + k; }).join(', ');
   }
   function statusWord(s) {
     return { pending_review: 'Needs a yes/no', 'new': 'New', open: 'Open', approved: 'Approved', dispatched: 'Sent', in_progress: 'In progress', resolved: 'Done' }[s] || s;
@@ -335,14 +424,13 @@
     $('sjo-done-toggle').setAttribute('aria-expanded', S.doneOpen ? 'true' : 'false');
     box.hidden = !S.doneOpen;
     if (!S.doneOpen) return;
-    if (!done.length) { box.appendChild(h('p', { class: 'empty', text: 'Nothing finished yet today.' })); return; }
-    done.forEach(function (j) {
-      var extra = h('div', {}, [
+    renderList('sjo-done', done, 'Nothing finished yet today.', function (j) {
+      var extra = h('div', { class: 'done-extra' }, [
         j.completed_at ? h('p', { class: 'meta', text: 'Finished ' + manilaTime(j.completed_at) + (j.crew && j.crew.length ? ' by ' + j.crew.join(', ') : '') }) : null,
         j.proof ? h('p', { class: 'note', text: 'Proof: ' + j.proof }) : null,
         noMaterialsText(j) ? h('p', { class: 'meta', text: noMaterialsText(j) }) : null
       ]);
-      box.appendChild(jobCard(j, now, null, extra));
+      return jobCard(j, now, null, extra);
     });
   }
 
@@ -462,6 +550,7 @@
     var ok = pickable(P.job, people), okNames = ok.map(function (p) { return p.name; });
     box.appendChild(h('p', { class: 'issue', text: P.job.issue || P.job.type || 'Job' }));
     if (P.job.needs_key) box.appendChild(h('p', { class: 'meta', text: 'This job needs a key, so only field personnel can take it.' }));
+    else if (fieldOnly(P.job)) box.appendChild(h('p', { class: 'meta', text: 'This kind of job goes to field personnel only — one person, like a key job.' }));
     ['lineman', 'field'].forEach(function (role) {
       var group = people.filter(function (p) { return p.role === role; });
       if (!group.length) return;
@@ -473,7 +562,7 @@
           [p.name + (p.open_jobs ? ' (' + p.open_jobs + ' open)' : ''), !enabled ? h('small', { text: ' needs a key' }) : null]);
       })));
     });
-    var offers = partnerOffers(P.sel, people, ok);
+    var offers = fieldOnly(P.job) ? [] : partnerOffers(P.sel, people, ok);   // one person only for field-only jobs
     if (offers.length) {
       box.appendChild(h('div', { class: 'chips offers' }, offers.map(function (p) {
         return h('button', { type: 'button', class: 'chip offer', onclick: function () { toggle(p.name); }, text: '+ ' + p.name });
@@ -485,7 +574,8 @@
   }
   function toggle(name) {
     var i = S.picker.sel.indexOf(name);
-    if (i >= 0) S.picker.sel.splice(i, 1); else S.picker.sel.push(name);
+    if (i >= 0) S.picker.sel.splice(i, 1);
+    else { if (fieldOnly(S.picker.job)) S.picker.sel = []; S.picker.sel.push(name); }   // field-only: a new pick replaces the old one
     renderPicker();
   }
   function wipePin() { $('sjo-pin-owner').value = ''; $('sjo-pin-new').value = ''; }
@@ -511,20 +601,82 @@
       ev.preventDefault();
       var d = $('sjo-pin'), owner = $('sjo-pin-owner').value, np = $('sjo-pin-new').value, name = d._name;
       if (!owner || !np) { toast('Enter the owner PIN and the new PIN', true); return; }
-      var body = { p_owner_pin: owner, p_name: name, p_new_pin: np };
+      // sj-11: while the People board is on, v2 (same owner-PIN rule; support / installer may get a PIN too; logged)
+      var v2 = !!(root.SJOfficePeople && root.SJOfficePeople.on && root.SJOfficePeople.on());
+      var body = v2 ? { p_by: OFFICE_BY, p_owner_pin: owner, p_name: name, p_new_pin: np } : { p_owner_pin: owner, p_name: name, p_new_pin: np };
       wipePin(); owner = np = null; // fields cleared as soon as the request is on its way
-      guard.run('pin', function () { return rpc('sj_office_pin_set_v1', body); }).then(function (res) {
+      guard.run('pin', function () { return rpc(v2 ? 'sj_office_pin_set_v2' : 'sj_office_pin_set_v1', body); }).then(function (res) {
         body = null;
         if (!res) return;
         if (failed(res)) { toast(errorText(res.error, name), true); return; }
-        d.close(); toast('PIN saved for ' + name + (res.created ? ' — account created' : ''));
+        d.close(); toast('PIN saved for ' + name + (res.created ? ' — login created' : ''));
+        if (v2) load();
       }).catch(function (e) { body = null; if (e.message !== 'login') toast('Could not reach the server', true); });
     });
   }
 
+  // sj-09: the small toolkit the chats-lane module (js/sj-office-chats.js) builds on. Same gateway call, same office person.
+  root.SJOfficeUI = {
+    h: h, clear: clear, pill: pill, btn: btn, rpc: rpc, act: act, failed: failed, toast: toast, askReason: askReason,
+    ageLabel: ageLabel, manilaTime: manilaTime, errorText: errorText, guard: guard, by: OFFICE_BY, reload: load,
+    typeLabel: typeLabel, fieldOnly: fieldOnly, openDetail: openDetail, setFlow: setFlow, openPin: openPin
+  };
+
+  // The page is a board of small panels. A click on a day tile or a panel's Show button puts THAT panel on the big screen
+  // (left) and lines the others up in a rail (right); Close, or the same tile again, puts the board back. Panels keep their
+  // ids, so render() keeps writing into them wherever they sit. The choice is remembered on this computer.
+  function wireScreens() {
+    var screen = $('sjo-screen'), rail = $('sjo-rail'); if (!screen || !rail) return;
+    var slots = {}, current = null;
+    function panelFor(key) { return doc.querySelector('.panel[data-screen="' + key + '"]'); }
+    function afterMove() {
+      setTimeout(function () {
+        try { window.dispatchEvent(new Event('resize')); if (root.SJOfficeMap && root.SJOfficeMap.update && S.board) root.SJOfficeMap.update(S.board, new Date()); } catch (e) { /* the map never breaks the board */ }
+      }, 60);
+    }
+    function putBack() {
+      var cur = screen.firstElementChild; if (!cur) return;
+      var back = slots[cur.getAttribute('data-screen')];
+      if (back && back.parentNode) back.parentNode.replaceChild(cur, back); else rail.insertBefore(cur, rail.firstChild);
+      cur.classList.remove('on-screen');
+      var vb = cur.querySelector('h2 .btn.view'); if (vb) vb.textContent = 'Show';
+    }
+    function mark(key) {
+      var tiles = doc.querySelectorAll('.flow a[data-screen]');
+      for (var i = 0; i < tiles.length; i++) tiles[i].classList.toggle('on', !!key && tiles[i].getAttribute('data-screen') === key);
+      doc.body.classList.toggle('has-screen', !!key);
+      try { localStorage.setItem('sjo_screen', key || ''); } catch (e) { /* private mode */ }
+    }
+    function show(key) {
+      if (!key || key === current) { putBack(); current = null; mark(null); afterMove(); return; }
+      var next = panelFor(key); if (!next) return;
+      putBack();
+      var ph = doc.createComment('screen slot');
+      next.parentNode.replaceChild(ph, next); slots[key] = ph;
+      screen.appendChild(next); next.classList.add('on-screen');
+      var vb = next.querySelector('h2 .btn.view'); if (vb) vb.textContent = 'Close';
+      current = key; mark(key); afterMove();
+    }
+    var tiles = doc.querySelectorAll('.flow a[data-screen]');
+    for (var i = 0; i < tiles.length; i++) (function (a) { a.addEventListener('click', function (ev) { ev.preventDefault(); show(a.getAttribute('data-screen')); }); })(tiles[i]);
+    var views = doc.querySelectorAll('.btn.view[data-view]');
+    for (var k = 0; k < views.length; k++) (function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-view')); }); })(views[k]);
+    var start = ''; try { start = localStorage.getItem('sjo_screen') || ''; } catch (e) { /* ignore */ }
+    if (start && panelFor(start) && !panelFor(start).hidden) show(start);
+    root.SJOfficeUI.showScreen = show;
+  }
+
+  // the clock in the header: Manila time, refreshed every half minute
+  function wireClock() {
+    var c = $('sjo-clock'); if (!c) return;
+    function tick() { try { c.textContent = new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { c.textContent = ''; } }
+    tick(); setInterval(tick, 30000);
+  }
+
   function init() {
     if (!auth) { showLoginPanel(); return; }
-    setupBanner(); wireDialogs();
+    setupBanner(); wireDialogs(); wireScreens(); wireClock();
+    var dc = $('sjo-detail-close'); if (dc) dc.addEventListener('click', function () { $('sjo-detail').close(); });
     $('sjo-day').addEventListener('change', function () { $('sjo-b-day').value = ''; S.pairsDirty = false; load(); });
     $('sjo-done-toggle').addEventListener('click', function () { S.doneOpen = !S.doneOpen; render(); });
     $('sjo-refresh').addEventListener('click', load);
@@ -532,5 +684,6 @@
     doc.addEventListener('visibilitychange', function () { if (!doc.hidden) load(); });
     load();
   }
-  init();
+  // first load after every script tag is parsed, so the sj-09 / sj-10 modules exist when the board answers
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init); else init();
 })(typeof self !== 'undefined' ? self : globalThis);
