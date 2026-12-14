@@ -1049,9 +1049,39 @@ function sjFitFrame(){
   document.body.classList.toggle('sj-wide', wide);   // full-width page wrapper only while this tab is on screen in full mode
   if(!wide) return;
   var top=f.getBoundingClientRect().top+window.scrollY;
-  f.style.height=Math.max(400, window.innerHeight-top)+'px';
+  var h=Math.max(400, window.innerHeight-top)+'px';
+  if(f.style.height!==h) f.style.height=h;   // only touch the frame when the number changes (a ResizeObserver below calls this too)
 }
 window.addEventListener('resize', sjFitFrame);
+// 2026-12-14 evening (Wendell: "i cannot scroll"). Seen once in Chrome: the wheel over the frame scrolled the outer page and the office
+// page inside did not move (keyboard neither), until the frame was laid out again. Three guards, all only while body.sj-wide:
+//  1. refit when the page above the frame changes height (the health strip appears after load) — ResizeObserver on body;
+//  2. a 1px height nudge once the office page has loaded — makes Chrome lay the frame out again;
+//  3. a wheel / Page Down / arrow that reaches the OUTER page while the pointer or focus is on the frame is handed to the office page
+//     (in the normal case those events never reach the outer page, so this changes nothing there).
+function sjNudgeFrame(){
+  var f=document.getElementById('spawnjobs-frame');
+  if(!f||!document.body.classList.contains('sj-wide')) return;
+  f.style.height=(f.getBoundingClientRect().height+1)+'px';
+  setTimeout(sjFitFrame, 60);   // a timer, not rAF: rAF and ResizeObserver pause in a background tab
+}
+(function(){
+  var f=document.getElementById('spawnjobs-frame'); if(!f) return;
+  var on=function(){ return document.body.classList.contains('sj-wide'); };
+  f.addEventListener('load', function(){ if(on()){ sjFitFrame(); setTimeout(sjNudgeFrame, 300); setTimeout(sjFitFrame, 1500); setTimeout(sjFitFrame, 4000); } });   // the late refits catch the health strip
+  if(window.ResizeObserver){ new ResizeObserver(function(){ if(on()) sjFitFrame(); }).observe(document.body); }
+  window.addEventListener('wheel', function(e){
+    if(!on() || e.target!==f || !f.contentWindow) return;
+    try{ f.contentWindow.scrollBy({top:e.deltaY, left:e.deltaX}); e.preventDefault(); }catch(x){}
+  }, {passive:false});
+  window.addEventListener('keydown', function(e){
+    if(!on() || document.activeElement!==f || !f.contentWindow) return;
+    var w=f.contentWindow, page=Math.round((w.innerHeight||600)*0.9);
+    var step={PageDown:page, PageUp:-page, ArrowDown:60, ArrowUp:-60, ' ':page, End:1e9, Home:-1e9}[e.key];
+    if(step===undefined) return;
+    try{ w.scrollBy({top:step}); e.preventDefault(); }catch(x){}
+  });
+})();
 
 function showP(id, btn) {
   // Hide all fixed overlays when switching panels
