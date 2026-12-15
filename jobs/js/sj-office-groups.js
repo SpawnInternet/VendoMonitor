@@ -152,7 +152,11 @@
       cb.checked = isSel(g, j);
     }
     var who = j.record ? j.record.name : (j.customer || '');
-    var meta = [j.area, j.address, who, j.contact].filter(Boolean).join(' · ');
+    // Wendell 2026-12-14: on vendo jobs the vendo's name is the big line, the issue goes under it
+    var vendoJob = j.record ? j.record.kind === 'vendo' : /^vendo/.test(j.type || '');
+    var title = (vendoJob && who) ? who : (j.issue || typeWord(j.type));
+    var sub = (vendoJob && who) ? (j.issue || typeWord(j.type)) : null;
+    var meta = [j.area, j.address, (vendoJob && who) ? null : who, j.contact].filter(Boolean).join(' · ');
     var tags = [
       (j.priority === 'high' || j.priority === 'urgent') ? pill(j.priority.toUpperCase(), 'urgent') : null,
       j.needs_key ? pill('Needs a key', 'key') : null,
@@ -178,7 +182,8 @@
       h('div', { class: 'gsel' }, [cb]),
       h('div', { class: 'gmain' }, [
         h('div', { class: 'row-head' }, tags.concat([h('span', { class: 'age', text: U.ageLabel(j.created_at, now) })])),
-        h('p', { class: 'issue', text: j.issue || typeWord(j.type) }),
+        h('p', { class: 'issue', text: title }),
+        sub ? h('p', { class: 'sub', text: sub }) : null,
         meta ? h('p', { class: 'meta', text: meta }) : null
       ]),
       h('div', { class: 'gact' }, acts)

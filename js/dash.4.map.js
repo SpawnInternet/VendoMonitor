@@ -1041,46 +1041,41 @@ function sjResolveFrame(){
   return Promise.race([call,limit]).then(function(v){ clearTimeout(timer); return v; });
 }
 function sjSetOpenLink(src){ var a=document.getElementById('spawnjobs-open'); if(a) a.setAttribute('href',src); }
-// 2026-12-14: with the switch on (src = jobs/office.html) the tab behaves like any other tab: the strip row is hidden (CSS .sj-full)
-// and the frame is sized to the space under the sticky top bar, so there is one scrollbar (the board's own). Switch off = old strip + old height.
+// 2026-12-14: with the switch on (src = jobs/office.html) the tab behaves like any other tab: the strip row is hidden (CSS .sj-full).
+// Evening (Wendell: "i cannot scroll", twice, after PR #43's guards): the frame's own scroll goes dead in Chrome. So the frame no
+// longer scrolls at all: the office page reports its height (postMessage {sj:'height'}) and the frame grows to it, and the
+// dashboard page scrolls like every other tab. The dashboard answers with the part of the frame on screen ({sj:'view'}) so the
+// office page can place its dialogs and toast where Steph is looking. Switch off = old strip + old fixed height.
+var sjInnerH=0;
 function sjFitFrame(){
   var p=document.getElementById('panel-spawnjobs'), f=document.getElementById('spawnjobs-frame');
   var wide=!!(p&&f&&p.classList.contains('sj-full')&&p.classList.contains('active'));
   document.body.classList.toggle('sj-wide', wide);   // full-width page wrapper only while this tab is on screen in full mode
   if(!wide) return;
   var top=f.getBoundingClientRect().top+window.scrollY;
-  var h=Math.max(400, window.innerHeight-top)+'px';
+  var h=Math.max(400, window.innerHeight-top, sjInnerH)+'px';
   if(f.style.height!==h) f.style.height=h;   // only touch the frame when the number changes (a ResizeObserver below calls this too)
+  sjTellView();
+}
+function sjTellView(){
+  var f=document.getElementById('spawnjobs-frame');
+  if(!f||!f.contentWindow||!document.body.classList.contains('sj-wide')) return;
+  var r=f.getBoundingClientRect();
+  try{ f.contentWindow.postMessage({sj:'view', top:Math.max(0, Math.round(-r.top)), h:Math.round(Math.min(window.innerHeight, r.bottom)-Math.max(0, r.top))}, location.origin); }catch(x){}
 }
 window.addEventListener('resize', sjFitFrame);
-// 2026-12-14 evening (Wendell: "i cannot scroll"). Seen once in Chrome: the wheel over the frame scrolled the outer page and the office
-// page inside did not move (keyboard neither), until the frame was laid out again. Three guards, all only while body.sj-wide:
-//  1. refit when the page above the frame changes height (the health strip appears after load) — ResizeObserver on body;
-//  2. a 1px height nudge once the office page has loaded — makes Chrome lay the frame out again;
-//  3. a wheel / Page Down / arrow that reaches the OUTER page while the pointer or focus is on the frame is handed to the office page
-//     (in the normal case those events never reach the outer page, so this changes nothing there).
-function sjNudgeFrame(){
-  var f=document.getElementById('spawnjobs-frame');
-  if(!f||!document.body.classList.contains('sj-wide')) return;
-  f.style.height=(f.getBoundingClientRect().height+1)+'px';
-  setTimeout(sjFitFrame, 60);   // a timer, not rAF: rAF and ResizeObserver pause in a background tab
-}
 (function(){
   var f=document.getElementById('spawnjobs-frame'); if(!f) return;
   var on=function(){ return document.body.classList.contains('sj-wide'); };
-  f.addEventListener('load', function(){ if(on()){ sjFitFrame(); setTimeout(sjNudgeFrame, 300); setTimeout(sjFitFrame, 1500); setTimeout(sjFitFrame, 4000); } });   // the late refits catch the health strip
-  if(window.ResizeObserver){ new ResizeObserver(function(){ if(on()) sjFitFrame(); }).observe(document.body); }
-  window.addEventListener('wheel', function(e){
-    if(!on() || e.target!==f || !f.contentWindow) return;
-    try{ f.contentWindow.scrollBy({top:e.deltaY, left:e.deltaX}); e.preventDefault(); }catch(x){}
-  }, {passive:false});
-  window.addEventListener('keydown', function(e){
-    if(!on() || document.activeElement!==f || !f.contentWindow) return;
-    var w=f.contentWindow, page=Math.round((w.innerHeight||600)*0.9);
-    var step={PageDown:page, PageUp:-page, ArrowDown:60, ArrowUp:-60, ' ':page, End:1e9, Home:-1e9}[e.key];
-    if(step===undefined) return;
-    try{ w.scrollBy({top:step}); e.preventDefault(); }catch(x){}
+  window.addEventListener('message', function(e){
+    var d=e.data;
+    if(e.origin!==location.origin || !d || d.sj!=='height' || e.source!==f.contentWindow) return;
+    sjInnerH=Math.max(0, d.h|0); sjFitFrame();
   });
+  f.addEventListener('load', function(){ sjInnerH=0; if(on()){ sjFitFrame(); setTimeout(sjFitFrame, 1500); setTimeout(sjFitFrame, 4000); } });   // the late refits catch the health strip
+  if(window.ResizeObserver){ new ResizeObserver(function(){ if(on()) sjFitFrame(); }).observe(document.body); }
+  var tick=false;
+  window.addEventListener('scroll', function(){ if(!on()||tick) return; tick=true; setTimeout(function(){ tick=false; sjTellView(); }, 80); }, {passive:true});
 })();
 
 function showP(id, btn) {
@@ -1142,7 +1137,7 @@ function showP(id, btn) {
     if(frm && (!frm.src || frm.src==='about:blank' || frm.src.endsWith('about:blank'))){
       sjResolveFrame().then(function(src){
         var full=(src==='jobs/office.html');
-        frm.src=full?src+'?v=sj1214a':src; sjSetOpenLink(frm.src);   // token = cache bump for the office page (Pages caches 10 min)
+        frm.src=full?src+'?v=sj1214b':src; sjSetOpenLink(frm.src);   // token = cache bump for the office page (Pages caches 10 min)
         var p=document.getElementById('panel-spawnjobs'); if(p) p.classList.toggle('sj-full', full);
         sjFitFrame();
       });

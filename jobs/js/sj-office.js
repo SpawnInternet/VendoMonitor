@@ -684,6 +684,32 @@
     doc.addEventListener('visibilitychange', function () { if (!doc.hidden) load(); });
     load();
   }
+  // In the Vendo Monitor Spawn Jobs tab (full mode) this page sits in a frame. 2026-12-14: the frame's own scroll went dead in
+  // Chrome, so the page reports its height and the frame grows to it; the dashboard page scrolls like every other tab (html.in-frame
+  // drops the 100vh rules and the sticky menu). The dashboard answers with the part of the frame on screen (--view-top / --view-h),
+  // which places dialogs and the toast where Steph is looking. Alone in a browser tab nothing here runs.
+  function wireFrame() {
+    if (root.parent === root) return;
+    var html = doc.documentElement, last = 0;
+    html.classList.add('in-frame');
+    function post() {
+      var h = Math.ceil(Math.max(doc.body.scrollHeight, doc.body.offsetHeight));
+      if (h === last) return;
+      last = h;
+      try { root.parent.postMessage({ sj: 'height', h: h }, location.origin); } catch (e) {}
+    }
+    if (root.ResizeObserver) new ResizeObserver(post).observe(doc.body);
+    root.addEventListener('load', post);
+    setInterval(post, 1500);
+    root.addEventListener('message', function (e) {
+      var d = e.data;
+      if (e.origin !== location.origin || !d || d.sj !== 'view') return;
+      html.style.setProperty('--view-top', (d.top | 0) + 'px');
+      html.style.setProperty('--view-h', Math.max(300, d.h | 0) + 'px');
+    });
+    post();
+  }
+  wireFrame();
   // first load after every script tag is parsed, so the sj-09 / sj-10 modules exist when the board answers
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init); else init();
 })(typeof self !== 'undefined' ? self : globalThis);
