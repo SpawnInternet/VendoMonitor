@@ -1299,9 +1299,11 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
      harvest_search       on  → floating vendo search button
      harvest_save_v2      on  → save through spawn-ops submit-harvest-v2 (v1 fallback)
      harvest_agreement_photo on → 📄 Agreement photo button on the vendo details (v14.2)
+     harvest_due_from_install on → a vendo never harvested counts its days from its install date
+                          (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.8';
+const APP_BUILD = 'v14.9';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2132,7 +2134,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.8';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.9';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -2597,9 +2599,11 @@ async function computeOverdue(){
     const dateMap={}, statusMap={};
     for(let i=0;i<vids.length;i+=300){
       const chunk = vids.slice(i,i+300);
-      const r2 = await fetch(`${SB}/rest/v1/vendos?id=in.(${chunk.join(',')})&select=id,last_harvest_date,last_harvest_any,status&limit=400`,{headers:HDR});
+      const r2 = await fetch(`${SB}/rest/v1/vendos?id=in.(${chunk.join(',')})&select=id,last_harvest_date,last_harvest_any,date_installed,status&limit=400`,{headers:HDR});
       const vs = await r2.json();
-      if(Array.isArray(vs)) vs.forEach(v=>{ dateMap[v.id]=_lhdShow(v); statusMap[v.id]=v.status; });
+      // v14.9 harvest_due_from_install: never harvested → count from the install date (due 30 days after install)
+      const _inst = hvOn('harvest_due_from_install');
+      if(Array.isArray(vs)) vs.forEach(v=>{ dateMap[v.id]=_lhdShow(v) || (_inst && v.date_installed ? String(v.date_installed).slice(0,10) : undefined); statusMap[v.id]=v.status; });
     }
 
     _ovdOverlay(items, dateMap, statusMap);
@@ -3609,7 +3613,10 @@ function renderVendoList(){
       item.status==='pulled_out'?'<span class="pill pill-red">📤 Pulled out</span>':'<span class="pill pill-gray">Tap to harvest</span>';
     const _lshow=_lhdShow(item);
     const lastH=_lshow?new Date(_lshow+'T12:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'})+(_lhdBook(item)?' 📒':''):'—';
-    const daysSince=_lshow?Math.floor((Date.now()-new Date(_lshow+'T12:00:00'))/(86400000)):null;
+    // v14.9 harvest_due_from_install: never harvested + install date known → age counts from the install
+    const _instD=(!_lshow && hvOn('harvest_due_from_install') && item.date_installed) ? String(item.date_installed).slice(0,10) : null;
+    const _ageFrom=_lshow||_instD;
+    const daysSince=_ageFrom?Math.max(0,Math.floor((Date.now()-new Date(_ageFrom+'T12:00:00'))/(86400000))):null;
     const lhdColor=item.status==='harvested'?'#9ca3af':daysSince===null?'#6b7280':daysSince>45?'#dc2626':daysSince>30?'#d97706':daysSince>14?'#025AC6':'#15803d';
     const daysBadgeCls=item.status==='harvested'?'pill-gray':daysSince===null?'pill-gray':daysSince>45?'pill-red':daysSince>30?'pill-amber':daysSince>14?'pill-blue':'pill-green';
     const _dLabel=daysSince===null?'Never':daysSince>=30?Math.floor(daysSince/30)+'mo '+Math.floor(daysSince%30)+'d':daysSince+'d';
@@ -3619,6 +3626,7 @@ function renderVendoList(){
     const ageCls = item.status==='harvested' ? '' : _unlinked ? 'age-unlinked' : daysSince===null ? 'age-never' : daysSince>45 ? 'age-late' : daysSince>30 ? 'age-due' : daysSince>14 ? 'age-ok' : 'age-fresh';
     const ageChip = item.status==='harvested' ? '' :
       _unlinked ? '<span class="vi-last age-unlinked">⚠ Not linked to a vendo <small>· office must fix</small></span>' :
+      _instD ? '<span class="vi-last '+ageCls+'">Never harvested <small>· installed '+_dLabel+' ago</small></span>' :
       '<span class="vi-last '+ageCls+'">'+(daysSince===null?'Never harvested':_dLabel+' ago')+' <small>· '+lastH+'</small></span>';
     const _ds = v4DateSources(item);
     const _fd = d => d ? new Date(d+'T12:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric'}) : '—';
