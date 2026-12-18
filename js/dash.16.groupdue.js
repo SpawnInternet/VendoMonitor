@@ -12,6 +12,10 @@
      • office_harvest_records.record_date (the BASHANG book, as imported)
    Due = active AND days since that date > the vendo's interval (default 30),
    or never harvested.
+   Switch spawn_settings.hq_due_from_install (read through v_hq_switches_v1), default off.
+   On (Wendell 2026-12-18): a vendo never harvested counts its days from
+   vendos.date_installed, as if the install were its last harvest — so a new
+   vendo is due 30 days after install, not on day one. No install date = still due.
 
    Self-installing: adds a third view button to the Overdue tab and its own
    panel, so dashboard.html only needs the <script> tag.
@@ -80,7 +84,7 @@ async function _gdFetchAll(){
   const V = {};
   for(let i=0; i<vids.length; i+=250){
     const chunk = vids.slice(i, i+250);
-    const b = await _gdGet(`${SB}/rest/v1/vendos?id=in.(${chunk.join(',')})&select=id,vendo_code,sheet_name,tg_name,owner_name,area,address,vlan,last_harvest_date,status,harvest_interval_days,harvest_interval,due_note&limit=300`, 'vendos');
+    const b = await _gdGet(`${SB}/rest/v1/vendos?id=in.(${chunk.join(',')})&select=id,vendo_code,sheet_name,tg_name,owner_name,area,address,vlan,last_harvest_date,date_installed,status,harvest_interval_days,harvest_interval,due_note&limit=300`, 'vendos');
     b.forEach(v => V[v.id] = v);
   }
 
@@ -100,12 +104,17 @@ async function _gdFetchAll(){
     const cur = book[r.vendo_id];
     if(!cur || r.record_date > cur.d) book[r.vendo_id] = {d:r.record_date, amt:r.amount};
   });
-  return {gs, items, V, app, book};
+  let inst = false;
+  try {
+    const sw = await _gdGet(`${SB}/rest/v1/v_hq_switches_v1?select=key,value&key=eq.hq_due_from_install`, 'switches');
+    inst = sw.some(s => s.key === 'hq_due_from_install' && String(s.value).trim().toLowerCase() === 'on');
+  } catch(_) { inst = false; }          // no answer = old rule
+  return {gs, items, V, app, book, inst};
 }
 
 /* ── 2. COMPUTE ───────────────────────────────────────────────────────── */
 function _gdCompute(raw){
-  const {gs, items, V, app, book} = raw;
+  const {gs, items, V, app, book, inst} = raw;
   const today = _gdManilaToday();
   const byGroup = {};
   gs.forEach(g => byGroup[g.id] = {g, rows:[]});
@@ -123,13 +132,15 @@ function _gdCompute(raw){
     const b = book[v.id]; if(b) cands.push({d:b.d, src:'book', amt:b.amt});
     cands.sort((x,y) => x.d < y.d ? 1 : x.d > y.d ? -1 : (x.src==='app' ? -1 : 1));
     const last = cands[0] || null;
-    const days = last ? _gdDaysBetween(last.d, today) : 9999;
     const iv = parseInt(v.harvest_interval_days || v.harvest_interval || 30, 10) || 30;
+    const fromInst = !last && inst && v.date_installed ? String(v.date_installed).slice(0,10) : null;
+    const days = last ? _gdDaysBetween(last.d, today) : fromInst ? Math.max(0, _gdDaysBetween(fromInst, today)) : 9999;
     byGroup[it.group_run_id].rows.push({
       id: v.id, code: v.vendo_code||'', name: v.sheet_name||v.tg_name||v.owner_name||('vendo #'+v.id),
       vlan: v.vlan, address: v.address||'', status: v.status||'', note: v.due_note||'',
       last: last ? last.d : null, src: last ? last.src : null, amt: last ? last.amt : null,
-      days, iv, due: (v.status==='active') && (!last || days > iv)
+      inst: fromInst,
+      days, iv, due: (v.status==='active') && (fromInst ? days > iv : (!last || days > iv))
     });
   });
   const sum = Object.values(byGroup).map(x => {
@@ -206,7 +217,7 @@ function gdRenderList(){
       <td style="padding:6px 8px;color:#9ca3af;">${i+1}</td>
       <td style="padding:6px 8px;"><b>${_gdEsc(r.code)}</b> ${_gdEsc(r.name)}${r.status!=='active'?' <span style="font-size:9px;color:#6b7280;">('+_gdEsc(r.status)+')</span>':''}<div style="font-size:10px;color:#9ca3af;">${_gdEsc(r.address)}</div></td>
       <td style="padding:6px 8px;">${r.vlan==null?'—':r.vlan}</td>
-      <td style="padding:6px 8px;">${r.last ? _gdMonDD(r.last)+' '+srcTag(r) : '<span style="color:#311A8E;font-weight:700;">never</span>'}</td>
+      <td style="padding:6px 8px;">${r.last ? _gdMonDD(r.last)+' '+srcTag(r) : '<span style="color:#311A8E;font-weight:700;">never</span>'+(r.inst ? ' <span style="font-size:10px;color:#6b7280;">· installed '+_gdMonDD(r.inst)+'</span>' : '')}</td>
       <td style="padding:6px 8px;font-weight:800;color:${ageCol(r)};">${r.days>=9999?'—':r.days}</td>
       <td style="padding:6px 8px;color:#6b7280;">${_gdPeso(r.amt)}</td>
       <td style="padding:6px 8px;"><input value="${_gdEsc(r.note)}" placeholder="note…" onchange="gdNote(${r.id}, this.value)" style="width:170px;padding:4px 6px;border:1px solid #e5e7eb;border-radius:6px;font-size:11px;font-family:inherit;"></td>
@@ -232,7 +243,7 @@ function gdCopyText(){
   const q = ((document.getElementById('gd-search')||{}).value||'').trim().toLowerCase();
   const due = s.rows.filter(r => r.due && (!q || (r.name+' '+r.code+' '+r.address+' '+(r.vlan||'')).toLowerCase().indexOf(q)>=0));
   const line = (r,i) => (i+1)+'. '+(r.code?r.code+' · ':'')+r.name
-    + (r.last ? '\n    last: '+_gdMonDD(r.last)+' ('+r.days+' days ago)' : '\n    last: never')
+    + (r.last ? '\n    last: '+_gdMonDD(r.last)+' ('+r.days+' days ago)' : '\n    last: never'+(r.inst ? ' (installed '+_gdMonDD(r.inst)+', '+r.days+' days ago)' : ''))
     + (r.note ? '\n    note: '+r.note : '');
   const section = (t, arr) => arr.length ? '\n\n'+t+' ('+arr.length+')\n\n'+arr.map(line).join('\n\n') : '';
   const txt = s.label.toUpperCase()+' — NOT YET HARVESTED'
