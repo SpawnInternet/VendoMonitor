@@ -1717,6 +1717,7 @@ async function rcAccountRow(id, btn){
   const row=_rcRow(id);
   const sv=row?_rcSurplus(row):null;
   if(sv==null||sv>=-20){ toast('This row is not short'); return; }
+  if(row.flag==='check'){ toast('This SpawnFi router is still being checked — not charged to anyone yet'); return; }
   const amt=Math.round(Math.abs(sv)*100)/100;
   const _go=await askConfirm({
     title:'💳 Charge to '+_rcEsc((row&&row.collector)||'collector')+"'s account",
@@ -1825,6 +1826,101 @@ function rcCustomRange(){
   rcRun();
 }
 
+// ── 📶 SPAWNFI SALES IN RECON (2026-12-23) ─────────────────────────────
+// Switch spawn_settings.hq_recon_spawnfi (read through v_hq_switches_v1), default off → every number, label and
+// button below stays exactly as before. Test link: add ?rcsfi=1 to the dashboard URL.
+// On: income = Telegram + Cloud + SpawnFi (harvests.spawnfi_income, filled by the database for the same window),
+// and a vendo with no sales at all reads "No sales data" instead of a surplus.
+// hq_recon_spawnfi_routers = routers whose sale count is proven against coins. On any other router a short is shown
+// as "🔎 Checking count": no red, no 💳 Account, because that router still reports more than the coins.
+const _rcS = { on:false, ok:false, swAt:0, sitesAt:0, trusted:[], lane:{}, byId:{}, err:'' };
+function _rcSfiOn(){ return _rcS.on && _rcS.ok; }
+function _rcNoTgW(){ return _rcSfiOn() ? 'no sales data' : 'no TG'; }
+async function _rcSfiGet(path){
+  const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const r=await fetch(`${_SB}/rest/v1/${path}`,{headers:_HDR,signal:ctl.signal});
+    const j=await r.json();
+    if(!r.ok||!Array.isArray(j)) throw new Error((j&&(j.error||j.message))||('HTTP '+r.status));
+    return j;
+  } finally { clearTimeout(t); }
+}
+async function _rcSfiSwitch(){
+  const forced=/[?&]rcsfi=1\b/.test(location.search);
+  if(Date.now()-_rcS.swAt<60000) return _rcS.on;
+  try{
+    const m={}; (await _rcSfiGet('v_hq_switches_v1?key=in.(hq_recon_spawnfi,hq_recon_spawnfi_routers)&select=key,value')).forEach(x=>{ m[x.key]=String(x.value||'').trim().toLowerCase(); });
+    _rcS.on = forced || m.hq_recon_spawnfi==='on';
+    _rcS.trusted=(m.hq_recon_spawnfi_routers||'').split(',').map(s=>s.trim()).filter(Boolean);
+    _rcS.swAt=Date.now();
+  }catch(e){ if(!_rcS.swAt) _rcS.on=forced; }   // cannot read the switch → keep what we had (off on first load)
+  return _rcS.on;
+}
+async function _rcSfiPrep(from,to){
+  if(!(await _rcSfiSwitch())) return;
+  try{
+    const jobs=[];
+    if(rcBypassCache || Date.now()-_rcS.sitesAt>300000) jobs.push((async()=>{
+      const lane={};
+      for(let off=0;;off+=1000){
+        const d=await _rcSfiGet(`v_spawnfi_sites_v2?link_status=eq.linked&vendo_id=not.is.null&select=vendo_id,router_name,vlan,site_name&order=router_name,vlan&limit=1000&offset=${off}`);
+        d.forEach(s=>{ (lane[s.vendo_id]=lane[s.vendo_id]||[]).push(s); });
+        if(d.length<1000) break;
+      }
+      _rcS.lane=lane; _rcS.sitesAt=Date.now();
+    })());
+    jobs.push((async()=>{
+      for(let off=0;;off+=1000){
+        const d=await _rcSfiGet(`harvests?harvest_date=gte.${from}&harvest_date=lte.${to}&select=id,spawnfi_income,recon_window_start&order=id&limit=1000&offset=${off}`);
+        d.forEach(h=>{ _rcS.byId[h.id]=h; });
+        if(d.length<1000) break;
+      }
+    })());
+    await Promise.all(jobs);
+    _rcS.ok=true; _rcS.err='';
+  }catch(e){ _rcS.ok=false; _rcS.err=String((e&&e.message)||e); console.warn('[recon] SpawnFi sales not loaded',e); }
+}
+function _rcSfiTrusted(r){ return !(r.sfi_lanes||[]).length || r.sfi_lanes.every(s=>_rcS.trusted.includes(String(s.router_name).toLowerCase())); }
+// Adds SpawnFi to rows that already carry Telegram / Cloud income. Pure on the rows: off → same array back, untouched.
+function _rcSfiApply(rows){
+  if(!_rcSfiOn()) return rows;
+  rows.forEach(r=>{
+    const lanes=(r.vendo_id!=null && _rcS.lane[r.vendo_id])||[], d=_rcS.byId[r.id]||{};
+    r._tgOnly={gap:r.gap, flag:r.flag};          // what the Telegram-only screen saves; used by the write-back
+    r.sfi_lanes=lanes;
+    r.spawnfi_income = lanes.length && d.spawnfi_income!=null ? Number(d.spawnfi_income) : null;
+    if(!r.rpc_window_start && d.recon_window_start) r.rpc_window_start=String(d.recon_window_start).slice(0,16).replace('T',' ');
+    const coins=Number(r.coins_total||0);
+    const total=Number(r.tg_income||0)+Number(r.cloud_income||0)+Number(r.spawnfi_income||0);
+    const paused=Array.isArray(r.book_inside) && r.book_inside.length>0;
+    if(!(total>0)){ r.total_income=null; r.gap=null; r.gap_pct=null; r.flag='nodata'; return; }
+    r.total_income=total; r.gap=Math.round((total-coins)*100)/100;
+    r.gap_pct=coins>0?Math.abs(r.gap)/coins*100:null;
+    r.flag = paused ? 'paused' : Math.abs(r.gap)<=20 ? 'ok' : r.gap<0 ? 'warn' : (r.spawnfi_income>0 && !_rcSfiTrusted(r)) ? 'check' : 'alert';
+  });
+  // "repeat short" must use the previous round's new verdict, not its Telegram-only one
+  const by={}; rows.forEach(r=>{ if(r.vendo_id!=null) (by[r.vendo_id]=by[r.vendo_id]||[]).push(r); });
+  Object.values(by).forEach(a=>{
+    a.sort((x,y)=>String(x.harvested_at||x.harvest_date||'').localeCompare(String(y.harvested_at||y.harvest_date||'')));
+    a.forEach((r,i)=>{
+      const p=a[i-1];
+      if(p) r.prev_harvest={...(r.prev_harvest||{}), date:p.harvest_date, coins:Number(p.coins_total||0), short:p.flag==='alert'};
+      else if(r.prev_harvest && !_rcSfiTrusted(r)) r.prev_harvest={...r.prev_harvest, short:false};
+    });
+  });
+  return rows;
+}
+function _rcSfiName(r){ return (r&&r.sfi_lanes||[]).map(s=>(s.site_name||'(no name)')+' · '+s.router_name+' VLAN '+s.vlan).join(' + '); }
+// The line under the filters: what is being compared, and a plain warning when SpawnFi did not load.
+function _rcSfiFormula(){
+  const el=document.getElementById('rc-formula'); if(!el) return;
+  if(el.dataset.v1==null) el.dataset.v1=el.innerHTML;
+  if(_rcS.on && !_rcS.ok){ el.innerHTML='<b style="color:#DF1A35;">⚠ SpawnFi sales did not load — this page is counting Telegram only. Press ↻ Refresh live.</b> <span style="color:#8a93a9;">'+_rcEsc(_rcS.err)+'</span>'; return; }
+  el.innerHTML=_rcSfiOn()
+    ? 'Formula: <b>Telegram + SpawnFi − Coins</b> · 🔴 Deficit = coins less than sales (money may be missing) &nbsp; 🟡 Surplus = coins more than sales &nbsp; ✅ OK &nbsp; 🔎 Checking count = this SpawnFi router still counts more than the coins, so a short is not proven'
+    : el.dataset.v1;
+}
+
 async function rcRun(){
   console.log('[rcRun] called');
   try {
@@ -1838,6 +1934,7 @@ async function rcRun(){
   const el = document.getElementById('rc-content');
   document.getElementById('rc-count').textContent='';
   rcAllRows=[];
+  await _rcSfiPrep(from,to);   // returns at once while the switch is off
   // Try bucket cache first
   const _RC_BUCKET = 'https://cviraqfhphhsonjmrtvu.supabase.co/storage/v1/object/public/harvest-history-cache/recon_cache.json';
   if (!rcBypassCache) try {
@@ -1877,10 +1974,10 @@ async function rcRun(){
             is_admin:!row.route_code||row.route_code.toUpperCase()==='ADMIN'||row.route_code.toUpperCase()==='MANUAL'
           };
         };
-        rcAllRows = d.rows.filter(r=>{
+        rcAllRows = _rcSfiApply(d.rows.filter(r=>{
           const hd = r.harvest_date || '';
           return hd >= from && hd <= to;
-        }).map(mapCached);
+        }).map(mapCached));
         if(Array.isArray(d.suspicious_tx)) window._rcSuspiciousTx = d.suspicious_tx;
         const age = Math.round((Date.now() - new Date(d.generated_at||0).getTime())/60000);
         rcFilter();
@@ -1942,7 +2039,7 @@ async function rcRun(){
       is_admin:!row.route_code||row.route_code.toUpperCase()==='ADMIN'||row.route_code.toUpperCase()==='MANUAL'
     };
   };
-  rcAllRows=harvestRows.map(_rcFromSaved);
+  rcAllRows=_rcSfiApply(harvestRows.map(_rcFromSaved));
   const savedAt=harvestRows.map(r=>r.recon_at).filter(Boolean).sort().pop();
   const allSaved = harvestRows.every(r=>r.recon_at && r.tg_income!=null);
   rcFilter();
@@ -2110,6 +2207,7 @@ async function rcRun(){
       route_code:rc,is_admin:isAdmin
     };
   });
+  _rcSfiApply(rcAllRows);
 
   // Phase 2 done — swap the live figures in and clear the "updating" badge.
   rcFilter();
@@ -2119,8 +2217,11 @@ async function rcRun(){
   // matched row on every live read — hundreds of writes per Refresh click,
   // which is what made Refresh slow and the DB busy.
   const _num=v=>v==null?null:Math.round(Number(v)*100)/100;
-  const toSave = rcAllRows.filter(r=>r.tg_income!=null && (
-    _num(r.tg_income)!==_num(r._saved_tg) || _num(r.gap)!==_num(r._saved_gap) || (r.flag||null)!==(r._saved_flag||null)));
+  // SpawnFi on: a vendo with a SpawnFi line is never written here — the database (spawn_recon_one) owns its verdict,
+  // and a Telegram-only gap would overwrite it. SpawnFi on but not loaded: nothing is saved at all. Every other row saves exactly what it saved before.
+  const _v1=r=>_rcSfiOn()&&r._tgOnly ? r._tgOnly : r;
+  const toSave = rcAllRows.filter(r=>r.tg_income!=null && !(_rcS.on && !_rcS.ok) && !(_rcSfiOn() && (r.sfi_lanes||[]).length) && (
+    _num(r.tg_income)!==_num(r._saved_tg) || _num(_v1(r).gap)!==_num(r._saved_gap) || (_v1(r).flag||null)!==(r._saved_flag||null)));
   if(toSave.length){
     (async()=>{
       for(let i=0;i<toSave.length;i+=50){
@@ -2130,7 +2231,7 @@ async function rcRun(){
             fetch(`${_SB}/rest/v1/harvests?id=eq.${r.id}`,{
               method:'PATCH',
               headers:{..._HDR,'Prefer':'return=minimal'},
-              body:JSON.stringify({tg_income:r.tg_income,recon_gap:r.gap,recon_flag:r.flag,recon_at:new Date().toISOString()})
+              body:JSON.stringify({tg_income:r.tg_income,recon_gap:_v1(r).gap,recon_flag:_v1(r).flag,recon_at:new Date().toISOString()})
             })
           ));
         }catch(e){}
@@ -2327,6 +2428,11 @@ async function rcShowNames(vendoName, sheetName, tgName, area, harvestRow){
           ${tgName?'<div style="font-size:10px;color:#15803d;margin-top:4px;">Used for TG income matching</div>':'<div style="font-size:10px;color:#d97706;margin-top:4px;">⚠ No TG income can be fetched</div>'}
         </div>
       </div>
+      ${harvestRow&&_rcSfiOn()?`<div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:12px;margin-bottom:12px;">
+        <div style="font-size:10px;font-weight:700;color:#5b21b6;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">📶 SpawnFi Name</div>
+        <div style="font-size:13px;font-weight:600;color:#3b0764;">${_rcEsc(_rcSfiName(harvestRow))||'<span style="color:#9ca3af;font-style:italic;font-weight:400;">Not linked</span>'}</div>
+        <div style="font-size:11px;color:#44506b;margin-top:6px;">Dates compared: <b>${_rcEsc(harvestRow.rpc_window_start||harvestRow.harvest_window_start||'—')}</b> → <b>${_rcEsc(harvestRow.rpc_submitted_at||harvestRow.harvest_date||'—')}</b></div>
+      </div>`:''}
       <div style="background:#f8faff;border:1px solid #e0e7ff;border-radius:10px;padding:14px;margin-bottom:12px;">
         <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:10px;">Edit Names</div>
         <div style="margin-bottom:8px;">
@@ -2774,6 +2880,7 @@ async function rcnUnlink(vendoName, opts){
 
 function rcFilter(){
   _rcEnsureCss();
+  _rcSfiFormula();
   _rcComputeSharedFeeds(rcAllRows);
   if(typeof rcMode!=='undefined' && rcMode==='statement' && typeof rcStRender==='function') rcStRender();
   const area=document.getElementById('rc-area').value;
@@ -2871,13 +2978,17 @@ function rcFilter(){
             ${deficitN?`<span class="rcg-pill" style="background:#fee2e2;color:#DF1A35;">${deficitN} DEFICIT</span>`:''}
             ${surplusN?`<span class="rcg-pill" style="background:#fef3c7;color:#b45309;">${surplusN} SURPLUS</span>`:''}
             ${st.accountN?`<span class="rcg-pill" title="Shortages charged to this collector's account in this date range" style="background:#fde8e8;color:#DF1A35;border:1px dashed #fca5a5;">💳 ${st.accountN} · ${fmtP(st.accountAmt)}</span>`:''}
-            ${unmatchedN?`<span class="rcg-pill" title="${unmatchedN} harvests have no TG name linked, holding ${fmtP(unmatchedCoins)} in coins. Not counted as deficit — they need a TG match first." style="background:#e4e9fb;color:#4338ca;">🔗 ${unmatchedN} NO TG</span>`:''}
-            ${(!deficitN&&!surplusN)?`<span class="rcg-pill" style="background:#d9f7e4;color:#0f8c43;">✅ OK</span>`:''}
+            ${st.checkN?`<span class="rcg-pill" title="Sales are higher than the coins, but this SpawnFi router still counts more than the coins everywhere. Not proven short, not counted as deficit." style="background:#e0f2fe;color:#0369a1;">🔎 ${st.checkN} CHECKING COUNT</span>`:''}
+            ${unmatchedN&&_rcSfiOn()?`<span class="rcg-pill" title="${unmatchedN} harvests have no Telegram and no SpawnFi sales in their dates, holding ${fmtP(unmatchedCoins)} in coins. Not counted as surplus or deficit." style="background:#e4e9fb;color:#4338ca;">${unmatchedN} NO SALES DATA</span>`:unmatchedN?`<span class="rcg-pill" title="${unmatchedN} harvests have no TG name linked, holding ${fmtP(unmatchedCoins)} in coins. Not counted as deficit — they need a TG match first." style="background:#e4e9fb;color:#4338ca;">🔗 ${unmatchedN} NO TG</span>`:''}
+            ${(!deficitN&&!surplusN&&!st.checkN&&!(_rcSfiOn()&&unmatchedN===st.count))?`<span class="rcg-pill" style="background:#d9f7e4;color:#0f8c43;">✅ OK</span>`:''}
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
-          <div class="rcg-tile" style="background:#eff5ff;"><div class="v" style="color:#025AC6;">${fmtP(colCoins)}</div><div class="l" style="color:#7a86a5;">Coins${unmatchedN?' (matched)':''}</div></div>
-          <div class="rcg-tile" style="background:#edfbf3;"><div class="v" style="color:#0f8c43;">${fmtP(colTG)}</div><div class="l" style="color:#7a86a5;">TG Income</div></div>
+          <div class="rcg-tile" style="background:#eff5ff;"><div class="v" style="color:#025AC6;">${fmtP(colCoins)}</div><div class="l" style="color:#7a86a5;">Coins${unmatchedN?(_rcSfiOn()?' (with sales data)':' (matched)'):''}</div></div>
+          ${_rcSfiOn()?`<div class="rcg-tile" style="background:#eef9f5;"><div class="v" style="color:#028867;">${fmtP(st.tg+st.cloud+st.sfi)}</div><div class="l" style="color:#7a86a5;">Total sales</div></div>
+          <div class="rcg-tile" style="background:#edfbf3;"><div class="v" style="color:#0f8c43;">${fmtP(colTG)}</div><div class="l" style="color:#7a86a5;">Telegram</div></div>
+          <div class="rcg-tile" style="background:#f3efff;"><div class="v" style="color:#5b21b6;">${fmtP(st.sfi)}</div><div class="l" style="color:#7a86a5;">SpawnFi</div>${st.cloud?`<div style="font-size:9.5px;color:#7a86a5;">+ ${fmtP(st.cloud)} Cloud</div>`:''}</div>`
+          :`<div class="rcg-tile" style="background:#edfbf3;"><div class="v" style="color:#0f8c43;">${fmtP(colTG)}</div><div class="l" style="color:#7a86a5;">TG Income</div></div>`}
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-top:7px;">
           <div class="rcg-tile" style="background:#edfbf3;"><div class="v" style="color:#0f8c43;">${exactN}</div><div class="l" style="color:#0f8c43;">✅ Exact</div></div>
@@ -2923,7 +3034,7 @@ function _rcSurplus(r){ return r.gap==null ? null : -Number(r.gap); }
 function _rcFeedLast(name){ const f=window._rcFeed; return (f && f.names && name) ? (f.names[name]||null) : null; }
 function _rcFeedSilent(r){
   if(!r.tg_name || !window._rcFeed) return false;
-  if(Number(r.tg_income)>0 || Number(r.cloud_income)>0) return false;
+  if(Number(r.tg_income)>0 || Number(r.cloud_income)>0 || Number(r.spawnfi_income)>0) return false;
   const last=_rcFeedLast(r.tg_name);
   const ws=String(r.rpc_window_start||r.harvest_window_start||r.window_start||'').slice(0,10);
   if(!last) return true;                 // not seen in the last 120 days at all
@@ -2932,7 +3043,7 @@ function _rcFeedSilent(r){
 // Rule 7: short this round AND short the round before, both with a clean window.
 function _rcIsRepeatShort(r){ return r.flag==='alert' && !!(r.prev_harvest && r.prev_harvest.short) && !_rcFeedSilent(r) && !_rcIsSharedFeed(r); }
 function _rcIsPaused(r){ return r.flag==='paused'; }
-function _rcIsZeroTg(r){ return !!r.tg_name && r.tg_income===0 && !(Number(r.cloud_income)>0) && Number(r.coins_total||0)>0; }
+function _rcIsZeroTg(r){ return !!r.tg_name && r.tg_income===0 && !(Number(r.cloud_income)>0) && !(Number(r.spawnfi_income)>0) && Number(r.coins_total||0)>0; }
 // One coin vendo cannot take >₱2,000/day. A value like that means a bad
 // transaction in the feed (a parsed "total" message) or a wrong link.
 // One TG name feeding MORE THAN ONE machine: every machine on that name
@@ -2973,7 +3084,7 @@ function _rcDays(r){
 }
 function _rcStats(rows){
   const s={count:rows.length, coins:0, tg:0, cloud:0, gap:0, exactN:0, surplusN:0, deficitN:0,
-           surplusAmt:0, deficitAmt:0, unmatchedN:0, unmatchedCoins:0, zeroN:0, confirmed:0, autoN:0, accountN:0, accountAmt:0, pausedN:0, repeatN:0, repeatAmt:0};
+           surplusAmt:0, deficitAmt:0, unmatchedN:0, unmatchedCoins:0, zeroN:0, confirmed:0, autoN:0, accountN:0, accountAmt:0, pausedN:0, repeatN:0, repeatAmt:0, sfi:0, checkN:0, checkAmt:0};
   rows.forEach(r=>{
     // 'auto' counts as confirmed work done — but stays its own kind, and is
     // always reversible (undo, unlink, window edit all clear it).
@@ -2989,6 +3100,8 @@ function _rcStats(rows){
     s.coins+=Number(r.coins_total||0);
     s.tg+=Number(r.tg_income||0);
     s.cloud+=Number(r.cloud_income||0);
+    s.sfi+=Number(r.spawnfi_income||0);
+    if(r.flag==='check'){ s.checkN++; s.checkAmt+=Number(r.gap); return; }   // not a verdict: kept out of net / deficit
     s.gap+=Number(r.gap);
     const v=-Number(r.gap);
     if(Math.abs(v)<=20) s.exactN++;
@@ -3008,6 +3121,7 @@ const _RC_FILTERS = [
   ['all',     'All',           r=>true],
   ['deficit', '🔴 Deficit',    r=>r.flag==='alert'],
   ['repeat',  '🔁 Repeat short', r=>_rcIsRepeatShort(r)],
+  ['check',   '🔎 Checking count', r=>r.flag==='check'],
   ['paused',  '📱 Not in app',  r=>_rcIsPaused(r)],
   ['surplus', '🟡 Surplus',    r=>r.flag==='warn'],
   ['exact',   '✅ Exact',      r=>r.flag==='ok'],
@@ -3025,7 +3139,7 @@ const _RC_FILTERS = [
 ];
 function _rcSearchHit(r,q){
   if(!q) return true;
-  return [r.sheet_name,r.tg_name,r.area,r.route_code,r.admin_notes,r.harvest_date].some(x=>x&&String(x).toLowerCase().includes(q));
+  return [r.sheet_name,r.tg_name,_rcSfiName(r),r.area,r.route_code,r.admin_notes,r.harvest_date].some(x=>x&&String(x).toLowerCase().includes(q));
 }
 
 // ── DESIGN SYSTEM (scoped: #rc-modal …, global: .rcg-… collector cards) ──
@@ -3163,6 +3277,8 @@ function _rcFlagPill(f, h){
     const t=bi.map(b=>String(b.date).slice(5)+' ₱'+Math.round(b.amount)).join(', ');
     return `<span class="rca-pill" style="background:#ede9fe;color:#5b21b6;" title="BASHANG shows a harvest on ${_rcEsc(t)} that is not in the app. The income window really ends there, so coins vs TG is not comparable until the collector enters it in the app.">📱 book ${_rcEsc(t)} not in app</span>`;
   }
+  if(f==='check') return '<span class="rca-pill" style="background:#e0f2fe;color:#0369a1;" title="Sales are higher than the coins, but this SpawnFi router counts more than the coins on most vendos. Not proven short yet.">🔎 Checking count</span>';
+  if(f==='nodata' && _rcSfiOn()) return '<span class="rca-pill" style="background:#e8eef9;color:#3b5b8c;" title="No Telegram and no SpawnFi sale inside these dates">No sales data</span>';
   if(f==='alert' && h && _rcIsRepeatShort(h)) return '<span class="rca-pill" style="background:#fee2e2;color:#DF1A35;" title="Short this round and the round before (both clean windows)">🔴 Short · 🔁 repeat</span>';
   return f==='alert' ? '<span class="rca-pill" style="background:#fee2e2;color:#DF1A35;">🔴 Short</span>'
        : f==='warn'  ? '<span class="rca-pill" style="background:#fef3c7;color:#b45309;">🟡 Surplus</span>'
@@ -3181,15 +3297,18 @@ function _rcSumHtml(rows){
   const net=-s.gap;
   const word = Math.abs(net)<=20 ? '' : net>0 ? ' surplus' : ' short';
   return `<span>Coins: <b>${_php(s.coins)}</b></span><span>TG: <b>${_php(s.tg)}</b></span>`
+    + (_rcSfiOn()?`<span style="color:#5b21b6;">SpawnFi: <b>${_php(s.sfi)}</b></span>`:'')
     + (s.cloud?`<span style="color:#028867;">Cloud: <b>${_php(s.cloud)}</b></span>`:'')
     + `<span>Net: ${_rcSigned(net)}<span style="color:#8a93a9;">${word}</span></span>`
-    + (s.unmatchedN?`<span style="color:#4338ca;" title="Coins from harvests with no TG match — not counted above">+${_php(s.unmatchedCoins)} no TG</span>`:'');
+    + (s.unmatchedN?`<span style="color:#4338ca;" title="Coins from harvests with ${_rcSfiOn()?'no sales data':'no TG match'} — not counted above">+${_php(s.unmatchedCoins)} ${_rcNoTgW()}</span>`:'')
+    + (s.checkN?`<span style="color:#0369a1;" title="Not part of Net">🔎 ${s.checkN} checking</span>`:'');
 }
 function _rcCountPills(rows){
   const s=_rcStats(rows);
   return (s.deficitN?`<span class="rca-pill" style="background:#fee2e2;color:#DF1A35;">${s.deficitN} DEFICIT</span>`:'')
        + (s.surplusN?`<span class="rca-pill" style="background:#fef3c7;color:#b45309;">${s.surplusN} SURPLUS</span>`:'')
-       + (s.unmatchedN?`<span class="rca-pill" style="background:#e4e9fb;color:#4338ca;">${s.unmatchedN} NO TG</span>`:'')
+       + (s.unmatchedN?`<span class="rca-pill" style="background:#e4e9fb;color:#4338ca;">${s.unmatchedN} ${_rcNoTgW().toUpperCase()}</span>`:'')
+       + (s.checkN?`<span class="rca-pill" style="background:#e0f2fe;color:#0369a1;">🔎 ${s.checkN}</span>`:'')
        + `<span class="rca-pill" style="background:${s.confirmed===s.count?'#d9f7e4':'#eef1f8'};color:${s.confirmed===s.count?'#0f8c43':'#64748b'};">☑ ${s.confirmed}/${s.count}</span>`;
 }
 
@@ -3214,11 +3333,13 @@ function _rcRowHtml(h, showCloud, flat){
   const fcls = h.flag==='alert'?'f-alert':h.flag==='warn'?'f-warn':h.flag==='nodata'?'f-nodata':h.flag==='paused'?'f-paused':'';
   const done = h.reconcile_status==='ok' || h.reconcile_status==='auto' || h.reconcile_status==='account';
   const name = h.sheet_name ? _rcEsc(h.sheet_name) : '<span style="color:#9ca3af;font-style:italic;">unmatched</span>';
-  const noTg = !h.tg_name ? '<span class="rca-pill" style="background:#fef3c7;color:#b45309;font-size:9px;padding:0 6px;margin-left:5px;">no TG</span>' : '';
+  const sfiN = _rcSfiOn() ? _rcSfiName(h) : '';
+  const noTg = (!h.tg_name && !sfiN) ? '<span class="rca-pill" style="background:#fef3c7;color:#b45309;font-size:9px;padding:0 6px;margin-left:5px;">no TG</span>' : '';
   const unlinkKey = h.sheet_name||h.tg_name;
   const _al=_rcAliasesOf(h.vendo_id);
   const aliasChip=_al.length?`<span class="rca-pill" style="background:#ede9fe;color:#5b21b6;font-size:8.5px;padding:0 5px;margin-left:4px;" title="Income also counted from: ${_rcEsc(_al.map(a=>a.tg_name).join(', '))}">+${_al.length} alias</span>`:'';
-  const tgLine = h.tg_name
+  const sfiLine = sfiN ? `<div class="rca-tgline" style="color:#5b21b6;"><span class="rca-ell" title="SpawnFi name: ${_rcEsc(sfiN)}">📶 ${_rcEsc(sfiN)}</span></div>` : '';
+  const tgLine = (!h.tg_name && sfiN) ? '<div class="rca-tgline" style="color:#8a93a9;"><span class="rca-ell">no Telegram name</span></div>' : h.tg_name
     ? `<div class="rca-tgline" style="color:#0f8c43;"><span class="rca-ell" title="${_rcEsc(h.tg_name)}">🔗 ${_rcEsc(h.tg_name)}</span>${aliasChip}${unlinkKey?`<span class="rca-link" style="color:#DF1A35;" onclick='rcnUnlink(${klArg(unlinkKey)})' title="Unlink this TG name">✕</span>`:''}</div>`
     : `<div class="rca-tgline" style="color:#b45309;"><span class="rca-ell">⚠ no TG linked</span>${unlinkKey?`<span class="rca-link" style="color:#6b7280;" onclick='rcnUnlink(${klArg(unlinkKey)},{noTg:true})' title="Mark this vendo as having no TG name yet">🚫 none yet</span>`:''}</div>`;
   const time = h.rpc_submitted_at ? String(h.rpc_submitted_at).split(' ').slice(1).join(' ') : '';
@@ -3235,7 +3356,7 @@ function _rcRowHtml(h, showCloud, flat){
     <td class="rca-vcell">
       <div style="display:flex;align-items:center;gap:5px;min-width:0;"><span class="rca-ell" style="font-weight:800;color:#1a2250;" title="${_rcEsc(h.sheet_name||'')}">${name}</span>${noTg}
         <button class="rca-iconbtn" onclick="rcShowNamesById(${h.id})" title="View / edit names and harvest window">🔗</button></div>
-      ${tgLine}
+      ${tgLine}${sfiLine}
     </td>
     <td style="color:#44506b;">${_rcEsc(h.area||'—')}</td>
     <td style="white-space:nowrap;"><b style="color:#1a2250;">${_rcEsc(h.harvest_date||'—')}</b>${time?`<div style="font-size:9px;color:#8a93a9;">🕒 ${_rcEsc(time)}</div>`:''}${flat?`<div style="font-size:9px;color:#025AC6;font-family:monospace;font-weight:700;">${_rcEsc(h.route_code||'')}</div>`:''}</td>
@@ -3244,10 +3365,11 @@ function _rcRowHtml(h, showCloud, flat){
     <td class="r">${_rcBookCell(h)}</td>
     <td class="r" style="color:#44506b;">${_rcFeedSilent(h)
       ? `<span class="rca-pill" style="background:#fdf2f8;color:#9d174d;font-size:9px;" title="This bot name last reported ${_rcEsc(_rcFeedLast(h.tg_name)||'never (120d)')} — nothing inside this harvest's window. The Telegram feed is down for it; not a money finding.">📡 silent${_rcFeedLast(h.tg_name)?' since '+_rcEsc(String(_rcFeedLast(h.tg_name)).slice(5)):''}</span>`
-      : h.tg_income!=null?_php(h.tg_income):'<span style="color:#9ca3af;font-style:italic;">no match</span>'}</td>
-    ${showCloud?`<td class="r" style="color:#028867;">${h.cloud_income!=null?_php(h.cloud_income):'<span style="color:#d7dcea;">—</span>'}</td>
+      : h.tg_income!=null?_php(h.tg_income):_rcSfiOn()?'<span style="color:#d7dcea;">—</span>':'<span style="color:#9ca3af;font-style:italic;">no match</span>'}</td>
+    ${_rcSfiOn()?`<td class="r" style="color:#5b21b6;">${h.spawnfi_income!=null?_php(h.spawnfi_income):'<span style="color:#d7dcea;">—</span>'}</td>`:''}
+    ${showCloud?`<td class="r" style="color:#028867;">${h.cloud_income!=null?_php(h.cloud_income):'<span style="color:#d7dcea;">—</span>'}</td>`:''}${showCloud||_rcSfiOn()?`
     <td class="r" style="font-weight:700;color:#1a2250;">${h.total_income!=null?_php(h.total_income):'<span style="color:#d7dcea;">—</span>'}</td>`:''}
-    <td class="r" style="white-space:nowrap;">${_rcSigned(sv)}${perDay}</td>
+    <td class="r" style="white-space:nowrap;">${h.flag==='check'?`<b style="color:#0369a1;font-variant-numeric:tabular-nums;" title="Sales are this much higher than the coins — not proven short">−${_php(Math.abs(sv))}</b>`:_rcSigned(sv)+perDay}</td>
     <td class="c">${_rcFlagPill(h.flag,h)}${zero}</td>
     <td class="rca-ccell">
       ${h.reconcile_status==='ok'
@@ -3256,7 +3378,7 @@ function _rcRowHtml(h, showCloud, flat){
         ? `<span class="rca-pill" style="background:#e0f2fe;color:#0369a1;" title="Auto-confirmed by the system: real TG chain, gap within ±₱20, BASHANG book agrees or absent. You can still unlink the TG name or edit the window — doing so removes this mark.">⚡ Auto-OK</span><button class="rca-undo" onclick="rcClearConfirm(${h.id},this)" title="Remove auto-OK — the row goes back to ⏳ Needs me and will NOT be auto-marked again">✕ undo</button>`
         : h.reconcile_status==='account'
         ? `<span class="rca-pill" style="background:#fee2e2;color:#DF1A35;" title="Shortage charged to ${_rcEsc(h.collector||'the collector')}'s account${h.recon_by?' by '+_rcEsc(h.recon_by):''}${h.recon_marked_at?' · '+_rcEsc(String(h.recon_marked_at).slice(0,16).replace('T',' ')):''}">💳 On account · ${_php(h.recon_account!=null?h.recon_account:Math.max(0,Number(h.gap||0)))}${h.recon_by?` <span style="opacity:.75;font-weight:600;">· ${_rcEsc(h.recon_by)}</span>`:''}</span><button class="rca-undo" onclick="rcClearConfirm(${h.id},this)" title="Remove from account — the row goes back to ⏳ Needs me">✕ undo</button>`
-        : `<button class="rca-ok" onclick="rcConfirmRow(${h.id},this)">✅ OK</button>${(_rcSurplus(h)!=null&&_rcSurplus(h)<-20)?`<button class="rca-acct" onclick="rcAccountRow(${h.id},this)" title="Charge this shortage to ${_rcEsc(h.collector||'the collector')}'s account (utang) — the amount is fixed at today's figure and can be undone">💳 Account</button>`:''}`}
+        : `<button class="rca-ok" onclick="rcConfirmRow(${h.id},this)">✅ OK</button>${(_rcSurplus(h)!=null&&_rcSurplus(h)<-20&&h.flag!=='check')?`<button class="rca-acct" onclick="rcAccountRow(${h.id},this)" title="Charge this shortage to ${_rcEsc(h.collector||'the collector')}'s account (utang) — the amount is fixed at today's figure and can be undone">💳 Account</button>`:''}`}
       <input id="rcnote-${h.id}" class="rca-note" placeholder="note…" value="${_rcEsc(h.admin_notes)}"
         onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="rcSaveNote(${h.id},this.value,this)">
     </td>
@@ -3266,8 +3388,8 @@ function _rcRowHtml(h, showCloud, flat){
 function _rcTable(rows, showCloud, flat){
   return `<div style="overflow-x:auto;"><table class="rca"><thead><tr>
     <th>Vendo</th><th>Area</th><th>Harvested</th><th>Window</th>
-    <th class="r">Coins</th><th class="r" title="BASHANG office book — records the SPAWN SHARE. Compared against this harvest's spawn share, not gross coins.">📒 Bashang</th><th class="r">TG Income</th>
-    ${showCloud?'<th class="r" style="color:#028867;">☁ Cloud</th><th class="r">Total Income</th>':''}
+    <th class="r">Coins</th><th class="r" title="BASHANG office book — records the SPAWN SHARE. Compared against this harvest's spawn share, not gross coins.">📒 Bashang</th><th class="r">${_rcSfiOn()?'Telegram':'TG Income'}</th>
+    ${_rcSfiOn()?'<th class="r" style="color:#5b21b6;">📶 SpawnFi</th>':''}${showCloud?'<th class="r" style="color:#028867;">☁ Cloud</th>':''}${showCloud||_rcSfiOn()?`<th class="r">${_rcSfiOn()?'Total sales':'Total Income'}</th>`:''}
     <th class="r" title="Coins minus income. + = extra coins (surplus), − = coins short">Coins − Income</th>
     <th class="c">Flag</th><th>Confirm / Note</th>
   </tr></thead><tbody>${rows.map(h=>_rcRowHtml(h,showCloud,flat)).join('')}</tbody></table></div>`;
@@ -3292,11 +3414,13 @@ function _rcRenderHead(d, collector){
     </div>
     <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;position:relative;">
       <div class="rca-glass"><div class="l">Coins</div><div class="v">${_php(s.coins)}</div></div>
-      <div class="rca-glass"><div class="l">TG Income</div><div class="v">${_php(s.tg)}</div></div>
+      <div class="rca-glass"><div class="l">${_rcSfiOn()?'Telegram':'TG Income'}</div><div class="v">${_php(s.tg)}</div></div>
+      ${_rcSfiOn()?`<div class="rca-glass"><div class="l">📶 SpawnFi</div><div class="v">${_php(s.sfi)}</div></div>`:''}
       ${s.cloud?`<div class="rca-glass"><div class="l">☁ Cloud</div><div class="v">${_php(s.cloud)}</div></div>`:''}
       <div class="rca-glass rca-stat" onclick="rcSetView('filter','exact')" title="Show exact rows"><div class="l">✅ Exact</div><div class="v">${s.exactN}</div></div>
       <div class="rca-glass rca-stat" onclick="rcSetView('filter','surplus')" title="Show surplus rows"><div class="l">🟡 Surplus</div><div class="v">${s.surplusN}${s.surplusN?` · ${_php(s.surplusAmt)}`:''}</div></div>
       <div class="rca-glass rca-stat" onclick="rcSetView('filter','deficit')" title="Show deficit rows"><div class="l">🔴 Deficit</div><div class="v">${s.deficitN}${s.deficitN?` · ${_php(s.deficitAmt)}`:''}</div></div>
+      ${s.checkN?`<div class="rca-glass rca-stat" onclick="rcSetView('filter','check')" title="Sales higher than coins on a SpawnFi router whose count is not proven yet"><div class="l">🔎 Checking</div><div class="v">${s.checkN}</div></div>`:''}
       ${s.accountN?`<div class="rca-glass rca-stat" onclick="rcSetView('filter','account')" title="Shortages charged to this collector's account in this date range"><div class="l">💳 Account</div><div class="v">${s.accountN} · ${_php(s.accountAmt)}</div></div>`:''}
       <button class="rca-hbtn" style="width:34px;" onclick="rcNextCollector(-1)" title="Previous collector (Shift+← or [)">‹</button>
       <button class="rca-hbtn" style="width:34px;" onclick="rcNextCollector(1)" title="Next collector (Shift+→ or ])">›</button>
@@ -3309,7 +3433,8 @@ function _rcRenderChips(d){
   const box=document.getElementById('rca-chips'); if(!box) return;
   const q=(_rcView.q||'').trim().toLowerCase();
   const base=d.rows.filter(r=>_rcSearchHit(r,q));
-  box.innerHTML=_RC_FILTERS.map(([k,label,fn])=>{
+  box.innerHTML=_RC_FILTERS.filter(f=>f[0]!=='check'||_rcSfiOn()).map(([k,label,fn])=>{
+    if(k==='nomatch'&&_rcSfiOn()) label='No sales data';
     const n=base.filter(fn).length;
     const on=_rcView.filter===k;
     return `<button class="rca-chip${on?' on':''}" ${(!n&&!on&&k!=='all')?'disabled':''} onclick="rcSetView('filter','${k}')">${label}<b>${n}</b></button>`;
@@ -3513,19 +3638,19 @@ function _rcRenderAuditBar(){
   if(i<0||!h){ bar.innerHTML=`<div class="rca-ab-mid" style="color:#8a93a9;">${els.length?'Press → or tap a row to start stepping through '+_rcEsc(_rcOpenCollector||'')+'\'s harvests':'No rows for this filter'}</div><button class="rca-ab-btn" onclick="_rcMoveRow(1)">Start ›</button>`; return; }
   const sv=_rcSurplus(h);
   const done=h.reconcile_status==='ok'||h.reconcile_status==='auto'||h.reconcile_status==='account';
-  const gapTxt = h.flag==='paused'?'<span style="color:#5b21b6;">📱 book harvest inside window, not in app — paused</span>':sv==null?'<span style="color:#4338ca;">no TG</span>':Math.abs(sv)<=20?'<span style="color:#0f8c43;">exact</span>':sv>0?`<span style="color:#b45309;">+${_php(sv)} surplus</span>`:`<span style="color:#DF1A35;">−${_php(-sv)} short</span>${_rcIsRepeatShort(h)?' <b style="color:#DF1A35;">🔁 repeat</b>':''}`;
+  const gapTxt = h.flag==='paused'?'<span style="color:#5b21b6;">📱 book harvest inside window, not in app — paused</span>':sv==null?`<span style="color:#4338ca;">${_rcNoTgW()}</span>`:h.flag==='check'?`<span style="color:#0369a1;">🔎 checking count (sales ${_php(-sv)} above coins)</span>`:Math.abs(sv)<=20?'<span style="color:#0f8c43;">exact</span>':sv>0?`<span style="color:#b45309;">+${_php(sv)} surplus</span>`:`<span style="color:#DF1A35;">−${_php(-sv)} short</span>${_rcIsRepeatShort(h)?' <b style="color:#DF1A35;">🔁 repeat</b>':''}`;
   const todoLeft=els.filter(tr=>!tr.classList.contains('is-done')).length;
   bar.innerHTML=`
     <button class="rca-ab-btn" onclick="_rcMoveRow(-1)" ${i===0?'disabled':''} title="Previous harvest (←)">‹ Prev</button>
     <div class="rca-ab-mid">
       <div style="font-size:10px;color:#8a93a9;font-weight:800;letter-spacing:.05em;">${i+1} / ${els.length} · ${todoLeft} left${h.harvest_date?' · '+_rcEsc(h.harvest_date):''}${h.route_code?' · <span style="font-family:monospace;color:#025AC6;">'+_rcEsc(h.route_code)+'</span>':''}</div>
       <div style="font-size:13px;font-weight:900;color:#1a2250;">${_rcEsc(h.sheet_name||'unmatched')} <span style="font-weight:600;color:#44506b;">· ${_rcEsc(h.area||'')}</span></div>
-      <div style="font-size:11px;color:#44506b;">Coins <b>${_php(h.coins_total)}</b> · TG <b>${h.total_income!=null?_php(h.total_income):'—'}</b> · ${gapTxt}${_rcBookState(h)==='none'?' · <span style="color:#b45309;">not in book</span>':''}${done?' · <b style="color:#0f8c43;">☑ '+(h.reconcile_status==='account'?'on account':'confirmed')+'</b>':''}</div>
+      <div style="font-size:11px;color:#44506b;">Coins <b>${_php(h.coins_total)}</b> · ${_rcSfiOn()?'Sales':'TG'} <b>${h.total_income!=null?_php(h.total_income):'—'}</b> · ${gapTxt}${_rcBookState(h)==='none'?' · <span style="color:#b45309;">not in book</span>':''}${done?' · <b style="color:#0f8c43;">☑ '+(h.reconcile_status==='account'?'on account':'confirmed')+'</b>':''}</div>
     </div>
     <button class="rca-ab-btn" onclick="rcShowNamesById(${h.id})" title="Names / window / alias (L)">🔗</button>
     ${done
       ? `<button class="rca-ab-btn" onclick="rcClearConfirm(${h.id});" title="Undo (U)">✕ undo</button>`
-      : `<button class="rca-ab-btn ok" onclick="rcConfirmRow(${h.id});setTimeout(()=>_rcMoveRow(1),250)" title="OK and go to next (Enter)">✅ OK ›</button>${(sv!=null&&sv<-20)?`<button class="rca-ab-btn acct" onclick="rcAccountRow(${h.id})" title="Charge to account (A)">💳</button>`:''}`}
+      : `<button class="rca-ab-btn ok" onclick="rcConfirmRow(${h.id});setTimeout(()=>_rcMoveRow(1),250)" title="OK and go to next (Enter)">✅ OK ›</button>${(sv!=null&&sv<-20&&h.flag!=='check')?`<button class="rca-ab-btn acct" onclick="rcAccountRow(${h.id})" title="Charge to account (A)">💳</button>`:''}`}
     <button class="rca-ab-btn next" onclick="_rcMoveRow(1)" ${i>=els.length-1?'disabled':''} title="Next harvest (→)">Next ›</button>`;
 }
 function _rcMoveRow(delta){
@@ -3712,7 +3837,7 @@ function _stBuild(rows){
     const o={collector:c, rows:rs, n:rs.length, st,
       days:new Set(rs.map(r=>r.harvest_date)).size,
       coins:0, share:0,
-      incCoins:st.coins, income:st.tg+st.cloud, vsTg:-st.gap, deficitN:st.deficitN, deficitAmt:st.deficitAmt, surplusN:st.surplusN, surplusAmt:st.surplusAmt, noTgN:st.unmatchedN,
+      incCoins:st.coins, income:st.tg+st.cloud+st.sfi, vsTg:-st.gap, deficitN:st.deficitN, deficitAmt:st.deficitAmt, surplusN:st.surplusN, surplusAmt:st.surplusAmt, noTgN:st.unmatchedN,
       book:0, bookShare:0, bookN:0, bookDiffN:0, bookDiffAmt:0, notInBookN:0,
       counted:0, bugi:0, countShare:0, countedN:0, notCountedN:0, notCountedShare:0, cashShortN:0, cashShortAmt:0, cashOverN:0,
       closedDays:0, pendingN:0};
@@ -3778,7 +3903,7 @@ function _stDayRows(line){
       <td class="r">${d.closed?`<span class="rca-pill" style="background:#d9f7e4;color:#0f8c43;font-size:9px;" title="Office closed this hand-in in Spawn Count${d.closed.confirmed_by?' — '+_rcEsc(d.closed.confirmed_by):''}">closed</span>`:'<span style="font-size:9px;color:#b45309;">open</span>'}</td>
       <td class="r">${d.n}</td>
       <td class="r" style="font-weight:700;color:#1a2250;">${_php(d.coins)}<div style="font-size:9px;color:#8a93a9;">share ${_php(d.share)}</div></td>
-      <td class="r">${_php(d.income)}${d.noTgN?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${d.noTgN} no TG</div>`:''}</td>
+      <td class="r">${_php(d.income)}${d.noTgN?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${d.noTgN} ${_rcNoTgW()}</div>`:''}</td>
       <td class="r">${d.bookN?_php(d.book):'<span style="color:#b6bdcf;">—</span>'}${d.notInBookN?`<div style="font-size:9px;color:#b45309;font-weight:700;">${d.notInBookN} not in book</div>`:''}</td>
       <td class="r">${d.countedN?_php(d.counted)+(d.bugi?`<div style="font-size:9px;color:#b45309;">+ bugi ${_php(d.bugi)}</div>`:''):'<span style="color:#b6bdcf;">—</span>'}${d.notCountedN?`<div style="font-size:9px;color:#6b7280;font-weight:700;">${d.notCountedN} not counted</div>`:''}</td>
       ${_stGapCell(d.vsTg, d.n-d.noTgN, d.deficitN?`<b style="color:#DF1A35;">${d.deficitN} deficit</b>`:(d.surplusN?`${d.surplusN} surplus`:''))}
@@ -3808,7 +3933,7 @@ function rcStCopy(){
     t+=`\n${l.status==='audit'?'🔎':l.status==='check'?'👀':'✅'} ${l.collector} — ${l.n} harvests / ${l.days} days\n`;
     t+=`  Coins ₱${Math.round(l.coins).toLocaleString()} · TG ₱${Math.round(l.income).toLocaleString()} · Book ₱${Math.round(l.book).toLocaleString()} · Count ₱${Math.round(l.counted).toLocaleString()}\n`;
     t+=`  vs TG ${f(l.vsTg)}${l.deficitN?` (${l.deficitN} deficit)`:''} · vs Book ${f(l.vsBook)}${l.bookDiffN?` (${l.bookDiffN} differ)`:''} · vs Cash ${f(l.vsCash)}${l.cashShortN?` (${l.cashShortN} short)`:''}\n`;
-    const miss=[l.noTgN?`${l.noTgN} no TG`:'',l.notInBookN?`${l.notInBookN} not in book`:'',l.notCountedN?`${l.notCountedN} not counted`:'',l.pendingN?`${l.pendingN} needs confirm`:'',l.warnN?`${l.warnN} data warnings`:''].filter(Boolean);
+    const miss=[l.noTgN?`${l.noTgN} ${_rcNoTgW()}`:'',l.notInBookN?`${l.notInBookN} not in book`:'',l.notCountedN?`${l.notCountedN} not counted`:'',l.pendingN?`${l.pendingN} needs confirm`:'',l.warnN?`${l.warnN} data warnings`:''].filter(Boolean);
     if(miss.length) t+=`  Gaps: ${miss.join(', ')}\n`;
   });
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{ if(typeof toast==='function') toast('📋 Statement copied'); }).catch(()=>{ window.prompt('Copy the statement:',t); });
@@ -3861,7 +3986,7 @@ function rcStRender(){
     }).join('')+'</div>';
   }
   let html=feedStrip+`<div class="st-covwrap">
-      ${covBar('🔗 TG linked',covTg,'#025AC6',(tot.feedSilentN?`📡 ${tot.feedSilentN} linked but feed silent · `:'')+(tot.noTgN?`${tot.noTgN} cannot be checked against income`:'every harvest has a TG name'))}
+      ${covBar(_rcSfiOn()?'🔗 With sales data':'🔗 TG linked',covTg,'#025AC6',(tot.feedSilentN?`📡 ${tot.feedSilentN} linked but feed silent · `:'')+(tot.noTgN?`${tot.noTgN} cannot be checked against income`:(_rcSfiOn()?'every harvest has sales data':'every harvest has a TG name')))}
       ${covBar('📒 In Bashang',covBook,'#b45309',tot.notInBookN?`${tot.notInBookN} not found in the office book (±3 days)`:'every harvest is in the book')}
       ${covBar('🧮 Counted',covCount,'#028867',_stPacks?(tot.notCountedN?`${tot.notCountedN} not yet counted by the office`:'every harvest counted'):'loading…')}
       ${covBar('☑ Confirmed',covConf,'#311A8E',tot.pendingN?`${tot.pendingN} still need confirmation`:'all confirmed')}
@@ -3873,17 +3998,17 @@ function rcStRender(){
     <div class="st-summary">
       <div class="st-card"><div class="l">Collectors</div><div class="v">${lines.length}</div><div class="s">${nAudit?`<b style="color:#DF1A35;">${nAudit} audit</b> · `:''}${nCheck?`<b style="color:#b45309;">${nCheck} check</b> · `:''}<b style="color:#0f8c43;">${nClean} clean</b></div></div>
       <div class="st-card"><div class="l">Coins (PWA)</div><div class="v">${_php(tot.coins)}</div><div class="s">${tot.n} harvests · share ${_php(tot.share)}</div></div>
-      <div class="st-card"><div class="l">TG + Cloud income</div><div class="v">${_php(tot.income)}</div><div class="s">${tot.noTgN?`${tot.noTgN} no TG`:'all matched'}</div></div>
+      <div class="st-card"><div class="l">${_rcSfiOn()?'Total sales (Telegram + SpawnFi)':'TG + Cloud income'}</div><div class="v">${_php(tot.income)}</div><div class="s">${tot.noTgN?`${tot.noTgN} ${_rcNoTgW()}`:'all matched'}</div></div>
       <div class="st-card"><div class="l">📒 Bashang</div><div class="v">${_php(tot.book)}</div><div class="s">${tot.notInBookN?`${tot.notInBookN} not in book`:'all in book'}</div></div>
       <div class="st-card"><div class="l">🧮 Spawn Count</div><div class="v">${_stPacks?_php(tot.counted):'…'}</div><div class="s">${packsNote||(tot.notCountedN?`${tot.notCountedN} not counted${tot.bugi?` · bugi ${_php(tot.bugi)}`:''}`:`all counted${tot.bugi?` · bugi ${_php(tot.bugi)}`:''}`)}</div></div>
     </div>
     <div style="overflow-x:auto;"><table class="rca st-table"><thead><tr>
       <th>Collector</th><th class="r">Days</th><th class="r">Harvests</th>
       <th class="r" title="Coins declared in Spawn Harvest">Coins</th>
-      <th class="r" title="Telegram + Cloud income for the matched harvests">TG income</th>
+      <th class="r" title="${_rcSfiOn()?'Telegram + SpawnFi':'Telegram + Cloud'} income for the matched harvests">${_rcSfiOn()?'Total sales':'TG income'}</th>
       <th class="r" title="BASHANG office book (spawn share)">📒 Bashang</th>
       <th class="r" title="Spawn Count office hand-in (packs incl. bugi)">🧮 Count</th>
-      <th class="r" title="Coins − income on matched harvests. − = short">vs TG</th>
+      <th class="r" title="Coins − income on matched harvests. − = short${_rcSfiOn()?'. Harvests on routers still being checked are left out':''}">${_rcSfiOn()?'vs Sales':'vs TG'}</th>
       <th class="r" title="Bashang − spawn share on harvests that are in the book">vs Book</th>
       <th class="r" title="(Counted + bugi) − spawn share on harvests the office has counted. − = cash short">vs Cash</th>
       <th class="c" title="Data-quality warnings: shared TG feed, impossible income, long window, TG ₱0 — fix these before trusting the verdict">⚠</th>
@@ -3896,7 +4021,7 @@ function rcStRender(){
       <td class="r">${l.days}${l.closedDays?`<div style="font-size:9px;color:#8a93a9;">${l.closedDays} closed</div>`:''}</td>
       <td class="r">${l.n}</td>
       <td class="r" style="font-weight:700;color:#1a2250;">${_php(l.coins)}<div style="font-size:9px;color:#8a93a9;">share ${_php(l.share)}</div></td>
-      <td class="r">${_php(l.income)}${l.feedSilentN?`<div style="font-size:9px;color:#9d174d;font-weight:700;">📡 ${l.feedSilentN} feed silent</div>`:''}${(l.noTgN-l.feedSilentN)>0?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${l.noTgN-l.feedSilentN} no TG</div>`:''}</td>
+      <td class="r">${_php(l.income)}${l.feedSilentN?`<div style="font-size:9px;color:#9d174d;font-weight:700;">📡 ${l.feedSilentN} feed silent</div>`:''}${(l.noTgN-l.feedSilentN)>0?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${l.noTgN-l.feedSilentN} ${_rcNoTgW()}</div>`:''}</td>
       <td class="r">${l.bookN?_php(l.book):'<span style="color:#b6bdcf;">—</span>'}${l.notInBookN?`<div style="font-size:9px;color:#b45309;font-weight:700;">${l.notInBookN} not in book</div>`:''}</td>
       <td class="r">${!_stPacks?'<span style="color:#b6bdcf;">…</span>':l.countedN?_php(l.counted)+(l.bugi?`<div style="font-size:9px;color:#b45309;">+ bugi ${_php(l.bugi)}</div>`:''):'<span style="color:#b6bdcf;">—</span>'}${_stPacks&&l.notCountedN?`<div style="font-size:9px;color:#6b7280;font-weight:700;">${l.notCountedN} not counted</div>`:''}</td>
       ${_stGapCell(l.vsTg, l.n-l.noTgN-l.pausedN, (l.repeatN?`<b style="color:#DF1A35;">🔁 ${l.repeatN} repeat short</b> · `:'')+(l.deficitN?`<b style="color:${l.repeatN?'#b45309':'#DF1A35'};">${l.deficitN} deficit</b>`:'')+(l.deficitN&&l.surplusN?' · ':'')+(l.surplusN?`${l.surplusN} surplus`:'')+(l.pausedN?` · <b style="color:#5b21b6;">📱 ${l.pausedN} paused</b>`:''))}
@@ -3913,7 +4038,7 @@ function rcStRender(){
   });
   html+=`</tbody></table></div>
     <div style="font-size:10.5px;color:#8a93a9;padding:10px 4px 0;line-height:1.5;">
-      <b>vs TG</b> = coins − Telegram/Cloud income (matched harvests only) · <b>vs Book</b> = Bashang − spawn share · <b>vs Cash</b> = Spawn Count (counted + bugi) − spawn share.
+      ${_rcSfiOn()?'<b>vs Sales</b> = coins − Telegram + SpawnFi sales (harvests with sales data only; routers still being checked are left out)':'<b>vs TG</b> = coins − Telegram/Cloud income (matched harvests only)'} · <b>vs Book</b> = Bashang − spawn share · <b>vs Cash</b> = Spawn Count (counted + bugi) − spawn share.
       Gaps outside ±₱20 are red (short) or amber (over). <b>Audit</b> = 🔁 short two rounds in a row (clean window) or cash short at the office · <b>Check</b> = first-time deficit, surplus, book differs, not counted, no TG, or 📱 paused (book harvest not yet in the app).
       Click a collector for day-by-day; click a day to open those vendos; ↗ opens the full popup. <b>⚠</b> = data warnings (shared feed, impossible income, long window, TG ₱0) — fix those links first, the verdict is not reliable until they are cleared.
     </div>`;
