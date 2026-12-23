@@ -1907,6 +1907,8 @@ function _rcSfiApply(rows){
     r.total_income=total; r.gap=Math.round((total-coins)*100)/100;
     r.gap_pct=coins>0?Math.abs(r.gap)/coins*100:null;
     r.flag = paused ? 'paused' : Math.abs(r.gap)<=20 ? 'ok' : r.gap<0 ? 'warn' : (r.spawnfi_income>0 && !_rcSfiTrusted(r)) ? 'check' : 'alert';
+    // Auto-OK is given on Telegram sales alone. Short once SpawnFi is added → it needs a person again (nothing is saved here).
+    if(r.reconcile_status==='auto' && r.spawnfi_income>0 && r.gap>20 && !paused) r.reconcile_status=null;
   });
   // "repeat short" must use the previous round's new verdict, not its Telegram-only one
   const onScreen={}; rows.forEach(r=>{ onScreen[r.id]=r; });
