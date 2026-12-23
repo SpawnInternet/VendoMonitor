@@ -111,3 +111,18 @@ test('Statement: only checking rows is never a match and never clean', async () 
   assert.equal(l.checkN, 1); assert.equal(l.status, 'check'); assert.equal(l.n - l.noTgN - l.pausedN - l.checkN, 0);
   assert.equal(src.split('d.n-d.noTgN-d.checkN').length - 1, 1); assert.equal(src.split('l.n-l.noTgN-l.pausedN-l.checkN, ').length - 1, 1);
 });
+
+test('Auto-OK was given on Telegram alone: it does not count when SpawnFi makes the harvest short', async () => {
+  const a = load({ sw: 'on' }); await a.prep('2026-12-01', '2026-12-23');
+  const st = (coins, s) => a.apply([row(2, 2, coins, null, { reconcile_status: s })])[0];
+  const sales = st(1000, null).total_income;
+  assert.equal(st(sales - 100, 'auto').reconcile_status, null);       // short once SpawnFi is added
+  assert.equal(st(sales, 'auto').reconcile_status, 'auto');           // still exact
+  assert.equal(st(sales - 100, 'ok').reconcile_status, 'ok');         // his own decisions stay
+  assert.equal(st(sales - 100, 'account').reconcile_status, 'account');
+});
+
+test('switch off: Auto-OK stays exactly as saved', async () => {
+  const a = load({ sw: 'off' }); await a.prep('2026-12-01', '2026-12-23');
+  assert.equal(a.apply([row(2, 2, 1, null, { reconcile_status: 'auto' })])[0].reconcile_status, 'auto');
+});
