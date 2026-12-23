@@ -16,6 +16,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .tb-logo{font-size:15px;font-weight:700;color:#fff;display:flex;align-items:center;gap:7px}
 .tb-sub{font-size:10px;color:rgba(255,255,255,.75);margin-top:1px}
 .tb-right{display:flex;align-items:center;gap:8px}
+#srch-fab{position:fixed;right:16px;bottom:calc(152px + env(safe-area-inset-bottom,0px));width:56px;height:56px;border-radius:18px;border:0;z-index:150;display:none;align-items:center;justify-content:center;color:#fff;background:linear-gradient(135deg,#027e60 0%,#059669 55%,#0ea5e9 100%);box-shadow:0 12px 26px rgba(2,126,96,.45),inset 0 1px 0 rgba(255,255,255,.35);-webkit-tap-highlight-color:transparent}
+#srch-fab svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round}
+#srch-fab:active{transform:scale(.94)}
+body.simple-mode #srch-fab{bottom:calc(88px + env(safe-area-inset-bottom,0px))}
 .odot{width:8px;height:8px;border-radius:50%;background:#22c55e}
 .odot.off{background:#ef4444}
 .olbl{font-size:10px;color:#93c5fd;font-weight:600}
@@ -561,7 +565,6 @@ body.simple-mode #calc-fab{display:none!important}
     </div>
     <div class="tb-right">
       <div style="display:flex;align-items:center;gap:4px"><div class="odot" id="odot"></div><div class="olbl" id="olbl">Online</div></div>
-      
     </div>
   </div>
 
@@ -810,6 +813,7 @@ body.simple-mode #calc-fab{display:none!important}
 <button type="button" id="back-fab" aria-label="Back" onclick="goBackStep()"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
 
 <!-- ── FLOATING CALCULATOR (v4.0) ── -->
+<button type="button" id="srch-fab" aria-label="Search subscriber" onclick="openSearch()"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
 <button type="button" id="calc-fab" aria-label="Open calculator" onclick="openCalc()"><svg viewBox="0 0 24 24"><rect x="4.5" y="2.5" width="15" height="19" rx="2.5"/><path d="M8 6.5h8M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5v3.5M8.5 18h.01M12 18h.01"/></svg></button>
 <div class="overlay" id="calc-overlay" style="display:none;z-index:300" onclick="if(event.target===this)closeCalc()">
   <div class="calc" onclick="event.stopPropagation()">
@@ -1248,6 +1252,14 @@ function renderHome(){
 }
 function findAny(){ _due=''; _pm='all'; switchTab('subscribers'); renderToday(); renderList();
   setTimeout(()=>{ const s=document.getElementById('srch-inp'); if(s){ s.focus(); } },150); }
+// Topbar 🔍 — works from any tab. Simple mode: jump to the route screen's find-anyone box;
+// full view: open All subscribers with the search box focused (same as "find any subscriber").
+function openSearch(){
+  if(_col&&isSimple()){
+    switchTab('simple');
+    setTimeout(()=>{ const q=document.getElementById('sm-q'); if(q){ q.scrollIntoView({block:'start',behavior:'smooth'}); q.focus(); } },150);
+  } else findAny();
+}
 
 function renderPmSeg(){
   const el=document.getElementById('pm-seg'); if(!el) return;
@@ -2476,7 +2488,7 @@ if('serviceWorker' in navigator){
 }
 
 function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active');
-  const f=document.getElementById('calc-fab'); if(f) f.style.display=id==='screen-main'?'flex':'none';
+  const f=document.getElementById('calc-fab'); if(f) f.style.display=id==='screen-main'?'flex':'none'; const sf=document.getElementById('srch-fab'); if(sf) sf.style.display=id==='screen-main'?'flex':'none';
   const nv=document.getElementById('bnav'); if(nv) nv.style.display=id==='screen-main'?'flex':'none';
   applyMode();
   if(id==='screen-main') armBack();}
