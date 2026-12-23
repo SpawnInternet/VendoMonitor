@@ -1833,7 +1833,8 @@ function rcCustomRange(){
 // and a vendo with no sales at all reads "No sales data" instead of a surplus.
 // hq_recon_spawnfi_routers = routers whose sale count is proven against coins. On any other router a short is shown
 // as "🔎 Checking count": no red, no 💳 Account, because that router still reports more than the coins.
-const _rcS = { on:false, ok:false, swAt:0, sitesAt:0, trusted:[], lane:{}, byId:{}, err:'' };
+const _rcS = { on:false, ok:false, swAt:0, sitesAt:0, trusted:[], lane:{}, byId:{}, hist:{}, err:'' };
+let _rcRunSeq=0;   // newest rcRun wins when two ranges are clicked quickly
 function _rcSfiOn(){ return _rcS.on && _rcS.ok; }
 function _rcNoTgW(){ return _rcSfiOn() ? 'no sales data' : 'no TG'; }
 async function _rcSfiGet(path){
@@ -1869,14 +1870,20 @@ async function _rcSfiPrep(from,to){
       }
       _rcS.lane=lane; _rcS.sitesAt=Date.now();
     })());
+    // 75 days earlier too: "repeat short" needs the round before, and that one is often older than the range on screen.
+    const back=new Date(Date.parse(from)-75*86400000).toISOString().slice(0,10);
     jobs.push((async()=>{
       for(let off=0;;off+=1000){
-        const d=await _rcSfiGet(`harvests?harvest_date=gte.${from}&harvest_date=lte.${to}&select=id,spawnfi_income,recon_window_start&order=id&limit=1000&offset=${off}`);
+        const d=await _rcSfiGet(`harvests?harvest_date=gte.${back}&harvest_date=lte.${to}&select=id,vendo_id,harvest_date,harvested_at,coins_total,tg_income,spawnfi_income,recon_flag,recon_window_start,is_test&order=id&limit=1000&offset=${off}`);
         d.forEach(h=>{ _rcS.byId[h.id]=h; });
         if(d.length<1000) break;
       }
     })());
     await Promise.all(jobs);
+    const hist={};
+    Object.values(_rcS.byId).forEach(h=>{ if(h.vendo_id!=null && h.harvested_at && !h.is_test && Number(h.coins_total)>0) (hist[h.vendo_id]=hist[h.vendo_id]||[]).push(h); });
+    Object.values(hist).forEach(a=>a.sort((x,y)=>Date.parse(x.harvested_at)-Date.parse(y.harvested_at)));
+    _rcS.hist=hist;
     _rcS.ok=true; _rcS.err='';
   }catch(e){ _rcS.ok=false; _rcS.err=String((e&&e.message)||e); console.warn('[recon] SpawnFi sales not loaded',e); }
 }
@@ -1884,7 +1891,10 @@ function _rcSfiTrusted(r){ return !(r.sfi_lanes||[]).length || r.sfi_lanes.every
 // Adds SpawnFi to rows that already carry Telegram / Cloud income. Pure on the rows: off → same array back, untouched.
 function _rcSfiApply(rows){
   if(!_rcSfiOn()) return rows;
+  // The live read has no "book harvest inside the window" list; without it Refresh live turned paused rows into deficits.
+  const snapIn={}; ((window._rcSnap&&window._rcSnap.rows)||[]).forEach(x=>{ if(Array.isArray(x.book_inside)&&x.book_inside.length) snapIn[x.id]=x.book_inside; });
   rows.forEach(r=>{
+    if(!r.book_inside && snapIn[r.id]) r.book_inside=snapIn[r.id];
     const lanes=(r.vendo_id!=null && _rcS.lane[r.vendo_id])||[], d=_rcS.byId[r.id]||{};
     r._tgOnly={gap:r.gap, flag:r.flag};          // what the Telegram-only screen saves; used by the write-back
     r.sfi_lanes=lanes;
@@ -1899,14 +1909,16 @@ function _rcSfiApply(rows){
     r.flag = paused ? 'paused' : Math.abs(r.gap)<=20 ? 'ok' : r.gap<0 ? 'warn' : (r.spawnfi_income>0 && !_rcSfiTrusted(r)) ? 'check' : 'alert';
   });
   // "repeat short" must use the previous round's new verdict, not its Telegram-only one
-  const by={}; rows.forEach(r=>{ if(r.vendo_id!=null) (by[r.vendo_id]=by[r.vendo_id]||[]).push(r); });
-  Object.values(by).forEach(a=>{
-    a.sort((x,y)=>String(x.harvested_at||x.harvest_date||'').localeCompare(String(y.harvested_at||y.harvest_date||'')));
-    a.forEach((r,i)=>{
-      const p=a[i-1];
-      if(p) r.prev_harvest={...(r.prev_harvest||{}), date:p.harvest_date, coins:Number(p.coins_total||0), short:p.flag==='alert'};
-      else if(r.prev_harvest && !_rcSfiTrusted(r)) r.prev_harvest={...r.prev_harvest, short:false};
-    });
+  const onScreen={}; rows.forEach(r=>{ onScreen[r.id]=r; });
+  rows.forEach(r=>{
+    const t=Date.parse(r.harvested_at||''), a=(r.vendo_id!=null && _rcS.hist[r.vendo_id])||[];
+    let p=null; for(const h of a){ if(Date.parse(h.harvested_at)<t) p=h; else break; }
+    if(!p) return;   // no round before it in these 75 days: keep what the snapshot says
+    const live=onScreen[p.id];
+    const sfi=(r.sfi_lanes||[]).length ? Number(p.spawnfi_income||0) : 0;
+    const short = live ? live.flag==='alert'
+      : p.recon_flag!=='paused' && Number(p.tg_income||0)+sfi-Number(p.coins_total||0)>20 && !(sfi>0 && !_rcSfiTrusted(r));
+    r.prev_harvest={...(r.prev_harvest||{}), date:p.harvest_date, coins:Number(p.coins_total||0), short};
   });
   return rows;
 }
@@ -1934,7 +1946,9 @@ async function rcRun(){
   const el = document.getElementById('rc-content');
   document.getElementById('rc-count').textContent='';
   rcAllRows=[];
+  const seq=++_rcRunSeq;
   await _rcSfiPrep(from,to);   // returns at once while the switch is off
+  if(seq!==_rcRunSeq) return;  // another range was picked while SpawnFi was loading
   // Try bucket cache first
   const _RC_BUCKET = 'https://cviraqfhphhsonjmrtvu.supabase.co/storage/v1/object/public/harvest-history-cache/recon_cache.json';
   if (!rcBypassCache) try {
@@ -3863,7 +3877,7 @@ function _stBuild(rows){
     o.longwinN=rs.filter(r=>_rcLongWindowShort(r)).length;
     o.zeroTgN=rs.filter(r=>_rcIsZeroTg(r)).length;
     o.feedSilentN=rs.filter(r=>_rcFeedSilent(r)).length;
-    o.pausedN=st.pausedN; o.repeatN=st.repeatN; o.repeatAmt=st.repeatAmt;
+    o.pausedN=st.pausedN; o.checkN=st.checkN; o.repeatN=st.repeatN; o.repeatAmt=st.repeatAmt;
     // book-only harvests (in BASHANG, not in the app) guessed to this collector
     const gh=((window._rcSnap&&window._rcSnap.ghosts)||[]).filter(g=>g.collector_guess===c && g.record_date>=from && g.record_date<=to);
     o.ghostN=gh.length; o.ghostAmt=gh.reduce((a,g)=>a+Number(g.amount||0),0); o.ghosts=gh;
@@ -3874,7 +3888,7 @@ function _stBuild(rows){
     // Audit = a short that repeated on a clean window, or cash short at the office.
     // A first-time short is only a Check until the next round confirms it.
     const audit = o.repeatN>0 || o.cashShortN>0 || (o.vsCash!=null && o.vsCash<-20);
-    const check = o.deficitN>0 || o.surplusN>0 || o.bookDiffN>0 || o.notCountedN>0 || o.noTgN>0 || o.notInBookN>0 || o.pausedN>0 || o.ghostN>0;
+    const check = o.deficitN>0 || o.surplusN>0 || o.bookDiffN>0 || o.notCountedN>0 || o.noTgN>0 || o.notInBookN>0 || o.pausedN>0 || o.checkN>0 || o.ghostN>0;
     o.status = audit?'audit':check?'check':'clean';
     o.severity = (audit?1e9:check?1e6:0) + o.repeatAmt*2 + o.deficitAmt + o.cashShortAmt + Math.abs(o.bookDiffAmt) + o.surplusAmt*0.1;
     return o;
@@ -3906,7 +3920,7 @@ function _stDayRows(line){
       <td class="r">${_php(d.income)}${d.noTgN?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${d.noTgN} ${_rcNoTgW()}</div>`:''}</td>
       <td class="r">${d.bookN?_php(d.book):'<span style="color:#b6bdcf;">—</span>'}${d.notInBookN?`<div style="font-size:9px;color:#b45309;font-weight:700;">${d.notInBookN} not in book</div>`:''}</td>
       <td class="r">${d.countedN?_php(d.counted)+(d.bugi?`<div style="font-size:9px;color:#b45309;">+ bugi ${_php(d.bugi)}</div>`:''):'<span style="color:#b6bdcf;">—</span>'}${d.notCountedN?`<div style="font-size:9px;color:#6b7280;font-weight:700;">${d.notCountedN} not counted</div>`:''}</td>
-      ${_stGapCell(d.vsTg, d.n-d.noTgN, d.deficitN?`<b style="color:#DF1A35;">${d.deficitN} deficit</b>`:(d.surplusN?`${d.surplusN} surplus`:''))}
+      ${_stGapCell(d.vsTg, d.n-d.noTgN-d.checkN-(_rcSfiOn()?d.pausedN:0), (d.deficitN?`<b style="color:#DF1A35;">${d.deficitN} deficit</b>`:(d.surplusN?`${d.surplusN} surplus`:''))+(d.checkN?` <b style="color:#0369a1;">🔎 ${d.checkN} checking</b>`:''))}
       ${_stGapCell(d.vsBook, d.bookN, d.bookDiffN?`<b style="color:#b45309;">${d.bookDiffN} differ</b>`:'')}
       ${_stGapCell(d.vsCash, d.countedN, d.cashShortN?`<b style="color:#DF1A35;">${d.cashShortN} short</b>`:(d.cashOverN?`${d.cashOverN} over`:''))}
       <td class="c">${d.warnN?`<span title="shared feed ${d.sharedN} · impossible ${d.impossibleN} · long window ${d.longwinN} · TG ₱0 ${d.zeroTgN}" style="color:#9d174d;font-weight:800;">⚠ ${d.warnN}</span>`:''}</td>
@@ -3931,9 +3945,9 @@ function rcStCopy(){
   let t=`SPAWN COLLECTOR STATEMENT ${from} → ${to}\n`;
   lines.forEach(l=>{
     t+=`\n${l.status==='audit'?'🔎':l.status==='check'?'👀':'✅'} ${l.collector} — ${l.n} harvests / ${l.days} days\n`;
-    t+=`  Coins ₱${Math.round(l.coins).toLocaleString()} · TG ₱${Math.round(l.income).toLocaleString()} · Book ₱${Math.round(l.book).toLocaleString()} · Count ₱${Math.round(l.counted).toLocaleString()}\n`;
-    t+=`  vs TG ${f(l.vsTg)}${l.deficitN?` (${l.deficitN} deficit)`:''} · vs Book ${f(l.vsBook)}${l.bookDiffN?` (${l.bookDiffN} differ)`:''} · vs Cash ${f(l.vsCash)}${l.cashShortN?` (${l.cashShortN} short)`:''}\n`;
-    const miss=[l.noTgN?`${l.noTgN} ${_rcNoTgW()}`:'',l.notInBookN?`${l.notInBookN} not in book`:'',l.notCountedN?`${l.notCountedN} not counted`:'',l.pendingN?`${l.pendingN} needs confirm`:'',l.warnN?`${l.warnN} data warnings`:''].filter(Boolean);
+    t+=`  Coins ₱${Math.round(l.coins).toLocaleString()} · ${_rcSfiOn()?'Sales':'TG'} ₱${Math.round(l.income).toLocaleString()} · Book ₱${Math.round(l.book).toLocaleString()} · Count ₱${Math.round(l.counted).toLocaleString()}\n`;
+    t+=`  vs ${_rcSfiOn()?'Sales':'TG'} ${f(l.n-l.noTgN-l.pausedN-l.checkN>0||!_rcSfiOn()?l.vsTg:null)}${l.deficitN?` (${l.deficitN} deficit)`:''} · vs Book ${f(l.vsBook)}${l.bookDiffN?` (${l.bookDiffN} differ)`:''} · vs Cash ${f(l.vsCash)}${l.cashShortN?` (${l.cashShortN} short)`:''}\n`;
+    const miss=[l.noTgN?`${l.noTgN} ${_rcNoTgW()}`:'',l.checkN?`${l.checkN} checking count`:'',l.notInBookN?`${l.notInBookN} not in book`:'',l.notCountedN?`${l.notCountedN} not counted`:'',l.pendingN?`${l.pendingN} needs confirm`:'',l.warnN?`${l.warnN} data warnings`:''].filter(Boolean);
     if(miss.length) t+=`  Gaps: ${miss.join(', ')}\n`;
   });
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{ if(typeof toast==='function') toast('📋 Statement copied'); }).catch(()=>{ window.prompt('Copy the statement:',t); });
@@ -4024,7 +4038,7 @@ function rcStRender(){
       <td class="r">${_php(l.income)}${l.feedSilentN?`<div style="font-size:9px;color:#9d174d;font-weight:700;">📡 ${l.feedSilentN} feed silent</div>`:''}${(l.noTgN-l.feedSilentN)>0?`<div style="font-size:9px;color:#4338ca;font-weight:700;">${l.noTgN-l.feedSilentN} ${_rcNoTgW()}</div>`:''}</td>
       <td class="r">${l.bookN?_php(l.book):'<span style="color:#b6bdcf;">—</span>'}${l.notInBookN?`<div style="font-size:9px;color:#b45309;font-weight:700;">${l.notInBookN} not in book</div>`:''}</td>
       <td class="r">${!_stPacks?'<span style="color:#b6bdcf;">…</span>':l.countedN?_php(l.counted)+(l.bugi?`<div style="font-size:9px;color:#b45309;">+ bugi ${_php(l.bugi)}</div>`:''):'<span style="color:#b6bdcf;">—</span>'}${_stPacks&&l.notCountedN?`<div style="font-size:9px;color:#6b7280;font-weight:700;">${l.notCountedN} not counted</div>`:''}</td>
-      ${_stGapCell(l.vsTg, l.n-l.noTgN-l.pausedN, (l.repeatN?`<b style="color:#DF1A35;">🔁 ${l.repeatN} repeat short</b> · `:'')+(l.deficitN?`<b style="color:${l.repeatN?'#b45309':'#DF1A35'};">${l.deficitN} deficit</b>`:'')+(l.deficitN&&l.surplusN?' · ':'')+(l.surplusN?`${l.surplusN} surplus`:'')+(l.pausedN?` · <b style="color:#5b21b6;">📱 ${l.pausedN} paused</b>`:''))}
+      ${_stGapCell(l.vsTg, l.n-l.noTgN-l.pausedN-l.checkN, (l.repeatN?`<b style="color:#DF1A35;">🔁 ${l.repeatN} repeat short</b> · `:'')+(l.deficitN?`<b style="color:${l.repeatN?'#b45309':'#DF1A35'};">${l.deficitN} deficit</b>`:'')+(l.deficitN&&l.surplusN?' · ':'')+(l.surplusN?`${l.surplusN} surplus`:'')+(l.pausedN?` · <b style="color:#5b21b6;">📱 ${l.pausedN} paused</b>`:'')+(l.checkN?` · <b style="color:#0369a1;">🔎 ${l.checkN} checking</b>`:''))}
       ${_stGapCell(l.vsBook, l.bookN, l.bookDiffN?`<b style="color:#b45309;">${l.bookDiffN} differ</b>`:'')}
       ${_stPacks?_stGapCell(l.vsCash, l.countedN, (l.cashShortN?`<b style="color:#DF1A35;">${l.cashShortN} short</b>`:'')+(l.cashShortN&&l.cashOverN?' · ':'')+(l.cashOverN?`${l.cashOverN} over`:'')):'<td class="r" style="color:#b6bdcf;">…</td>'}
       <td class="c">${l.warnN?`<span title="shared feed ${l.sharedN} · impossible income ${l.impossibleN} · long window ${l.longwinN} · TG ₱0 ${l.zeroTgN}" style="color:#9d174d;font-weight:800;">⚠ ${l.warnN}</span>`:''}</td>
@@ -4038,8 +4052,8 @@ function rcStRender(){
   });
   html+=`</tbody></table></div>
     <div style="font-size:10.5px;color:#8a93a9;padding:10px 4px 0;line-height:1.5;">
-      ${_rcSfiOn()?'<b>vs Sales</b> = coins − Telegram + SpawnFi sales (harvests with sales data only; routers still being checked are left out)':'<b>vs TG</b> = coins − Telegram/Cloud income (matched harvests only)'} · <b>vs Book</b> = Bashang − spawn share · <b>vs Cash</b> = Spawn Count (counted + bugi) − spawn share.
-      Gaps outside ±₱20 are red (short) or amber (over). <b>Audit</b> = 🔁 short two rounds in a row (clean window) or cash short at the office · <b>Check</b> = first-time deficit, surplus, book differs, not counted, no TG, or 📱 paused (book harvest not yet in the app).
+      ${_rcSfiOn()?'<b>vs Sales</b> = coins − (Telegram + SpawnFi) sales (harvests with sales data only; routers still being checked are left out)':'<b>vs TG</b> = coins − Telegram/Cloud income (matched harvests only)'} · <b>vs Book</b> = Bashang − spawn share · <b>vs Cash</b> = Spawn Count (counted + bugi) − spawn share.
+      Gaps outside ±₱20 are red (short) or amber (over). <b>Audit</b> = 🔁 short two rounds in a row (clean window) or cash short at the office · <b>Check</b> = first-time deficit, surplus, book differs, not counted, ${_rcNoTgW()}${_rcSfiOn()?', checking count':''}, or 📱 paused (book harvest not yet in the app).
       Click a collector for day-by-day; click a day to open those vendos; ↗ opens the full popup. <b>⚠</b> = data warnings (shared feed, impossible income, long window, TG ₱0) — fix those links first, the verdict is not reliable until they are cleared.
     </div>`;
   el.innerHTML=html;
