@@ -843,7 +843,7 @@ body.simple-mode #calc-fab{display:none!important}
 </div>
 
 <script>
-const APP_VERSION = 'v4.26';
+const APP_VERSION = 'v4.27';
 const SB='https://cviraqfhphhsonjmrtvu.supabase.co';
 // Public anon key. Every write goes through RLS + column grants + PIN-checked RPCs.
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2aXJhcWZocGhoc29uam1ydHZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2OTY2MTksImV4cCI6MjA5MTI3MjYxOX0.7xtCIZvwIOgYXvaj1fLokiOKXylnxhwbWC4PCwb_D1o';
@@ -1533,7 +1533,7 @@ function renderList(){
       else { cls='ok'; txt='📅 Due every '+ord(dd); }
       duePill='<span class="duepill '+cls+'">'+txt+'</span>';
     } else duePill='<span class="duepill none">📅 No due day</span>';
-    const gaps=duePill+' '+pmPill;   // v4.26: missing-info pills (No FB / No plan …) off the card — use the chips above the list to filter
+    const gaps=duePill;   // v4.27: card shows only due date, GPS button and Edit info (pay-mode is in the Cash/GCash segment above)
     let meta='';
     const info=_info[s.id]||{};
     if(nb>=1&&ar) meta='<b style="color:#dc2626">Owes ₱'+Number(ar.amount_due||0).toLocaleString('en-PH')+'</b> · '+esc((ar.unpaid_months||[]).join(', '))+(info.balance_total>0?' · balance ₱'+Number(info.balance_total).toLocaleString('en-PH'):'');
@@ -1547,7 +1547,7 @@ function renderList(){
       +'<div style="flex:1;min-width:0">'
         +'<div class="sname">'+esc(s.name)+'</div>'
         +'<div class="saddr">'+esc(s.address||s.area||'—')+'</div>'
-        +(gaps?'<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'+gaps+'</div>':'')+askRow
+        +(gaps?'<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'+gaps+'</div>':'')+(_due==='ask'?askRow:'')
         +'<div style="display:flex;gap:5px;margin-top:6px;flex-wrap:wrap">'
           +gpsBtn
           +'<button class="rowbtn btn-edit" onclick="event.stopPropagation();openDet('+s.id+')">✎ Edit info</button>'
