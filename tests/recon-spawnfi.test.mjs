@@ -10,12 +10,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, '..', 'js', 'dash.1.harvest.js'), 'utf8').replace(/\r\n/g, '\n');
 const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); assert.ok(i > 0 && j > i, a); return src.slice(i, j); };
 
-function load({ sw = 'off', search = '', fail = false } = {}) {
+function load({ sw = 'off', search = '', fail = false, older = [], snap = null } = {}) {
   const calls = [];
   const lanes = [
     { vendo_id: 1, router_name: 'Router-Good', vlan: 11, site_name: 'One' }, { vendo_id: 2, router_name: 'Router-Good', vlan: 12, site_name: 'Two' },
     { vendo_id: 3, router_name: 'Router-Unproven', vlan: 13, site_name: 'Three' }, { vendo_id: 7, router_name: 'Router-Unproven', vlan: 17, site_name: 'Seven' } ];
-  const sfi = [[1, 1000], [2, 1300], [3, 1300], [7, 400], [8, 1300], [12, 1300]].map(([id, v]) => ({ id, spawnfi_income: v, recon_window_start: '2026-11-20T08:15:00' }));
+  const own = { 8: 2, 12: 3 };
+  const sfi = [[1, 1000], [2, 1300], [3, 1300], [7, 400], [8, 1300], [12, 1300]].map(([id, v]) => ({ id, vendo_id: own[id] || id, harvest_date: '2026-12-10',
+    harvested_at: '2026-12-10T0' + (id === 12 ? 9 : id) + ':00:00+00:00', coins_total: 1000, tg_income: null, spawnfi_income: v, recon_window_start: '2026-11-20T08:15:00' })).concat(older);
   const ctx = {
     _SB: 'x', _HDR: {}, location: { search }, AbortController, setTimeout, clearTimeout, Date, console: { warn() {} }, rcBypassCache: false,
     document: { getElementById: () => null }, _rcEsc: s => String(s),
@@ -25,8 +27,8 @@ function load({ sw = 'off', search = '', fail = false } = {}) {
       return { ok: true, json: async () => url.includes('v_spawnfi_sites_v2') ? lanes : sfi }; } };
   vm.createContext(ctx);
   vm.runInContext(cut('const _rcS = {', 'async function rcRun(){') + 'let _rcSharedFeeds={};\n' + cut('function _rcFeedLast(', 'function _rcComputeSharedFeeds(')
-    .replace(/let _rcSharedFeeds = \{\};/, '') + cut('function _rcIsSharedFeed(', 'function _rcLongWindowShort(') + cut('function _rcStats(', '// BASHANG office book vs')
-    + ';this.api={prep:_rcSfiPrep,apply:_rcSfiApply,on:_rcSfiOn,stats:_rcStats,name:_rcSfiName,S:_rcS};', Object.assign(ctx, { window: {} }));
+    .replace(/let _rcSharedFeeds = \{\};/, '') + cut('function _rcIsSharedFeed(', 'function _rcLongWindowShort(') + cut('function _rcStats(', 'const _RC_FILTERS') + cut('function _rcLongWindowShort(', 'function _rcStats(') + 'let _stPacks={},_stRecons={};' + cut('function _stBuild(', '// Day-by-day lines')
+    + ';this.api={prep:_rcSfiPrep,apply:_rcSfiApply,on:_rcSfiOn,stats:_rcStats,name:_rcSfiName,S:_rcS,build:_stBuild,repeat:_rcIsRepeatShort};', Object.assign(ctx, { window: { _rcSnap: snap } }));
   return { ...ctx.api, calls };
 }
 const row = (id, vendo_id, coins, tg, extra = {}) => ({ id, vendo_id, harvest_date: '2026-12-10', harvested_at: '2026-12-10T0' + (id % 10) + ':00:00Z', coins_total: coins,
@@ -82,4 +84,30 @@ test('test link turns it on without the switch', async () => {
 test('Refresh live never saves over a vendo with a SpawnFi line', () => {
   assert.match(src, /!\(_rcS\.on && !_rcS\.ok\) && !\(_rcSfiOn\(\) && \(r\.sfi_lanes\|\|\[\]\)\.length\)/);
   assert.match(src, /recon_gap:_v1\(r\)\.gap,recon_flag:_v1\(r\)\.flag/);
+});
+
+test('repeat short: the round before may be older than the range on screen', async () => {
+  const old = { id: 90, vendo_id: 2, harvest_date: '2026-11-15', harvested_at: '2026-11-15T02:00:00+00:00', coins_total: 1000, tg_income: 0, spawnfi_income: 1200, recon_flag: 'warn' };
+  const go = async o => { const a = load({ sw: 'on', older: [o] }); await a.prep('2026-12-01', '2026-12-23'); return a.repeat(a.apply([row(2, 2, 1000, null, { prev_harvest: { short: false } })])[0]); };
+  assert.equal(await go(old), true);
+  assert.equal(await go({ ...old, recon_flag: 'paused' }), false);
+  assert.equal(await go({ ...old, spawnfi_income: 900 }), false);
+  assert.equal(await go({ ...old, is_test: true }), false);
+});
+
+test('no round before it in 75 days: the snapshot verdict is kept', async () => {
+  const a = load({ sw: 'on' }); await a.prep('2026-12-01', '2026-12-23');
+  assert.equal(a.apply([row(5, 5, 1000, 1300, { prev_harvest: { short: true } })])[0].prev_harvest.short, true);
+});
+
+test('Refresh live keeps a paused row paused (book harvest known from the snapshot)', async () => {
+  const a = load({ sw: 'on', snap: { rows: [{ id: 2, book_inside: [{ date: '2026-12-01', amount: 5 }] }] } }); await a.prep('2026-12-01', '2026-12-23');
+  assert.equal(a.apply([row(2, 2, 1000, null)])[0].flag, 'paused');
+});
+
+test('Statement: only checking rows is never a match and never clean', async () => {
+  const a = load({ sw: 'on' }); await a.prep('2026-12-01', '2026-12-23');
+  const l = a.build(a.apply([row(3, 3, 1000, null, { collector: 'A', bashang_amount: 0, spawn_share: 0, reconcile_status: 'ok' })]))[0];
+  assert.equal(l.checkN, 1); assert.equal(l.status, 'check'); assert.equal(l.n - l.noTgN - l.pausedN - l.checkN, 0);
+  assert.equal(src.split('d.n-d.noTgN-d.checkN').length - 1, 1); assert.equal(src.split('l.n-l.noTgN-l.pausedN-l.checkN, ').length - 1, 1);
 });
