@@ -843,7 +843,7 @@ body.simple-mode #calc-fab{display:none!important}
 </div>
 
 <script>
-const APP_VERSION = 'v4.27';
+const APP_VERSION = 'v4.28';
 const SB='https://cviraqfhphhsonjmrtvu.supabase.co';
 // Public anon key. Every write goes through RLS + column grants + PIN-checked RPCs.
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2aXJhcWZocGhoc29uam1ydHZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2OTY2MTksImV4cCI6MjA5MTI3MjYxOX0.7xtCIZvwIOgYXvaj1fLokiOKXylnxhwbWC4PCwb_D1o';
@@ -1512,7 +1512,7 @@ function renderList(){
     const hasGPS=!!(s.lat&&s.lng);
     const gpsBtn=hasGPS
       ? '<button class="rowbtn btn-dir" onclick="event.stopPropagation();openMaps('+s.id+')">📍 Directions</button>'
-      : '<button class="rowbtn" style="background:#fee2e2;color:#dc2626" onclick="event.stopPropagation();openDet('+s.id+')">📍 No GPS</button>';
+      : '<button class="rowbtn" style="background:#fee2e2;color:#dc2626" onclick="event.stopPropagation();openDetGps('+s.id+')">📍 Add GPS</button>';
 
     const dot='<div style="position:absolute;bottom:-1px;right:-1px;width:13px;height:13px;border-radius:50%;background:'
       +(hasGPS?'#22c55e':'#f59e0b')+';border:2px solid #fff;font-size:8px;line-height:9px;text-align:center;color:#fff;font-weight:800">'
@@ -1781,6 +1781,8 @@ function scGpsLock(onTick,onDone){
   },err=>{ if(err&&err.code===1){ denied=true; finish(); } },{enableHighAccuracy:true,maximumAge:0,timeout:SC_GPS_WAIT});
 }
 function scGpsErrText(e){ return e==='denied'?'Location is OFF or blocked — turn on Location for Chrome, then tap again':e==='nogps'?'This phone cannot give GPS here':'No GPS fix — stand outside with a clear sky and tap again'; }
+// "Add GPS" on a card: open Edit info and start locking GPS right away (no extra tap)
+function openDetGps(id){ openDet(id); setTimeout(()=>{ if(_curDet&&_curDet.id===id) tryDeviceGps(); },300); }
 // Detail sheet: phone GPS on demand (also auto-tried when a photo has no location)
 function tryDeviceGps(){
   const d=document.getElementById('det-gps-display'); if(!d) return;
