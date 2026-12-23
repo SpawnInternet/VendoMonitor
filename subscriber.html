@@ -16,6 +16,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .tb-logo{font-size:15px;font-weight:700;color:#fff;display:flex;align-items:center;gap:7px}
 .tb-sub{font-size:10px;color:rgba(255,255,255,.75);margin-top:1px}
 .tb-right{display:flex;align-items:center;gap:8px}
+.duepill{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.01em;border:1.5px solid transparent}
+.duepill.late{background:#fee2e2;color:#b91c1c;border-color:#fca5a5}
+.duepill.today{background:#fef3c7;color:#92400e;border-color:#fbbf24;animation:duepulse 1.6s ease-in-out infinite}
+.duepill.soon{background:#fff7ed;color:#c2410c;border-color:#fdba74}
+.duepill.ok{background:#eef2ff;color:#3730a3;border-color:#c7d2fe}
+.duepill.paid{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.duepill.none{background:#f3f4f6;color:#6b7280;border-color:#e5e7eb}
+@keyframes duepulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.45)}50%{box-shadow:0 0 0 5px rgba(245,158,11,0)}}
 #srch-fab{position:fixed;right:16px;bottom:calc(152px + env(safe-area-inset-bottom,0px));width:56px;height:56px;border-radius:18px;border:0;z-index:150;display:none;align-items:center;justify-content:center;color:#fff;background:linear-gradient(135deg,#027e60 0%,#059669 55%,#0ea5e9 100%);box-shadow:0 12px 26px rgba(2,126,96,.45),inset 0 1px 0 rgba(255,255,255,.35);-webkit-tap-highlight-color:transparent}
 #srch-fab svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round}
 #srch-fab:active{transform:scale(.94)}
@@ -835,7 +843,7 @@ body.simple-mode #calc-fab{display:none!important}
 </div>
 
 <script>
-const APP_VERSION = 'v4.24';
+const APP_VERSION = 'v4.25';
 const SB='https://cviraqfhphhsonjmrtvu.supabase.co';
 // Public anon key. Every write goes through RLS + column grants + PIN-checked RPCs.
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2aXJhcWZocGhoc29uam1ydHZ1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2OTY2MTksImV4cCI6MjA5MTI3MjYxOX0.7xtCIZvwIOgYXvaj1fLokiOKXylnxhwbWC4PCwb_D1o';
@@ -1512,7 +1520,20 @@ function renderList(){
 
     const pm=payMode(s), pmPill=pm==='gcash'?'<span class="pm pm-g">GCash</span>':pm==='office'?'<span class="pm pm-o">Office</span>':pm==='bank'?'<span class="pm pm-b">Bank</span>':pm==='cash'?'<span class="pm pm-c">Cash</span>':pm==='mixed'?'<span class="pm pm-m">GCash/Cash</span>':'<span class="pm pm-u">Pays by?</span>';
     const askRow=pm==='unknown'?'<div class="askrow" onclick="event.stopPropagation()">How do they pay? <button onclick="setMode('+s.id+',\'cash\')">Cash to me</button><button onclick="setMode('+s.id+',\'gcash\')">GCash</button><button onclick="setMode('+s.id+',\'office\')">Office</button></div>':'';
-    const gaps=pmPill+(_due==='route'?'':' '+MISS.filter(m=>m.test(s)).map(m=>'<span class="miss">'+m.lbl+'</span>').join(' '));
+    // Due-date highlight: the day of the month they pay, coloured by where we are now
+    let duePill='';
+    if(s.due_day){
+      const dd=Number(s.due_day), ord=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][Math.min(n%10,4)]||'th');
+      const mon=new Date().toLocaleString('en',{month:'short'}), diff=dd-td;
+      let cls,txt;
+      if(paid){ cls='paid'; txt='✓ Paid · next '+ord(dd); }
+      else if(nb>1||diff<0){ cls='late'; txt='📅 Due '+mon+' '+ord(dd)+' · '+(nb>1?nb+' mo late':Math.abs(diff)+'d late'); }
+      else if(diff===0){ cls='today'; txt='📅 DUE TODAY · '+mon+' '+ord(dd); }
+      else if(diff<=5){ cls='soon'; txt='📅 Due '+mon+' '+ord(dd)+' · in '+diff+'d'; }
+      else { cls='ok'; txt='📅 Due every '+ord(dd); }
+      duePill='<span class="duepill '+cls+'">'+txt+'</span>';
+    } else duePill='<span class="duepill none">📅 No due day</span>';
+    const gaps=duePill+' '+pmPill+(_due==='route'?'':' '+MISS.filter(m=>m.test(s)).map(m=>'<span class="miss">'+m.lbl+'</span>').join(' '));
     let meta='';
     const info=_info[s.id]||{};
     if(nb>=1&&ar) meta='<b style="color:#dc2626">Owes ₱'+Number(ar.amount_due||0).toLocaleString('en-PH')+'</b> · '+esc((ar.unpaid_months||[]).join(', '))+(info.balance_total>0?' · balance ₱'+Number(info.balance_total).toLocaleString('en-PH'):'');
