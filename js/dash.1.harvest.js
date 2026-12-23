@@ -569,51 +569,52 @@ function vpRenderLedger(){
     +trs
     +'<tr style="background:#f0fdf4;font-weight:700;border-top:2px solid #e5e7eb;"><td style="padding:8px 10px;">TOTAL ('+L.rows.length+')</td><td style="padding:8px 10px;text-align:right;">'+_php(tc)+'</td><td colspan="3"></td><td style="padding:8px 10px;text-align:right;color:#1565c0;">'+_php(L.net)+'</td><td style="padding:8px 10px;text-align:right;color:#15803d;">'+_php(L.spawn)+'</td><td style="padding:8px 10px;text-align:right;color:#7c3aed;">'+_php(to)+'</td><td style="padding:8px 10px;font-size:10px;color:#6b7280;font-weight:600;">'+(L.book?'Total/Net/Owner: app only':'')+'</td></tr></tbody></table>';
 }
+// 2026-12-23: same rule as the Reconciliation screen. It reads the saved result of each harvest (Telegram + Cloud + SpawnFi,
+// counted from submit time to submit time) instead of adding Telegram sales by date, which showed false shorts.
+function vpReconRow(x,lanes,sfiOn,trusted){
+  const n=v=>Number(v||0), sfi=sfiOn&&lanes.length?n(x.spawnfi_income):0;
+  const coins=n(x.coins_total), sales=n(x.tg_income)+n(x.cloud_income)+sfi;
+  const r={x,coins,sales,sfi,gap:Math.round((sales-coins)*100)/100};
+  r.flag = !(sales>0) ? 'nodata' : x.recon_flag==='paused' ? 'paused' : Math.abs(r.gap)<=20 ? 'ok' : r.gap<0 ? 'warn'
+    : (sfi>0 && !lanes.every(l=>trusted.includes(String(l.router_name).toLowerCase()))) ? 'check' : 'alert';
+  return r;
+}
 async function vpRenderRecon(){
-  const v=window._vpVendo,h=window._vpHarvests||[];
-  if(!v||!v.tg_name){document.getElementById('vp-body').innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">No TG name linked &#8212; match this vendo first</div>';return;}
-  document.getElementById('vp-body').innerHTML='<div style="padding:20px;text-align:center;color:#6b7280;font-size:13px;">Loading...</div>';
+  const v=window._vpVendo, seq=window._vpOpenSeq, body=document.getElementById('vp-body');
+  const mine=()=>seq===window._vpOpenSeq && window._vpTabNow==='recon';
+  if(!v||!v.id){body.innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">This vendo has no record yet, so there is nothing to compare.</div>';return;}
+  body.innerHTML='<div style="padding:20px;text-align:center;color:#6b7280;font-size:13px;">Loading...</div>';
   try{
-    // Fetch per-harvest window TG income using date field
-    const rows=[];
-    for(let i=0;i<h.length;i++){
-      const hr=h[i];
-      const ws=hr.harvest_window_start||hr.harvest_date;
-      const we=hr.harvest_date;
-      let tgInc=0,off=0;
-      while(true){
-        const r=await fetch(`${SB}/rest/v1/transactions?vendo=eq.${encodeURIComponent(v.tg_name)}&is_skipped=eq.false&date=gte.${ws}&date=lte.${we}&select=amount&limit=1000&offset=${off}`,
-          {headers:{apikey:_KEY,Authorization:'Bearer '+_KEY}});
-        if(!r.ok){ throw new Error('TG income fetch failed ('+r.status+') — cannot reconcile'); }
-        const td=await r.json();
-        if(!Array.isArray(td)){ throw new Error('TG income unreadable — cannot reconcile'); }
-        if(!td.length) break;
-        tgInc+=td.reduce((s,t)=>s+Number(t.amount||0),0);
-        if(td.length<1000) break;
-        off+=1000;
-      }
-      const coins=Number(hr.coins_total||0);
-      const gap=tgInc-coins; // positive=short (TG>coins), negative=surplus (coins>TG)
-      const gc=Math.abs(gap)<100?'#15803d':gap>0?'#dc2626':'#b45309';
-      const bg=Math.abs(gap)<100?'#f0fdf4':gap>0?'#fef2f2':'#fefce8';
-      rows.push({hr,ws,we,tgInc,coins,gap,gc,bg});
-    }
-    const totC=rows.reduce((s,r)=>s+r.coins,0);
-    const totTg=rows.reduce((s,r)=>s+r.tgInc,0);
-    const totGap=totTg-totC; // positive=short
-    const gc=Math.abs(totGap)<100?'#374151':totGap>0?'#dc2626':'#b45309';
-    let html='<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:20px;">'
-      +'<div style="background:#f8faff;border-radius:8px;padding:12px;"><div style="font-size:18px;font-weight:700;color:#1565c0;">'+_php(totC)+'</div><div style="font-size:11px;color:#6b7280;margin-top:2px;">Coins total</div></div>'
-      +'<div style="background:#f0fdf4;border-radius:8px;padding:12px;"><div style="font-size:18px;font-weight:700;color:#15803d;">'+_php(totTg)+'</div><div style="font-size:11px;color:#6b7280;margin-top:2px;">TG income</div></div>'
-      +'<div style="background:'+(Math.abs(totGap)<100?'#f0fdf4':totGap>0?'#fef2f2':'#fefce8')+';border-radius:8px;padding:12px;"><div style="font-size:18px;font-weight:700;color:'+gc+';">'+_php(Math.abs(totGap))+'</div><div style="font-size:11px;color:#6b7280;margin-top:2px;">'+(totGap>100?'🔴 Short':totGap<-100?'🟡 Surplus':'✅ OK')+'</div></div>'
-      +'</div><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f8faff;"><th style="padding:7px 10px;text-align:left;border-bottom:2px solid #e5e7eb;">Harvest date</th><th style="padding:7px 10px;text-align:left;border-bottom:2px solid #e5e7eb;">Window</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Coins total</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">TG income</th><th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">Gap</th></tr></thead><tbody>';
-    rows.forEach(({hr,ws,we,tgInc,coins,gap,gc,bg})=>{
-      const gapLabel=gap>100?'🔴 Short':gap<-100?'🟡 Surplus':'✅ OK';
-      html+=`<tr style="background:${bg}"><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;">${hr.harvest_date}</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;font-size:10px;color:#6b7280;">${ws} → ${we}</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#1565c0;">${_php(coins)}</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:#15803d;">${_php(tgInc)}</td><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;text-align:right;color:${gc};font-weight:600;">${gapLabel} ${_php(Math.abs(gap))}</td></tr>`;
+    const sfiOn=await _rcSfiSwitch();
+    if(!_rcS.swAt) throw new Error('the SpawnFi setting could not be read, please try again');
+    const [all,lanes]=await Promise.all([
+      _rcSfiGet('harvests?vendo_id=eq.'+v.id+'&select=id,harvest_date,harvested_at,harvest_window_start,recon_window_start,coins_total,tg_income,cloud_income,spawnfi_income,recon_flag,status,is_test&order=harvest_date.desc,id.desc&limit=500'),
+      sfiOn ? _rcSfiGet('v_spawnfi_sites_v2?link_status=eq.linked&vendo_id=eq.'+v.id+'&select=router_name,vlan,site_name') : []
+    ]);
+    if(!mine()) return;   // another card or tab was opened meanwhile
+    const rows=all.filter(x=>!x.is_test && x.status!=='duplicate' && Number(x.coins_total)>0).map(x=>vpReconRow(x,lanes,sfiOn,_rcS.trusted));
+    if(!rows.length){body.innerHTML='<div style="padding:30px;text-align:center;color:#6b7280;font-size:13px;">No harvest in the app yet</div>';return;}
+    const L={ok:['✅ OK','#f0fdf4','#15803d'],alert:['🔴 Short','#fef2f2','#dc2626'],warn:['🟡 Surplus','#fefce8','#b45309'],
+      check:['🔎 Checking count','#f5f3ff','#6d28d9'],paused:['⏸ Paused','#f8fafc','#475569'],nodata:['No sales data','#f8fafc','#6b7280']};
+    const cmp=rows.filter(r=>r.flag==='ok'||r.flag==='warn'||r.flag==='alert'), sum=k=>cmp.reduce((s,r)=>s+r[k],0);
+    const totC=sum('coins'), totS=sum('sales'), totG=totS-totC, tf=!cmp.length?'nodata':Math.abs(totG)<=20?'ok':totG>0?'alert':'warn';
+    const card=(bg,c,val,label)=>'<div style="background:'+bg+';border-radius:8px;padding:12px;"><div style="font-size:18px;font-weight:700;color:'+c+';">'+val+'</div><div style="font-size:11px;color:#6b7280;margin-top:2px;">'+label+'</div></div>';
+    const th=(t,a)=>'<th style="padding:7px 10px;text-align:'+(a||'left')+';border-bottom:2px solid #e5e7eb;">'+t+'</th>';
+    const td=(t,s)=>'<td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;'+(s||'')+'">'+t+'</td>';
+    const left=rows.length-cmp.length;
+    let html='<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:8px;">'
+      +card('#f8faff','#1565c0',_php(totC),'Coins total')+card('#f0fdf4','#15803d',_php(totS),'Sales income')+card(L[tf][1],L[tf][2],cmp.length?_php(Math.abs(totG)):'—',L[tf][0])+'</div>'
+      +'<div style="font-size:11px;color:#6b7280;margin-bottom:14px;">Totals count '+cmp.length+' of '+rows.length+' harvests.'+(left?' The other '+left+' cannot be compared yet.':'')
+      +' Sales = Telegram'+(sfiOn&&lanes.length?' + SpawnFi':'')+', as last saved by the reconciliation.</div>'
+      +'<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#f8faff;">'+th('Harvest date')+th('Counted from')+th('Coins total','right')+th('Sales income','right')+th('Difference','right')+th('Status','center')+'</tr></thead><tbody>';
+    rows.forEach(r=>{
+      const l=L[r.flag], from=String(r.x.recon_window_start||r.x.harvest_window_start||'').slice(0,16).replace('T',' '), has=r.flag!=='nodata';
+      html+='<tr style="background:'+l[1]+'">'+td(r.x.harvest_date)+td(from||'—','font-size:10px;color:#6b7280;')+td(_php(r.coins),'text-align:right;color:#1565c0;')
+        +td(has?_php(r.sales):'—','text-align:right;color:#15803d;')+td(has?_php(Math.abs(r.gap)):'—','text-align:right;font-weight:600;color:'+l[2]+';')
+        +td(l[0],'text-align:center;font-weight:600;white-space:nowrap;color:'+l[2]+';')+'</tr>';
     });
-    html+='</tbody></table>';
-    document.getElementById('vp-body').innerHTML=html;
-  }catch(e){document.getElementById('vp-body').innerHTML='<div style="padding:20px;text-align:center;color:#dc2626;">Error: '+e.message+'</div>';}
+    body.innerHTML=html+'</tbody></table>';
+  }catch(e){ if(mine()) body.innerHTML='<div style="padding:20px;text-align:center;color:#dc2626;">Could not load: '+_rcEsc(e.message)+'</div>'; }
 }
 async function vpRenderNames(){
   const v=window._vpVendo;
@@ -634,7 +635,7 @@ async function vpRenderNames(){
     const words = sheetName.split(/\s+/).filter(w=>w.length>3);
     const q = words.slice(0,2).join(' ');
     try{
-      const r=await fetch(`${SB}/rest/v1/vendos?tg_name=ilike.*${encodeURIComponent(q)}*&sheet_name=is.null&status=eq.active&select=id,tg_name,area,vlan&limit=10`,
+      const r=await fetch(`${_SB}/rest/v1/vendos?tg_name=ilike.*${encodeURIComponent(q)}*&sheet_name=is.null&status=eq.active&select=id,tg_name,area,vlan&limit=10`,
         {headers:{apikey:_KEY,Authorization:'Bearer '+_KEY}});
       suggestions=await r.json();
     }catch(e){}
@@ -687,7 +688,7 @@ async function vpRenderNames(){
     <!-- Harvest Window editor -->
     <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:14px;margin-bottom:12px;">
       <div style="font-size:12px;font-weight:600;color:#c2410c;margin-bottom:6px;">🗓 Harvest Window</div>
-      <div style="font-size:11px;color:#92400e;margin-bottom:10px;">Changes reconciliation window — TG income is fetched between window start and harvest date.</div>
+      <div style="font-size:11px;color:#92400e;margin-bottom:10px;">If this vendo has an earlier harvest in the app, reconciliation counts from when that harvest was submitted. Window start is used only when there is none.</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
         <div>
           <label style="font-size:11px;color:#6b7280;font-weight:500;">Window Start</label>
@@ -722,22 +723,25 @@ async function vpRenderNames(){
   body.innerHTML = html;
 }
 
+// Saves the Telegram name on the vendo, then on its harvests: reconciliation reads the name kept on each harvest,
+// and that update also makes the database count them again.
+async function vpSetTg(v,tg,onVendo){
+  const u={tg_name:tg||null}; if(tg) u.tg_match_confirmed=true;
+  const save=(path,b)=>fetch(_SB+'/rest/v1/'+path,{method:'PATCH',headers:{..._HDR,Prefer:'return=minimal'},body:JSON.stringify(b)});
+  const r=await save('vendos?id=eq.'+v.id,u);
+  if(!r.ok) throw new Error('TG name not saved (HTTP '+r.status+')');
+  Object.assign(v,u); onVendo();
+  if(!tg) return;
+  const r2=await save('harvests?vendo_id=eq.'+v.id,{tg_name:tg});
+  if(!r2.ok) throw new Error('old harvests still have the old TG name (HTTP '+r2.status+')');
+}
 async function vpQuickLink(tgName){
   const v=window._vpVendo; if(!v)return;
   const pw=await askAdminPw('Enter admin password to confirm this change.'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
-  const u={tg_name:tgName, tg_match_confirmed:true};
-  try{
-    const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',
-      headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
-      body:JSON.stringify(u)});
-    if(r.ok){
-      Object.assign(window._vpVendo,u);
-      document.getElementById('vp-title').textContent=v.sheet_name||tgName||'—';
-      htAllRows=[]; // invalidate cache
-      toast('✅ Linked! TG name saved.');
-      vpRenderNames();
-    } else toast('Save failed');
-  }catch(e){toast('Error: '+e.message);}
+  let saved='';
+  try{ await vpSetTg(v,tgName,()=>{ saved='TG name saved. '; }); toast('✅ Linked! TG name saved.'); }
+  catch(e){ toast(saved+'Not finished: '+e.message); }
+  if(saved){ htAllRows=[]; if(window._vpVendo===v && window._vpTabNow==='names') vpRenderNames(); }
 }
 
 let _tgSearchResults = [];
@@ -749,8 +753,9 @@ async function vpTgSearch2(q){
   el.style.display='';
   el.innerHTML='<div style="padding:8px 10px;color:var(--mu);font-size:12px;">Searching…</div>';
   try{
-    const r=await fetch(`${SB}/rest/v1/vendos?tg_name=ilike.*${encodeURIComponent(q)}*&select=tg_name,sheet_name,area&limit=20&order=tg_name.asc`,
+    const r=await fetch(`${_SB}/rest/v1/vendos?tg_name=ilike.*${encodeURIComponent(q)}*&select=tg_name,sheet_name,area&limit=20&order=tg_name.asc`,
       {headers:{apikey:_KEY,Authorization:'Bearer '+_KEY}});
+    if(!r.ok) throw new Error('HTTP '+r.status);
     _tgSearchResults=await r.json();
     if(!_tgSearchResults.length){el.innerHTML='<div style="padding:8px 10px;color:var(--mu);font-size:12px;">No matches</div>';return;}
     el.innerHTML=_tgSearchResults.map((v,i)=>`<div onclick="vpTgPick(${i})"
@@ -772,38 +777,26 @@ function vpTgPick(i){
 
 async function vpSaveNames(){
   const v=window._vpVendo; if(!v)return;
+  const sheet=((document.getElementById('vn-sheet')||{}).value||'').trim();
+  const tg=((document.getElementById('vn-tg')||{}).value||'').trim();
+  const sheetNew=sheet!==(v.sheet_name||''), tgNew=tg!==(v.tg_name||'');
+  if(!sheetNew&&!tgNew){toast('Nothing changed');return;}
+  if(sheetNew&&!sheet){toast('Vendo name cannot be blank');return;}
   const pw=await askAdminPw('Enter admin password to confirm this change.'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
-  const sheet=(document.getElementById('vn-sheet')||{}).value||'';
-  const tg=(document.getElementById('vn-tg')||{}).value||'';
-  const u={sheet_name:sheet||null, tg_name:tg||null};
-  if(tg) u.tg_match_confirmed=true;
+  let saved='';
   try{
-    const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',
-      headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
-      body:JSON.stringify(u)});
-    if(r.ok){
-      // recon reads harvests — sync tg_name/sheet_name there too, else it reverts
-      const hu={};
-      if(sheet) hu.sheet_name=sheet;
-      if(tg) hu.tg_name=tg;
-      if(Object.keys(hu).length){
-        try{
-          await fetch(SB+'/rest/v1/harvests?vendo_id=eq.'+v.id,{method:'PATCH',
-            headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
-            body:JSON.stringify(hu)});
-        }catch(e){ console.error('harvests sync failed:',e); }
-      }
-      Object.assign(window._vpVendo,u);
-      document.getElementById('vp-title').textContent=u.sheet_name||v.sheet_name||u.tg_name||'—';
-      htAllRows=[];
-      toast('✅ Names saved!');
-      vpRenderNames();
-    } else {
-      const errText = await r.text();
-      toast('Save failed: '+errText.slice(0,80));
-      console.error('vpSaveNames failed:', r.status, errText);
+    if(sheetNew){
+      const j=await vpRpc('spawn_card_details_set',{p_vendo_id:v.id,p_patch:{sheet_name:sheet},p_pw:pw});
+      Object.assign(v,(j&&j.vendo)||{sheet_name:sheet}); saved='Vendo name saved. ';
     }
-  }catch(e){toast('Error: '+e.message); console.error('vpSaveNames error:',e);}
+    if(tgNew){
+      await vpSetTg(v,tg,()=>{ saved+='TG name saved. '; });
+    }
+    toast('✅ Names saved!');
+  }catch(e){toast(saved+'Not finished: '+e.message); console.error('vpSaveNames:',e);}
+  if(window._vpVendo!==v) return;   // another card was opened meanwhile
+  htAllRows=[];
+  if(saved){ document.getElementById('vp-title').textContent=v.sheet_name||v.tg_name||'—'; window._vpName=v.sheet_name||window._vpName; if(window._vpTabNow==='names') vpRenderNames(); }
 }
 
 async function vpSaveHarvestWindow(){
@@ -814,20 +807,22 @@ async function vpSaveHarvestWindow(){
   const ws=(document.getElementById('vn-window-start')||{}).value||'';
   const hd=(document.getElementById('vn-harvest-date')||{}).value||'';
   if(!ws&&!hd){toast('Enter at least one date to update');return;}
-  const pw=await askAdminPw('Enter admin password to confirm this change.'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
   const u={};
-  if(ws) u.harvest_window_start=ws;
-  if(hd){ u.harvest_date=hd; }
+  if(ws&&ws!==lastH.harvest_window_start) u.harvest_window_start=ws;
+  if(hd&&hd!==lastH.harvest_date) u.harvest_date=hd;
+  if(!Object.keys(u).length){toast('Nothing changed');return;}
+  const pw=await askAdminPw('Enter admin password to confirm this change.'); if(pw===null)return; if(pw!=='101510'){markAdminPwWrong();toast('Wrong password');return;}
   try{
-    const r=await fetch(SB+'/rest/v1/harvests?id=eq.'+lastH.id,{method:'PATCH',
+    const r=await fetch(_SB+'/rest/v1/harvests?id=eq.'+lastH.id,{method:'PATCH',
       headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
       body:JSON.stringify(u)});
     if(r.ok){
       // Also update vendos.last_harvest_date if harvest_date changed
-      if(hd){
-        await fetch(SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',
+      if(u.harvest_date){
+        const r2=await fetch(_SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',
           headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},
           body:JSON.stringify({last_harvest_date:hd})});
+        if(!r2.ok){Object.assign(lastH,u);toast('Harvest date saved, but the vendo still shows the old last harvest date (HTTP '+r2.status+')');return;}
         Object.assign(window._vpVendo,{last_harvest_date:hd});
       }
       // Update local cache
@@ -982,7 +977,7 @@ async function vpExecutePullout(){
   const reason=(document.getElementById('vp-po-reason')||{}).value||'';
   if(pw!=='101510'){const e=document.getElementById('vp-po-err');if(e)e.textContent='Incorrect password.';return;}
   try{
-    const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'pulled_out',pulled_out_at:new Date().toISOString(),pulled_out_by:'admin',pullout_reason:reason||null})});
+    const r=await fetch(_SB+'/rest/v1/vendos?id=eq.'+v.id,{method:'PATCH',headers:{apikey:_KEY,Authorization:'Bearer '+_KEY,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'pulled_out',pulled_out_at:new Date().toISOString(),pulled_out_by:'admin',pullout_reason:reason||null})});
     if(r.ok){vpCancelPullout();window._vpVendo.status='pulled_out';toast('Vendo pulled out');vpRenderInfo();}
     else{const e=document.getElementById('vp-po-err');if(e)e.textContent='Save failed';}
   }catch(e2){const e=document.getElementById('vp-po-err');if(e)e.textContent='Error: '+e2.message;}

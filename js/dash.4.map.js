@@ -1622,35 +1622,17 @@ async function colLoad() {
   const filterEl = document.getElementById('col-area-filter');
   listEl.innerHTML = '<div style="text-align:center;padding:40px;color:#6b7280;font-size:13px;"><span style="display:inline-block;width:20px;height:20px;border:2px solid #e5e7eb;border-top-color:#15803d;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:8px;"></span>Loading…</div>';
   try {
-    // Try cache first — fast load from storage bucket
-    let rows, packRows, expenses = [], reconRows = [];
-    const cacheUrl = 'https://cviraqfhphhsonjmrtvu.supabase.co/storage/v1/object/public/harvest-history-cache/collections-${date}.json?t=${Math.floor(Date.now()/900000)}';
-    let fromCache = false;
-    try {
-      const cr = await fetch(cacheUrl);
-      if (cr.ok) {
-        const cd = await cr.json();
-        rows     = cd.harvests || [];
-        packRows = cd.packs    || [];
-        expenses = cd.expenses || [];
-        reconRows= cd.reconciliations || [];
-        fromCache = true;
-      }
-    } catch(e) {}
-
-    // Fallback: fetch from DB if no cache
-    if (!fromCache) {
-      const [hr, pr, er, rr] = await Promise.all([
-        sb('harvests', `harvest_date=eq.${date}&select=id,vendo_name,sheet_name,tg_name,area,collector,coins_total,net_collectible,spawn_share,harvested_at,collector_note&order=harvested_at.asc`, 2000),
-        sb('harvest_pack_items', `harvest_date=eq.${date}&saved_by=eq.office&select=harvest_id,pack_type,amount`, 2000),
-        sb('collector_expenses', `expense_date=eq.${date}&select=collector,category,description,amount,receipt_photo_url&order=created_at.asc`, 200),
-        sb('harvest_reconciliations', `recon_date=eq.${date}&select=collector,confirmed_at,confirmed_by`, 50)
-      ]);
-      rows      = Array.isArray(hr) ? hr : [];
-      packRows  = Array.isArray(pr) ? pr : [];
-      expenses  = Array.isArray(er) ? er : [];
-      reconRows = Array.isArray(rr) ? rr : [];
-    }
+    // Always read live. The saved copy (harvest-history-cache) is written once a night and misses later corrections.
+    const [hr, pr, er, rr] = await Promise.all([
+      sb('harvests', `harvest_date=eq.${date}&select=id,vendo_name,sheet_name,tg_name,area,collector,coins_total,net_collectible,spawn_share,harvested_at,collector_note&order=harvested_at.asc`, 2000),
+      sb('harvest_pack_items', `harvest_date=eq.${date}&saved_by=eq.office&select=harvest_id,pack_type,amount`, 2000),
+      sb('collector_expenses', `expense_date=eq.${date}&select=collector,category,description,amount,receipt_photo_url&order=created_at.asc`, 200),
+      sb('harvest_reconciliations', `recon_date=eq.${date}&select=collector,confirmed_at,confirmed_by`, 50)
+    ]);
+    const rows      = Array.isArray(hr) ? hr : [];
+    const packRows  = Array.isArray(pr) ? pr : [];
+    const expenses  = Array.isArray(er) ? er : [];
+    const reconRows = Array.isArray(rr) ? rr : [];
 
     // Build pack totals map
     const packMap = {};
