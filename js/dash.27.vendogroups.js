@@ -50,7 +50,9 @@
   }
 
   // ── data ─────────────────────────────────────────────────────────────────────────────────────
-  const daysAgo = d => d ? Math.floor((Date.now() - new Date(d + 'T00:00:00+08:00').getTime()) / 86400000) : null;
+  // a date ('2026-12-28', Manila day) or a timestamp ('2026-12-28T06:39:33+00:00', as the lanes' last_sale comes)
+  const daysAgo = d => { if (!d) return null; const s = String(d), t = new Date(s.length <= 10 ? s + 'T00:00:00+08:00' : s).getTime(); return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000); };
+  const fd = d => d ? String(d).slice(0, 10) : '';
   function nameState(v) { return v.tg_name ? 'tg' : v.no_tg ? 'notg' : 'none'; }
   async function load(force) {
     if (!force && st.at && Date.now() - st.at < TTL) return;
@@ -77,18 +79,21 @@
   // What is off about a vendo's names. Evidence only (dates from the sales tables); never a suggested name.
   // k: none = no Telegram Name yet · never = its Telegram Name never sold · silent = no Telegram sale for weeks
   //    vlan = the vendo's VLAN differs from its SpawnFi lane · lane = the lane itself has not sold for weeks
-  const CHECKS = { none: 'No Telegram Name yet', never: 'Telegram Name never sold', silent: 'Telegram silent', vlan: 'VLAN ≠ lane', lane: 'Lane quiet' };
+  const CHECKS = { none: 'No Telegram Name yet', never: 'Telegram Name never sold', silent: 'Telegram silent, no lane selling', vlan: 'VLAN ≠ lane', lane: 'Lane quiet' };
   function tgSales(v) { return v.tg_name ? st.sales[String(v.tg_name).trim().toLowerCase()] || null : null; }
+  function laneSells(v) { return (st.lanes[v.id] || []).some(l => { const d = daysAgo(l.last_sale); return d != null && d <= SILENT_DAYS; }); }
+  // a Telegram Name that went quiet while the vendo's SpawnFi lane sells is the box moved to SpawnFi, not a names problem
+  function tgSilent(v) { const sl = tgSales(v); if (!sl || !Number(sl.txn_count || sl.sales || 0)) return null; const d = daysAgo(sl.last_date); return d != null && d > SILENT_DAYS ? d : null; }
   function nameChecks(v) {
     const out = [], s = nameState(v), lanes = st.lanes[v.id] || [];
     if (s === 'none') out.push({ k: 'none', t: CHECKS.none });
     if (s === 'tg') {
       const sl = tgSales(v);
       if (!sl || !Number(sl.txn_count || sl.sales || 0)) out.push({ k: 'never', t: CHECKS.never });
-      else { const d = daysAgo(sl.last_date); if (d != null && d > SILENT_DAYS) out.push({ k: 'silent', t: 'Telegram silent since ' + sl.last_date + ' (' + d + 'd)' }); }
+      else { const d = tgSilent(v); if (d != null && !laneSells(v)) out.push({ k: 'silent', t: 'Telegram silent since ' + sl.last_date + ' (' + d + 'd), no lane selling' }); }
     }
     if (lanes.length && v.vlan != null && !lanes.some(l => Number(l.vlan) === Number(v.vlan))) out.push({ k: 'vlan', t: 'VLAN ' + v.vlan + ' ≠ lane ' + lanes.map(l => l.vlan).join('/') });
-    lanes.forEach(l => { const d = daysAgo(l.last_sale); if (l.last_sale == null || d > SILENT_DAYS) out.push({ k: 'lane', t: 'Lane ' + l.vlan + (l.last_sale ? ' quiet since ' + l.last_sale + ' (' + d + 'd)' : ' never sold') }); });
+    lanes.forEach(l => { const d = daysAgo(l.last_sale); if (l.last_sale == null || d > SILENT_DAYS) out.push({ k: 'lane', t: 'Lane ' + l.vlan + (l.last_sale ? ' quiet since ' + fd(l.last_sale) + ' (' + d + 'd)' : ' never sold') }); });
     return out;
   }
   function counts(g) {
@@ -181,8 +186,8 @@
     const trs = rows.map(id => {
       const v = st.vendos[id], s = nameState(v), d = daysAgo(v.last_harvest_any), L = st.last[id], ch = checks[id], sl = tgSales(v);
       const tg = (s === 'tg' ? esc(v.tg_name) : s === 'notg' ? '<i class="mu">no Telegram</i>' : '<b class="amb">none yet</b>')
-        + (s === 'tg' ? '<div class="vg-small">' + (sl && sl.last_date ? 'last sale ' + esc(sl.last_date) + ' · ' + Number(sl.txn_count || 0).toLocaleString() + ' sales' : 'no sale on record') + '</div>' : '');
-      const lanes = (st.lanes[id] || []).map(l => esc(l.router_name) + ' <span class="mu">VLAN ' + esc(l.vlan) + '</span><div class="vg-small">' + (l.last_sale ? 'last sale ' + esc(l.last_sale) + ' · ' + php(l.d30_pesos) + '/30d' : 'no sale yet') + '</div>').join('') || '<span class="mu">—</span>';
+        + (s === 'tg' ? '<div class="vg-small">' + (sl && sl.last_date ? 'last sale ' + esc(sl.last_date) + ' · ' + Number(sl.txn_count || 0).toLocaleString() + ' sales' + (tgSilent(v) != null && laneSells(v) ? ' · <b class="grn">now on SpawnFi</b>' : '') : 'no sale on record') + '</div>' : '');
+      const lanes = (st.lanes[id] || []).map(l => esc(l.router_name) + ' <span class="mu">VLAN ' + esc(l.vlan) + '</span><div class="vg-small">' + (l.last_sale ? 'last sale ' + esc(fd(l.last_sale)) + ' · ' + php(l.d30_pesos) + '/30d' : 'no sale yet') + '</div>').join('') || '<span class="mu">—</span>';
       const lh = v.last_harvest_any ? esc(v.last_harvest_any) + ' <b class="' + (d > LATE_DAYS ? 'red' : d > 30 ? 'amb' : 'grn') + '">' + d + 'd</b>' : '<b class="red">never</b>';
       const res = loading ? '<span class="mu">…</span>' : L ? pill(L.recon_flag || 'nodata', L.recon_gap) + '<div class="vg-small">' + esc(L.harvest_date) + ' · ' + php(L.coins_total) + '</div>' : '<span class="mu">no app harvest</span>';
       const nc = ch.length ? ch.map(x => '<span class="vg-chk vg-chk-' + x.k + '">' + esc(x.t) + '</span>').join('') : '<span class="grn">✓</span>';
@@ -207,7 +212,12 @@
     const qb = el.querySelector('#vg-q');
     qb.oninput = () => { st.q = qb.value; const pos = qb.selectionStart; renderList(loading); const nq = el.querySelector('#vg-q'); nq.focus(); nq.setSelectionRange(pos, pos); };
     el.querySelectorAll('tbody tr[data-id]').forEach(tr => {
-      tr.onclick = () => { const v = st.vendos[tr.dataset.id]; if (v && typeof window.htShowVendoProfile === 'function') window.htShowVendoProfile(v.sheet_name || v.tg_name || '', v.area || '', tr.dataset.tab || 'info', v.id); };
+      tr.onclick = async () => {
+        const v = st.vendos[tr.dataset.id]; if (!v || typeof window.htShowVendoProfile !== 'function') return;
+        await window.htShowVendoProfile(v.sheet_name || v.tg_name || '', v.area || '', 'info', v.id);   // the card itself always opens on Info
+        // a row with a names check goes on to 🔗 Names (owner's ask, 2026-12-28: fix the names right there); only if this card is still the one open
+        if (tr.dataset.tab === 'names' && window._vpVendo && String(window._vpVendo.id) === String(v.id)) { const b = document.getElementById('vp-tab-names'); if (b) b.click(); }
+      };
     });
   }
 
@@ -242,28 +252,29 @@
   const css = `
 .vg{font-family:'Jakarta',Inter,system-ui,sans-serif}
 .vg-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-.vg-h1{font-size:17px;font-weight:800;letter-spacing:-.01em;color:#0b1a4f}
+.vg-h1{font-size:17px;font-weight:700;letter-spacing:-.01em;color:#0b1a4f}
 .vg-sub{font-size:11.5px;color:#64708c;margin-top:2px}
 .vg-actions{display:flex;gap:6px;margin-left:auto}
 .vg-btn{border:1px solid rgba(2,90,198,.25);background:#fff;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;color:#0b1a4f;transition:all .15s}
 .vg-btn:hover{border-color:#025AC6;box-shadow:0 0 0 3px rgba(2,90,198,.12)}
 .vg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
-.vg-card{text-align:left;cursor:pointer;font-family:inherit;border:1px solid rgba(80,160,255,.28);border-radius:16px;padding:14px 16px;color:#e8f1ff;
-  background:radial-gradient(260px 120px at 100% 0%,rgba(0,229,255,.28),transparent 60%),linear-gradient(135deg,#0b1a4f 0%,#0d3ba8 60%,#311a8e 100%);
-  box-shadow:0 8px 24px rgba(3,20,70,.25),inset 0 1px 0 rgba(255,255,255,.12);transition:transform .15s,box-shadow .15s}
-.vg-card:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(3,20,70,.35),0 0 0 1px rgba(0,229,255,.5)}
-.vg-card-t{font-size:15px;font-weight:800;letter-spacing:-.01em;text-shadow:0 0 14px rgba(0,229,255,.35)}
-.vg-card-a{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:rgba(160,220,255,.85);margin-top:2px}
-.vg-card-n{font-size:30px;font-weight:800;margin-top:10px;letter-spacing:-.03em;color:#fff}.vg-card-n span{font-size:11px;font-weight:600;color:rgba(200,230,255,.8);margin-left:4px;letter-spacing:0}
-.vg-card-row{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:8px;font-size:11.5px;font-weight:700;color:rgba(220,235,255,.95)}
-.vg-card-row .amb{color:#ffd166}.vg-card-row .red{color:#ff7b8a}
+.vg-card{text-align:left;cursor:pointer;font-family:inherit;border:1px solid rgba(2,90,198,.18);border-radius:16px;padding:14px 16px;color:#1e293b;
+  background:radial-gradient(240px 110px at 100% 0%,rgba(0,229,255,.16),transparent 60%),linear-gradient(135deg,#ffffff 0%,#f3f7ff 100%);
+  box-shadow:0 6px 18px rgba(2,90,198,.10);transition:transform .15s,box-shadow .15s}
+.vg-card:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(2,90,198,.18),0 0 0 2px rgba(0,229,255,.45)}
+.vg-card-t{font-size:15px;font-weight:700;letter-spacing:-.01em;color:#0b1a4f}
+.vg-card-a{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#64708c;margin-top:2px;font-weight:500}
+.vg-card-n{font-size:30px;font-weight:700;margin-top:10px;letter-spacing:-.03em;color:#025AC6}.vg-card-n span{font-size:11px;font-weight:500;color:#64708c;margin-left:4px;letter-spacing:0}
+.vg-card-row{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:8px;font-size:11.5px;font-weight:600;color:#334155}
+.vg-card-row .amb{color:#b45309}.vg-card-row .red{color:#DF1A35}
 .vg-q{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid rgba(2,90,198,.22);border-radius:10px;font-size:13px;font-family:inherit;margin-bottom:6px;background:#fff}
 .vg-q:focus{outline:none;border-color:#025AC6;box-shadow:0 0 0 3px rgba(2,90,198,.14)}
 .vg-n{font-size:11px;color:#64708c;margin-bottom:6px}
 .vg-tw{background:#fff;border:1px solid rgba(2,90,198,.12);border-radius:12px;overflow:auto;box-shadow:0 4px 14px rgba(2,90,198,.06)}
 .vg-t{width:100%;border-collapse:collapse;font-size:12.5px}
-.vg-t th{position:sticky;top:0;z-index:1;text-align:left;padding:8px 10px;font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:#cfe6ff;background:linear-gradient(180deg,#0d2f8c,#07123a);border-bottom:1px solid rgba(0,229,255,.45)}
-.vg-t td{padding:7px 10px;border-bottom:1px solid #eef2fb;vertical-align:top;cursor:pointer}
+.vg-t th{position:sticky;top:0;z-index:1;text-align:left;padding:8px 10px;font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:#0b1a4f;font-weight:700;background:linear-gradient(180deg,#eaf1ff,#dbe7ff);border-bottom:1px solid rgba(2,90,198,.35)}
+.vg-t td{padding:7px 10px;border-bottom:1px solid #eef2fb;vertical-align:top;cursor:pointer;font-weight:400}
+.vg-t td b{font-weight:600}
 .vg-t tbody tr:hover td{background:#eaf3ff}
 .vg-small{font-size:10.5px;color:#64708c;margin-top:1px}
 .vg .mu{color:#64708c}.vg .amb{color:#b45309}.vg .red{color:#DF1A35}.vg .grn{color:#028867}
@@ -274,8 +285,8 @@
 .vg-chip b{font-weight:800;margin-left:2px}
 .vg-chip:hover{border-color:#025AC6}
 .vg-chip.on{background:linear-gradient(135deg,#0d3ba8,#311a8e);color:#fff;border-color:transparent;box-shadow:0 0 0 2px rgba(0,229,255,.35)}
-.vg-chks{max-width:220px}
-.vg-chk{display:inline-block;margin:1px 3px 1px 0;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap;background:#fef3c7;color:#7c3a00}
+.vg-chks{min-width:190px;max-width:260px}
+.vg-chk{display:block;width:fit-content;margin:0 0 3px;padding:2px 8px;border-radius:8px;font-size:10.5px;font-weight:600;white-space:normal;line-height:1.3;background:#fef3c7;color:#7c3a00}
 .vg-chk-none{background:#fde3e7;color:#DF1A35}.vg-chk-never{background:#fde3e7;color:#DF1A35}.vg-chk-lane{background:#eef2fb;color:#64708c}
 /* the vendo card, shiny: fonts + colours only; every button, field and number stays where it is */
 body.vg-neo #vp-inner{font-family:'Jakarta',Inter,system-ui,sans-serif!important;border-radius:18px!important;background:#f6f9ff!important;
