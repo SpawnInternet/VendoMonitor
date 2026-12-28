@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- Offline harness for js/dash.28.newlive.js: fakes the gateway reads (new vendos, lanes with no vendo, the switch) and the
+     card's password + RPC, so the live pop-up and its lane suggestion can be looked at without a login.
+     Open: tests/newlive.harness.html?live=1 (any static server). Not loaded by the dashboard. -->
+<html><head><meta charset="utf-8"><title>newlive harness</title>
+<style>body{font-family:Inter,system-ui,sans-serif;background:#eef2fb;margin:0;padding:12px;font-size:13px;color:#141b2e}#log{white-space:pre-wrap;font-size:11px;color:#334155}</style>
+</head><body>
+<div style="font-size:11px;color:#64708c">Harness · <a href="?live=1">?live=1</a> (forced on) · <a href="?">?</a> (switch off) · the pop-ups sit bottom-right</div>
+<div id="log"></div>
+<script>
+window.__vgLiveHarness = true;
+const L = m => { document.getElementById('log').textContent += m + '\n'; };
+const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+const FX = {
+  vendos: [
+    { id: 9001, sheet_name: 'Sample Newone', tg_name: null, no_tg: false, area: 'DIPOLOG', vlan: 377, barangay: 'Dicayas', address: 'Purok 3', date_installed: today, installer: 'Rex and Jayson', created_at: new Date().toISOString(), admin_notes: 'Added by Newly installed from the SPAWN VENDO post of ' + today + ' by Someone' },
+    { id: 9002, sheet_name: 'Sample Twolinked', tg_name: 'Sample Twolinked Piso Wifi', no_tg: false, area: 'DAPITAN', vlan: 88, barangay: null, address: null, date_installed: today, installer: null, created_at: new Date().toISOString(), admin_notes: 'Added 2026-12-28 by Wendell (Vendo links page)' },
+    { id: 9003, sheet_name: 'Sample Noclue', tg_name: null, no_tg: true, area: 'SINDANGAN', vlan: null, barangay: 'Poblacion', address: null, date_installed: today, installer: 'Jhoe and Rey', created_at: new Date().toISOString(), admin_notes: null }
+  ],
+  orphans: [
+    { router_name: 'Spawnfi-Dicayas', vlan: 377, area: 'DIPOLOG', site_name: 'Sample Newone - Purok 3, Dicayas, Dipolog City - 09170000000 - ether6', first_day: today, last_sale: null, today_pesos: 35, d7_pesos: 35, suggested_vendo_id: null, suggest_grade: null },
+    { router_name: 'Spawnfi-Dicayas', vlan: 378, area: 'DIPOLOG', site_name: 'Sample Newone 2 - Dicayas - 09170000001', first_day: today, last_sale: null, today_pesos: 0, d7_pesos: 0, suggested_vendo_id: null, suggest_grade: null },
+    { router_name: 'Spawnfi-Sindangan', vlan: 12, area: 'SINDANGAN', site_name: 'Somebody Else - Poblacion', first_day: today, last_sale: null, today_pesos: 120, d7_pesos: 120, suggested_vendo_id: 777, suggest_grade: 'good' }
+  ],
+  mine: { 9002: [{ router_name: 'Spawnfi-Dapitan', vlan: 88, site_name: 'Sample Twolinked - Polo', first_day: today, last_sale: null, d7_pesos: 0 }] }
+};
+window.fetch = async (url, opt) => {
+  const u = String(url); const ok = b => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (u.includes('/v_hq_switches_v1?')) return ok([{ key: 'hq_new_vendo_live', value: 'off' }]);
+  if (u.includes('/vendos?') && u.includes('created_at=gt.')) return ok(FX.vendos);
+  if (u.includes('/vendos?id=eq.')) { const id = Number(u.match(/id=eq\.(\d+)/)[1]); return ok(FX.vendos.filter(v => v.id === id)); }
+  if (u.includes('/v_spawnfi_sites_v2?vendo_id=is.null')) return ok(FX.orphans);
+  if (u.includes('/v_spawnfi_sites_v2?vendo_id=eq.')) { const id = Number(u.match(/vendo_id=eq\.(\d+)/)[1]); return ok(FX.mine[id] || []); }
+  if (u.includes('/rpc/spawn_card_spawnfi_set')) { const b = JSON.parse(opt.body); L('RPC spawn_card_spawnfi_set ' + JSON.stringify({ v: b.p_vendo_id, r: b.p_router, vlan: b.p_vlan, pw: b.p_pw ? '(given)' : null })); FX.orphans = FX.orphans.filter(l => !(l.router_name === b.p_router && l.vlan === b.p_vlan)); return ok({ ok: true, sales_relinked: 2 }); }
+  L('unexpected fetch ' + u); return new Response('[]', { status: 404 });
+};
+window.vpPw = async what => { L('password asked to ' + what); return 'x'; };
+window.vpRpc = async (fn, body) => { const r = await fetch('x/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(body) }); return r.json(); };
+window.ensureHarvest = async () => {};
+window.htShowVendoProfile = async (name, area, tab, id) => { L('card opened: ' + name + ' / ' + area + ' / ' + tab + ' / #' + id); window._vpVendo = { id }; };
+window.toast = m => L('toast: ' + m);
+localStorage.removeItem('vg_live_v1');
+</script>
+<script src="../js/dash.28.newlive.js"></script>
+</body></html>

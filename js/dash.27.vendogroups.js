@@ -57,9 +57,9 @@
   async function load(force) {
     if (!force && st.at && Date.now() - st.at < TTL) return;
     const [groups, items, vendos, lanes, sales] = await Promise.all([
-      get('harvest_groups?status=eq.active&select=id,group_label,area,total_vendos&order=area.asc,group_label.asc'),
+      get('harvest_groups?status=eq.active&select=id,group_label,area,barangays,total_vendos&order=area.asc,group_label.asc'),
       getAll('harvest_group_items?status=neq.pulled_out&select=group_run_id,vendo_id'),
-      getAll('vendos?status=eq.active&select=id,sheet_name,tg_name,no_tg,area,vlan,last_harvest_any,lat,photo_url&order=id.asc'),
+      getAll('vendos?status=eq.active&select=id,sheet_name,tg_name,no_tg,area,vlan,barangay,last_harvest_any,lat,photo_url&order=id.asc'),
       get('v_spawnfi_sites_v2?link_status=eq.linked&select=vendo_id,router_name,vlan,last_sale,d30_pesos&limit=1000'),
       getAll('summary_by_vendo?select=vendo,last_date,sales,txn_count&order=vendo.asc').catch(e => { console.warn('[vg] Telegram sales', e.message); return []; })
     ]);
@@ -70,8 +70,8 @@
     st.byGroup = {};
     items.forEach(i => { if (st.vendos[i.vendo_id]) { (st.byGroup[i.group_run_id] = st.byGroup[i.group_run_id] || []).push(i.vendo_id); placed[i.vendo_id] = 1; } });
     const none = vendos.filter(v => !placed[v.id]).map(v => v.id);
-    st.groups = groups.map(g => ({ id: g.id, label: g.label || g.group_label, area: g.area, ids: uniq(st.byGroup[g.id] || []) }));
-    st.groups.push({ id: 'none', label: 'No group', area: 'not in any harvest group', ids: none });
+    st.groups = groups.map(g => ({ id: g.id, label: g.label || g.group_label, area: g.area, brgys: String(g.barangays || '').trim(), ids: uniq(st.byGroup[g.id] || []) }));
+    st.groups.push({ id: 'none', label: 'No group', area: 'not in any harvest group', brgys: '', ids: none });
     st.groups.forEach(g => { g.ids.sort((a, b) => String(st.vendos[a].sheet_name || '').localeCompare(String(st.vendos[b].sheet_name || ''))); });
     st.at = Date.now();
   }
@@ -149,6 +149,7 @@
       const c = counts(g);
       return '<button class="vg-card" data-g="' + esc(g.id) + '">'
         + '<div class="vg-card-t">' + esc(g.label) + '</div><div class="vg-card-a">' + esc(g.area) + '</div>'
+        + (g.brgys ? '<div class="vg-card-b" title="barangays of this group (harvest_groups.barangays)">🏘 ' + esc(g.brgys) + '</div>' : '')
         + '<div class="vg-card-n">' + c.n + '<span> vendos</span></div>'
         + '<div class="vg-card-row"><span title="with a Telegram Name">📟 ' + c.tg + '</span><span title="with a SpawnFi lane">📶 ' + c.sfi + '</span>'
         + (c.names ? '<span class="amb" title="names to check: no Telegram Name, never sold, silent, VLAN ≠ lane, lane quiet">✎ ' + c.names + ' names to check</span>' : '<span title="every name checks out">✓ names</span>')
@@ -165,7 +166,7 @@
   }
   async function openGroup(id) {
     const g = st.groups.find(x => String(x.id) === String(id)); if (!g) return;
-    st.open = g; st.q = ''; st.filt = 'all';
+    st.open = g; st.q = ''; st.filt = 'all'; st.brgy = '';
     renderList(true);
     try { await loadLast(g); } catch (e) { console.warn('[vg] last results', e.message); }
     if (st.open === g) renderList(false);
@@ -175,10 +176,13 @@
     const c = counts(g);
     const q = st.q.trim().toLowerCase();
     const checks = {}; g.ids.forEach(id => { checks[id] = nameChecks(st.vendos[id]); });
+    const brgyOf = id => String(st.vendos[id].barangay || '').trim();
+    const brgyCount = {}; g.ids.forEach(id => { const b = brgyOf(id) || '(no barangay)'; brgyCount[b] = (brgyCount[b] || 0) + 1; });
     const rows = g.ids.filter(id => {
       const f = st.filt;
       if (f === 'names' && !checks[id].length) return false;
       if (f !== 'all' && f !== 'names' && !checks[id].some(x => x.k === f)) return false;
+      if (st.brgy && (brgyOf(id) || '(no barangay)') !== st.brgy) return false;
       if (!q) return true;
       const v = st.vendos[id], ln = (st.lanes[id] || []).map(l => l.router_name + ' ' + l.vlan).join(' ');
       return (String(v.sheet_name || '') + ' ' + String(v.tg_name || '') + ' ' + ln + ' ' + (v.vlan || '') + ' #' + id).toLowerCase().indexOf(q) >= 0;
@@ -191,7 +195,7 @@
       const lh = v.last_harvest_any ? esc(v.last_harvest_any) + ' <b class="' + (d > LATE_DAYS ? 'red' : d > 30 ? 'amb' : 'grn') + '">' + d + 'd</b>' : '<b class="red">never</b>';
       const res = loading ? '<span class="mu">…</span>' : L ? pill(L.recon_flag || 'nodata', L.recon_gap) + '<div class="vg-small">' + esc(L.harvest_date) + ' · ' + php(L.coins_total) + '</div>' : '<span class="mu">no app harvest</span>';
       const nc = ch.length ? ch.map(x => '<span class="vg-chk vg-chk-' + x.k + '">' + esc(x.t) + '</span>').join('') : '<span class="grn">✓</span>';
-      return '<tr data-id="' + id + '" data-tab="' + (ch.some(x => x.k !== 'lane') ? 'names' : 'info') + '"><td class="mu">#' + id + '</td><td><b>' + esc(v.sheet_name || '(no sheet name)') + '</b>' + (v.vlan ? '<div class="vg-small">VLAN ' + esc(v.vlan) + ' · ' + esc(v.area || '') + '</div>' : '') + '</td>'
+      return '<tr data-id="' + id + '" data-tab="' + (ch.some(x => x.k !== 'lane') ? 'names' : 'info') + '"><td class="mu">#' + id + '</td><td><b>' + esc(v.sheet_name || '(no sheet name)') + '</b><div class="vg-small">' + (v.vlan ? 'VLAN ' + esc(v.vlan) + ' · ' : '') + esc(v.area || '') + (v.barangay ? ' · 🏘 ' + esc(v.barangay) : '') + '</div></td>'
         + '<td>' + tg + '</td><td>' + lanes + '</td><td class="vg-chks">' + nc + '</td><td>' + lh + '</td><td>' + res + '</td>'
         + '<td class="vg-flags">' + (v.lat != null ? '📍' : '<span class="red">no GPS</span>') + ' ' + (v.photo_url ? '📷' : '<span class="red">no photo</span>') + '</td></tr>';
     }).join('');
@@ -201,14 +205,18 @@
     el.innerHTML = '<div class="vg-head"><div><button class="vg-btn" id="vg-back">← Groups</button></div>'
       + '<div style="flex:1"><div class="vg-h1">' + esc(g.label) + '</div><div class="vg-sub">' + esc(g.area) + ' · ' + c.n + ' vendos · 📟 ' + c.tg + ' · 📶 ' + c.sfi + (c.names ? ' · <b class="amb">✎ ' + c.names + ' names to check</b>' : '') + (c.late ? ' · <b class="red">⏰ ' + c.late + ' late</b>' : '') + (c.never ? ' · <b class="red">∅ ' + c.never + ' never</b>' : '') + '</div></div>'
       + '<div class="vg-actions"><button class="vg-btn" id="vg-tolist">📟 Telegram list</button></div></div>'
+      + (g.brgys ? '<div class="vg-brgys">🏘 ' + esc(g.brgys) + '</div>' : '')
       + '<div class="vg-chips">' + chips + '</div>'
-      + '<input id="vg-q" class="vg-q" placeholder="Search sheet name, Telegram name, lane, VLAN or #id…" value="' + esc(st.q) + '">'
+      + '<div class="vg-row"><input id="vg-q" class="vg-q" placeholder="Search sheet name, Telegram name, lane, VLAN or #id…" value="' + esc(st.q) + '">'
+      + '<select id="vg-brgy" class="vg-sel" title="only this barangay (from the vendo record; blank ones show as no barangay)"><option value="">All barangays</option>'
+      + Object.keys(brgyCount).sort().map(b => '<option value="' + esc(b) + '"' + (st.brgy === b ? ' selected' : '') + '>' + esc(b) + ' (' + brgyCount[b] + ')</option>').join('') + '</select></div>'
       + '<div class="vg-n">' + rows.length + ' of ' + c.n + ' shown · tap a vendo to open its card; a vendo with a names check opens on 🔗 Names, where you edit them</div>'
       + '<div class="vg-tw"><table class="vg-t"><thead><tr><th>#</th><th>Sheet Name</th><th>Telegram Name</th><th>SpawnFi lane</th><th>Names check</th><th>Last harvest</th><th>Last result</th><th>GPS · photo</th></tr></thead><tbody>'
       + (trs || '<tr><td colspan="8" class="mu" style="text-align:center;padding:18px">No vendo matches</td></tr>') + '</tbody></table></div>';
     el.querySelector('#vg-back').onclick = () => { st.open = null; renderGroups(); };
     el.querySelector('#vg-tolist').onclick = () => showList(true);
     el.querySelectorAll('.vg-chip').forEach(b => { b.onclick = () => { st.filt = b.dataset.f; renderList(loading); }; });
+    el.querySelector('#vg-brgy').onchange = e => { st.brgy = e.target.value; renderList(loading); };
     const qb = el.querySelector('#vg-q');
     qb.oninput = () => { st.q = qb.value; const pos = qb.selectionStart; renderList(loading); const nq = el.querySelector('#vg-q'); nq.focus(); nq.setSelectionRange(pos, pos); };
     el.querySelectorAll('tbody tr[data-id]').forEach(tr => {
@@ -267,6 +275,10 @@
 .vg-card-n{font-size:30px;font-weight:700;margin-top:10px;letter-spacing:-.03em;color:#025AC6}.vg-card-n span{font-size:11px;font-weight:500;color:#64708c;margin-left:4px;letter-spacing:0}
 .vg-card-row{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:8px;font-size:11.5px;font-weight:600;color:#334155}
 .vg-card-row .amb{color:#b45309}.vg-card-row .red{color:#DF1A35}
+.vg-card-b{font-size:11px;color:#334155;margin-top:6px;line-height:1.35}
+.vg-brgys{font-size:11.5px;color:#334155;margin:0 0 6px}
+.vg-row{display:flex;gap:6px;margin-bottom:6px}.vg-row .vg-q{margin-bottom:0;flex:1}
+.vg-sel{border:1px solid rgba(2,90,198,.22);border-radius:10px;padding:0 10px;font-size:12px;font-family:inherit;background:#fff;color:#0b1a4f;max-width:46%}
 .vg-q{width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid rgba(2,90,198,.22);border-radius:10px;font-size:13px;font-family:inherit;margin-bottom:6px;background:#fff}
 .vg-q:focus{outline:none;border-color:#025AC6;box-shadow:0 0 0 3px rgba(2,90,198,.14)}
 .vg-n{font-size:11px;color:#64708c;margin-bottom:6px}
