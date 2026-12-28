@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<!-- Offline harness for js/dash.27.vendogroups.js: fakes the gateway reads with small fixtures and a stand-in vendo card,
+     so the groups → vendos → card view and the body.vg-neo card restyle can be looked at without a login.
+     Open: tests/vendogroups.harness.html (any static server). Not loaded by the dashboard. -->
+<html><head><meta charset="utf-8"><title>vendogroups harness</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+@font-face{font-family:'Jakarta';src:url(../fonts/jakarta-700.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:'Jakarta';src:url(../fonts/jakarta-800.woff2) format('woff2');font-weight:800;font-display:swap}
+body{font-family:Inter,system-ui,sans-serif;background:#eef2fb;margin:0;padding:12px;font-size:13px;color:#141b2e}
+.panel{display:none}.panel.active{display:block}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.stat{background:#fff;border-radius:12px;padding:10px}
+</style></head><body>
+<div id="hbar" style="margin-bottom:8px;font-size:11px;color:#64708c">Harness · switch <b id="swv"></b> · <a href="?groups=1">?groups=1</a> · <a href="?">switch off</a></div>
+<div id="panel-vendos" class="panel active">
+  <div id="view-vlist"><div class="stats" id="vendo-totals"><div class="stat">old Telegram list (stand-in)</div></div></div>
+</div>
+<script>
+// ── fixtures ───────────────────────────────────────────────────────────────────────────────────
+const SW_ON = /[?&]groups=1\b/.test(location.search);
+document.getElementById('swv').textContent = SW_ON ? 'on (forced)' : 'off';
+const FX = {
+  groups: [{ id: 14, group_label: 'Dipolog — Group 1', area: 'DIPOLOG', total_vendos: 3 }, { id: 24, group_label: 'Dipolog — Group 2', area: 'DIPOLOG', total_vendos: 2 }, { id: 28, group_label: 'Dapitan — Group 1', area: 'DAPITAN', total_vendos: 1 }],
+  items: [{ group_run_id: 14, vendo_id: 1 }, { group_run_id: 14, vendo_id: 2 }, { group_run_id: 14, vendo_id: 3 }, { group_run_id: 24, vendo_id: 4 }, { group_run_id: 24, vendo_id: 5 }, { group_run_id: 28, vendo_id: 6 }],
+  vendos: [
+    { id: 1, sheet_name: 'Sample One', tg_name: 'Sample One Piso Wifi', no_tg: false, area: 'DIPOLOG', vlan: 161, last_harvest_any: '2026-12-10', lat: 8.5, photo_url: 'x' },
+    { id: 2, sheet_name: 'Sample Two', tg_name: null, no_tg: true, area: 'DIPOLOG', vlan: 122, last_harvest_any: '2026-11-02', lat: null, photo_url: null },
+    { id: 3, sheet_name: 'Sample Three', tg_name: null, no_tg: false, area: 'DIPOLOG', vlan: 205, last_harvest_any: null, lat: 8.5, photo_url: null },
+    { id: 4, sheet_name: 'Sample Four', tg_name: null, no_tg: true, area: 'DIPOLOG', vlan: 127, last_harvest_any: '2026-11-14', lat: null, photo_url: null },
+    { id: 5, sheet_name: 'Sample Five', tg_name: 'Sample Five wifi', no_tg: false, area: 'DIPOLOG', vlan: 278, last_harvest_any: '2026-10-20', lat: 8.5, photo_url: 'x' },
+    { id: 6, sheet_name: 'Dapitan sample', tg_name: 'Dapitan sample wifi', no_tg: false, area: 'DAPITAN', vlan: 12, last_harvest_any: '2026-12-20', lat: 8.6, photo_url: 'x' },
+    { id: 7, sheet_name: 'Sample Seven', tg_name: null, no_tg: false, area: 'DIPOLOG', vlan: null, last_harvest_any: null, lat: null, photo_url: null }
+  ],
+  lanes: [{ vendo_id: 1, router_name: 'Spawnfi-Dicayas', vlan: 161 }, { vendo_id: 5, router_name: 'Spawnfi-Dicayas', vlan: 278 }],
+  harvests: [
+    { vendo_id: 1, harvest_date: '2026-12-10', recon_flag: 'ok', recon_gap: 4, coins_total: 1240 }, { vendo_id: 1, harvest_date: '2026-11-01', recon_flag: 'alert', recon_gap: 300, coins_total: 900 },
+    { vendo_id: 2, harvest_date: '2026-11-02', recon_flag: 'nodata', recon_gap: null, coins_total: 640 },
+    { vendo_id: 4, harvest_date: '2026-11-14', recon_flag: 'nodata', recon_gap: null, coins_total: 914 },
+    { vendo_id: 5, harvest_date: '2026-10-20', recon_flag: 'warn', recon_gap: -153, coins_total: 1068 },
+    { vendo_id: 6, harvest_date: '2026-12-20', recon_flag: 'alert', recon_gap: 726, coins_total: 2100 }
+  ],
+  switches: [{ key: 'hq_vendos_groups', value: SW_ON ? 'on' : 'off' }]
+};
+window.__SPAWN_SB = 'https://fake.local';
+window.__gwCalls = [];
+window.fetch = async function (url) {
+  window.__gwCalls.push(String(url));
+  const u = String(url);
+  const j = x => new Response(JSON.stringify(x), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  if (u.indexOf('/v_hq_switches_v1') >= 0) return j(FX.switches);
+  if (u.indexOf('/harvest_groups?') >= 0) return j(FX.groups);
+  if (u.indexOf('/harvest_group_items?') >= 0) return j(/offset=0/.test(u) ? FX.items : []);
+  if (u.indexOf('/vendos?') >= 0) return j(/offset=0/.test(u) ? FX.vendos : []);
+  if (u.indexOf('/v_spawnfi_sites_v2?') >= 0) return j(FX.lanes);
+  if (u.indexOf('/harvests?') >= 0) { const m = u.match(/vendo_id=in\.\(([^)]*)\)/); const ids = m ? m[1].split(',').map(Number) : []; return j(FX.harvests.filter(h => ids.includes(h.vendo_id)).sort((a, b) => b.harvest_date.localeCompare(a.harvest_date))); }
+  return new Response('{"error":"not stubbed"}', { status: 404 });
+};
+// stand-in for the old list loader and for the card (same markup as dash.1.harvest.js htShowVendoProfile, body text faked)
+window.loadVendos = function () { document.getElementById('vendo-totals').innerHTML = '<div class="stat">old Telegram list loaded</div>'; };
+window.showP = function (id) { document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + id)); };
+window.htShowVendoProfile = function (name, area, startTab, vendoId) {
+  window.__cardOpened = { name, area, startTab, vendoId };
+  let modal = document.getElementById('vp-modal');
+  if (!modal) {
+    modal = document.createElement('div'); modal.id = 'vp-modal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+    modal.innerHTML = '<div id="vp-inner" style="background:#fff;border-radius:12px;width:100%;max-width:860px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 40px rgba(0,0,0,.18);position:relative;">'
+      + '<div style="padding:14px 18px;background:linear-gradient(135deg,#1565c0,#1976d2);display:flex;justify-content:space-between;align-items:center;flex-shrink:0;">'
+      + '<div><div id="vp-title" style="font-size:16px;font-weight:700;color:#fff;"></div><div id="vp-sub" style="font-size:11px;color:rgba(255,255,255,.75);margin-top:2px;"></div></div>'
+      + '<div style="display:flex;gap:8px;align-items:center;"><button id="vp-edit-btn" style="height:30px;padding:0 12px;font-size:12px;border:1px solid rgba(255,255,255,.4);border-radius:6px;background:rgba(255,255,255,.15);cursor:pointer;color:#fff;">Edit</button>'
+      + '<button onclick="document.getElementById(\'vp-modal\').style.display=\'none\'" style="background:none;border:none;font-size:20px;cursor:pointer;color:rgba(255,255,255,.8);line-height:1;">&#x2715;</button></div></div>'
+      + '<div id="vp-tabs" style="display:flex;border-bottom:1px solid #e5e7eb;flex-shrink:0;background:#f8faff;">'
+      + '<button class="vp-tab" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid #1565c0;color:#1565c0;font-weight:600;">Info</button>'
+      + '<button class="vp-tab" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">🔑 Links &amp; keys</button>'
+      + '<button class="vp-tab" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">Ledger</button>'
+      + '<button class="vp-tab" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">Reconciliation</button>'
+      + '<button class="vp-tab" style="padding:8px 18px;font-size:12px;border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;color:#6b7280;">🔗 Names</button></div>'
+      + '<div id="vp-body" style="overflow-y:auto;flex:1;padding:16px;"></div></div>';
+    modal.addEventListener('click', e => { if (e.target === modal) modal.style.display = 'none'; });
+    document.body.appendChild(modal);
+  }
+  modal.style.display = 'flex';
+  document.getElementById('vp-title').textContent = name; document.getElementById('vp-sub').textContent = area;
+  const th = t => '<th style="padding:7px 10px;text-align:right;border-bottom:2px solid #e5e7eb;">' + t + '</th>';
+  document.getElementById('vp-body').innerHTML = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px;background:#f8faff;border-radius:8px;padding:14px;">'
+    + '<div><div style="font-size:10px;font-weight:600;color:#374151;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">Identity</div>'
+    + '<div style="margin-bottom:6px;display:flex;gap:8px;padding:5px 8px;border-radius:5px;background:#fff;border:0.5px solid #e5e7eb;"><div style="font-size:11px;color:#6b7280;width:110px;">Store / Vendo name</div><div style="font-size:13px;color:#1e293b;flex:1;font-weight:500;">' + name + '</div></div>'
+    + '<div style="margin-bottom:6px;display:flex;gap:8px;padding:5px 8px;border-radius:5px;background:#fff;border:0.5px solid #e5e7eb;"><div style="font-size:11px;color:#6b7280;width:110px;">Area</div><div style="font-size:13px;color:#1e293b;flex:1;font-weight:500;">' + area + '</div></div></div>'
+    + '<div><div style="font-size:10px;font-weight:600;color:#15803d;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;padding:6px 10px;background:#f0fdf4;border-radius:6px;border-left:3px solid #15803d;">&#127806; Harvest</div>'
+    + '<div style="margin-bottom:8px;display:flex;gap:8px;"><div style="font-size:11px;color:#6b7280;width:110px;">Last harvest</div><div style="font-size:13px;color:#1e293b;flex:1;">2026-12-10 <span style="font-size:11px;color:#15803d;">(18d ago)</span></div></div></div></div>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:14px;"><thead><tr style="background:#f8faff;">' + th('Date') + th('Total') + th('Net') + th('Spawn 75%') + '</tr></thead>'
+    + '<tbody><tr><td style="padding:6px 10px;border-bottom:1px solid #f3f4f6;">2026-12-10</td><td style="padding:6px 10px;text-align:right;">₱1,240</td><td style="padding:6px 10px;text-align:right;color:#1565c0;font-weight:700;">₱1,180</td><td style="padding:6px 10px;text-align:right;color:#15803d;">₱885</td></tr></tbody></table>';
+};
+</script>
+<script src="../js/dash.27.vendogroups.js"></script>
+</body></html>
