@@ -71,6 +71,10 @@
     items.forEach(i => { if (st.vendos[i.vendo_id]) { (st.byGroup[i.group_run_id] = st.byGroup[i.group_run_id] || []).push(i.vendo_id); placed[i.vendo_id] = 1; } });
     const none = vendos.filter(v => !placed[v.id]).map(v => v.id);
     st.groups = groups.map(g => ({ id: g.id, label: g.label || g.group_label, area: g.area, brgys: String(g.barangays || '').trim(), ids: uniq(st.byGroup[g.id] || []) }));
+    // Owner's order (2026-12-28): Dipolog, Dapitan, Polanco, Roxas, Sindangan, then any other area; groups by label inside an area
+    const AREA_ORDER = ['DIPOLOG', 'DAPITAN', 'POLANCO', 'ROXAS', 'SINDANGAN'];
+    const rank = a => { const i = AREA_ORDER.indexOf(String(a || '').toUpperCase()); return i < 0 ? AREA_ORDER.length : i; };
+    st.groups.sort((x, y) => rank(x.area) - rank(y.area) || String(x.label).localeCompare(String(y.label), undefined, { numeric: true }));
     st.groups.push({ id: 'none', label: 'No group', area: 'not in any harvest group', brgys: '', ids: none });
     st.groups.forEach(g => { g.ids.sort((a, b) => String(st.vendos[a].sheet_name || '').localeCompare(String(st.vendos[b].sheet_name || ''))); });
     st.at = Date.now();
