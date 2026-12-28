@@ -31,7 +31,9 @@ const FX = {
     { id: 6, sheet_name: 'Dapitan sample', tg_name: 'Dapitan sample wifi', no_tg: false, area: 'DAPITAN', vlan: 12, last_harvest_any: '2026-12-20', lat: 8.6, photo_url: 'x' },
     { id: 7, sheet_name: 'Sample Seven', tg_name: null, no_tg: false, area: 'DIPOLOG', vlan: null, last_harvest_any: null, lat: null, photo_url: null }
   ],
-  lanes: [{ vendo_id: 1, router_name: 'Spawnfi-Dicayas', vlan: 161 }, { vendo_id: 5, router_name: 'Spawnfi-Dicayas', vlan: 278 }],
+  lanes: [{ vendo_id: 1, router_name: 'Spawnfi-Dicayas', vlan: 161, last_sale: '2026-12-27', d30_pesos: 2140 }, { vendo_id: 5, router_name: 'Spawnfi-Dicayas', vlan: 278, last_sale: '2026-10-02', d30_pesos: 0 }, { vendo_id: 4, router_name: 'Spawnfi-Dicayas', vlan: 327, last_sale: '2026-12-26', d30_pesos: 980 }],
+  // Telegram sales per name (summary_by_vendo): Sample One sells; Sample Five went silent; Dapitan sample never sold (no row)
+  sales: [{ vendo: 'Sample One Piso Wifi', last_date: '2026-12-27', sales: 18400, txn_count: 1532 }, { vendo: 'Sample Five wifi', last_date: '2026-09-01', sales: 2200, txn_count: 190 }],
   harvests: [
     { vendo_id: 1, harvest_date: '2026-12-10', recon_flag: 'ok', recon_gap: 4, coins_total: 1240 }, { vendo_id: 1, harvest_date: '2026-11-01', recon_flag: 'alert', recon_gap: 300, coins_total: 900 },
     { vendo_id: 2, harvest_date: '2026-11-02', recon_flag: 'nodata', recon_gap: null, coins_total: 640 },
@@ -52,6 +54,7 @@ window.fetch = async function (url) {
   if (u.indexOf('/harvest_group_items?') >= 0) return j(/offset=0/.test(u) ? FX.items : []);
   if (u.indexOf('/vendos?') >= 0) return j(/offset=0/.test(u) ? FX.vendos : []);
   if (u.indexOf('/v_spawnfi_sites_v2?') >= 0) return j(FX.lanes);
+  if (u.indexOf('/summary_by_vendo?') >= 0) return j(/offset=0/.test(u) ? FX.sales : []);
   if (u.indexOf('/harvests?') >= 0) { const m = u.match(/vendo_id=in\.\(([^)]*)\)/); const ids = m ? m[1].split(',').map(Number) : []; return j(FX.harvests.filter(h => ids.includes(h.vendo_id)).sort((a, b) => b.harvest_date.localeCompare(a.harvest_date))); }
   return new Response('{"error":"not stubbed"}', { status: 404 });
 };

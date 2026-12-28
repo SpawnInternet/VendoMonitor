@@ -4,11 +4,15 @@
    its vendos one line each (Sheet Name · Telegram Name · SpawnFi lane · last harvest · last result),
    and a vendo opens the existing card (htShowVendoProfile) with Info / Ledger / Reconciliation.
    Also a "shiny" restyle of that card: CSS only, scoped to body.vg-neo, content and buttons unchanged.
+   Names check (2026-12-28, owner's ask): each line also says what is off about its names — no Telegram
+   Name yet, a Telegram Name that never sold, one silent for weeks, a VLAN that differs from the SpawnFi
+   lane, a quiet lane — from summary_by_vendo and the lanes' last sale. A filter shows only those, and the
+   row opens the card on its 🔗 Names tab, where the owner edits the names. No name is ever suggested.
 
    Switch spawn_settings.hq_vendos_groups (read through v_hq_switches_v1), default off → the old
    "📟 Telegram vendos" list shows exactly as before and nothing here draws. ?groups=1 forces it on.
    Reads only, through the admin gateway (harvest_groups, harvest_group_items, vendos, harvests,
-   v_spawnfi_sites_v2). No database change. Nothing in other files is edited.
+   v_spawnfi_sites_v2, summary_by_vendo). No database change. Nothing in other files is edited.
    ═══════════════════════════════════════════════════════════════════════════════════════════════ */
 (function () {
   const SB = (typeof window !== 'undefined' && window.__SPAWN_SB) || 'https://cviraqfhphhsonjmrtvu.supabase.co';
@@ -17,7 +21,8 @@
   const TTL = 5 * 60 * 1000;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const php = n => '₱' + Number(n || 0).toLocaleString('en-PH', { maximumFractionDigits: 0 });
-  const st = { sw: null, swAt: 0, at: 0, groups: [], byGroup: {}, vendos: {}, lanes: {}, open: null, q: '', last: {}, loading: false, mode: 'groups' };
+  const SILENT_DAYS = 46;               // a Telegram Name or lane with no sale for this long is "silent"
+  const st = { sw: null, swAt: 0, at: 0, groups: [], byGroup: {}, vendos: {}, lanes: {}, sales: {}, open: null, q: '', filt: 'all', last: {}, loading: false, mode: 'groups' };
 
   async function get(path) {
     const r = await fetch(SB + '/rest/v1/' + path, { headers: H });
@@ -49,14 +54,16 @@
   function nameState(v) { return v.tg_name ? 'tg' : v.no_tg ? 'notg' : 'none'; }
   async function load(force) {
     if (!force && st.at && Date.now() - st.at < TTL) return;
-    const [groups, items, vendos, lanes] = await Promise.all([
+    const [groups, items, vendos, lanes, sales] = await Promise.all([
       get('harvest_groups?status=eq.active&select=id,group_label,area,total_vendos&order=area.asc,group_label.asc'),
       getAll('harvest_group_items?status=neq.pulled_out&select=group_run_id,vendo_id'),
       getAll('vendos?status=eq.active&select=id,sheet_name,tg_name,no_tg,area,vlan,last_harvest_any,lat,photo_url&order=id.asc'),
-      get('v_spawnfi_sites_v2?link_status=eq.linked&select=vendo_id,router_name,vlan&limit=1000')
+      get('v_spawnfi_sites_v2?link_status=eq.linked&select=vendo_id,router_name,vlan,last_sale,d30_pesos&limit=1000'),
+      getAll('summary_by_vendo?select=vendo,last_date,sales,txn_count&order=vendo.asc').catch(e => { console.warn('[vg] Telegram sales', e.message); return []; })
     ]);
     st.vendos = {}; vendos.forEach(v => { st.vendos[v.id] = v; });
     st.lanes = {}; lanes.forEach(l => { if (l.vendo_id) (st.lanes[l.vendo_id] = st.lanes[l.vendo_id] || []).push(l); });
+    st.sales = {}; sales.forEach(s => { if (s.vendo) st.sales[String(s.vendo).trim().toLowerCase()] = s; });
     const placed = {};
     st.byGroup = {};
     items.forEach(i => { if (st.vendos[i.vendo_id]) { (st.byGroup[i.group_run_id] = st.byGroup[i.group_run_id] || []).push(i.vendo_id); placed[i.vendo_id] = 1; } });
@@ -67,13 +74,31 @@
     st.at = Date.now();
   }
   function uniq(a) { return a.filter((x, i) => a.indexOf(x) === i); }
+  // What is off about a vendo's names. Evidence only (dates from the sales tables); never a suggested name.
+  // k: none = no Telegram Name yet · never = its Telegram Name never sold · silent = no Telegram sale for weeks
+  //    vlan = the vendo's VLAN differs from its SpawnFi lane · lane = the lane itself has not sold for weeks
+  const CHECKS = { none: 'No Telegram Name yet', never: 'Telegram Name never sold', silent: 'Telegram silent', vlan: 'VLAN ≠ lane', lane: 'Lane quiet' };
+  function tgSales(v) { return v.tg_name ? st.sales[String(v.tg_name).trim().toLowerCase()] || null : null; }
+  function nameChecks(v) {
+    const out = [], s = nameState(v), lanes = st.lanes[v.id] || [];
+    if (s === 'none') out.push({ k: 'none', t: CHECKS.none });
+    if (s === 'tg') {
+      const sl = tgSales(v);
+      if (!sl || !Number(sl.txn_count || sl.sales || 0)) out.push({ k: 'never', t: CHECKS.never });
+      else { const d = daysAgo(sl.last_date); if (d != null && d > SILENT_DAYS) out.push({ k: 'silent', t: 'Telegram silent since ' + sl.last_date + ' (' + d + 'd)' }); }
+    }
+    if (lanes.length && v.vlan != null && !lanes.some(l => Number(l.vlan) === Number(v.vlan))) out.push({ k: 'vlan', t: 'VLAN ' + v.vlan + ' ≠ lane ' + lanes.map(l => l.vlan).join('/') });
+    lanes.forEach(l => { const d = daysAgo(l.last_sale); if (l.last_sale == null || d > SILENT_DAYS) out.push({ k: 'lane', t: 'Lane ' + l.vlan + (l.last_sale ? ' quiet since ' + l.last_sale + ' (' + d + 'd)' : ' never sold') }); });
+    return out;
+  }
   function counts(g) {
-    const c = { n: g.ids.length, tg: 0, sfi: 0, none: 0, late: 0, never: 0 };
+    const c = { n: g.ids.length, tg: 0, sfi: 0, none: 0, late: 0, never: 0, names: 0, byk: { none: 0, never: 0, silent: 0, vlan: 0, lane: 0 } };
     g.ids.forEach(id => {
       const v = st.vendos[id], s = nameState(v), d = daysAgo(v.last_harvest_any);
       if (s === 'tg') c.tg++; if (s === 'none') c.none++;
       if (st.lanes[id]) c.sfi++;
       if (d === null) c.never++; else if (d > LATE_DAYS) c.late++;
+      const ch = nameChecks(v); if (ch.length) c.names++; ch.forEach(x => { c.byk[x.k]++; });
     });
     return c;
   }
@@ -121,7 +146,7 @@
         + '<div class="vg-card-t">' + esc(g.label) + '</div><div class="vg-card-a">' + esc(g.area) + '</div>'
         + '<div class="vg-card-n">' + c.n + '<span> vendos</span></div>'
         + '<div class="vg-card-row"><span title="with a Telegram Name">📟 ' + c.tg + '</span><span title="with a SpawnFi lane">📶 ' + c.sfi + '</span>'
-        + (c.none ? '<span class="amb" title="no Telegram Name yet (not marked no-Telegram)">⚠ ' + c.none + ' no name</span>' : '')
+        + (c.names ? '<span class="amb" title="names to check: no Telegram Name, never sold, silent, VLAN ≠ lane, lane quiet">✎ ' + c.names + ' names to check</span>' : '<span title="every name checks out">✓ names</span>')
         + (c.late ? '<span class="red" title="last harvest over ' + LATE_DAYS + ' days ago">⏰ ' + c.late + ' late</span>' : '')
         + (c.never ? '<span class="red" title="never harvested (app or book)">∅ ' + c.never + ' never</span>' : '') + '</div>'
         + '</button>';
@@ -135,7 +160,7 @@
   }
   async function openGroup(id) {
     const g = st.groups.find(x => String(x.id) === String(id)); if (!g) return;
-    st.open = g; st.q = '';
+    st.open = g; st.q = ''; st.filt = 'all';
     renderList(true);
     try { await loadLast(g); } catch (e) { console.warn('[vg] last results', e.message); }
     if (st.open === g) renderList(false);
@@ -144,34 +169,45 @@
     const el = host(), g = st.open; if (!el || !g) return;
     const c = counts(g);
     const q = st.q.trim().toLowerCase();
+    const checks = {}; g.ids.forEach(id => { checks[id] = nameChecks(st.vendos[id]); });
     const rows = g.ids.filter(id => {
+      const f = st.filt;
+      if (f === 'names' && !checks[id].length) return false;
+      if (f !== 'all' && f !== 'names' && !checks[id].some(x => x.k === f)) return false;
       if (!q) return true;
       const v = st.vendos[id], ln = (st.lanes[id] || []).map(l => l.router_name + ' ' + l.vlan).join(' ');
       return (String(v.sheet_name || '') + ' ' + String(v.tg_name || '') + ' ' + ln + ' ' + (v.vlan || '') + ' #' + id).toLowerCase().indexOf(q) >= 0;
     });
     const trs = rows.map(id => {
-      const v = st.vendos[id], s = nameState(v), d = daysAgo(v.last_harvest_any), L = st.last[id];
-      const tg = s === 'tg' ? esc(v.tg_name) : s === 'notg' ? '<i class="mu">no Telegram</i>' : '<b class="amb">none yet</b>';
-      const lanes = (st.lanes[id] || []).map(l => esc(l.router_name) + ' <span class="mu">VLAN ' + esc(l.vlan) + '</span>').join('<br>') || '<span class="mu">—</span>';
+      const v = st.vendos[id], s = nameState(v), d = daysAgo(v.last_harvest_any), L = st.last[id], ch = checks[id], sl = tgSales(v);
+      const tg = (s === 'tg' ? esc(v.tg_name) : s === 'notg' ? '<i class="mu">no Telegram</i>' : '<b class="amb">none yet</b>')
+        + (s === 'tg' ? '<div class="vg-small">' + (sl && sl.last_date ? 'last sale ' + esc(sl.last_date) + ' · ' + Number(sl.txn_count || 0).toLocaleString() + ' sales' : 'no sale on record') + '</div>' : '');
+      const lanes = (st.lanes[id] || []).map(l => esc(l.router_name) + ' <span class="mu">VLAN ' + esc(l.vlan) + '</span><div class="vg-small">' + (l.last_sale ? 'last sale ' + esc(l.last_sale) + ' · ' + php(l.d30_pesos) + '/30d' : 'no sale yet') + '</div>').join('') || '<span class="mu">—</span>';
       const lh = v.last_harvest_any ? esc(v.last_harvest_any) + ' <b class="' + (d > LATE_DAYS ? 'red' : d > 30 ? 'amb' : 'grn') + '">' + d + 'd</b>' : '<b class="red">never</b>';
       const res = loading ? '<span class="mu">…</span>' : L ? pill(L.recon_flag || 'nodata', L.recon_gap) + '<div class="vg-small">' + esc(L.harvest_date) + ' · ' + php(L.coins_total) + '</div>' : '<span class="mu">no app harvest</span>';
-      return '<tr data-id="' + id + '"><td class="mu">#' + id + '</td><td><b>' + esc(v.sheet_name || '(no sheet name)') + '</b>' + (v.vlan ? '<div class="vg-small">VLAN ' + esc(v.vlan) + ' · ' + esc(v.area || '') + '</div>' : '') + '</td>'
-        + '<td>' + tg + '</td><td>' + lanes + '</td><td>' + lh + '</td><td>' + res + '</td>'
+      const nc = ch.length ? ch.map(x => '<span class="vg-chk vg-chk-' + x.k + '">' + esc(x.t) + '</span>').join('') : '<span class="grn">✓</span>';
+      return '<tr data-id="' + id + '" data-tab="' + (ch.some(x => x.k !== 'lane') ? 'names' : 'info') + '"><td class="mu">#' + id + '</td><td><b>' + esc(v.sheet_name || '(no sheet name)') + '</b>' + (v.vlan ? '<div class="vg-small">VLAN ' + esc(v.vlan) + ' · ' + esc(v.area || '') + '</div>' : '') + '</td>'
+        + '<td>' + tg + '</td><td>' + lanes + '</td><td class="vg-chks">' + nc + '</td><td>' + lh + '</td><td>' + res + '</td>'
         + '<td class="vg-flags">' + (v.lat != null ? '📍' : '<span class="red">no GPS</span>') + ' ' + (v.photo_url ? '📷' : '<span class="red">no photo</span>') + '</td></tr>';
     }).join('');
+    const chip = (k, label, n) => '<button class="vg-chip' + (st.filt === k ? ' on' : '') + '" data-f="' + k + '">' + label + ' <b>' + n + '</b></button>';
+    const chips = chip('all', 'All', c.n) + chip('names', '✎ Names to check', c.names) + chip('none', CHECKS.none, c.byk.none) + chip('never', CHECKS.never, c.byk.never)
+      + chip('silent', CHECKS.silent, c.byk.silent) + chip('vlan', CHECKS.vlan, c.byk.vlan) + chip('lane', CHECKS.lane, c.byk.lane);
     el.innerHTML = '<div class="vg-head"><div><button class="vg-btn" id="vg-back">← Groups</button></div>'
-      + '<div style="flex:1"><div class="vg-h1">' + esc(g.label) + '</div><div class="vg-sub">' + esc(g.area) + ' · ' + c.n + ' vendos · 📟 ' + c.tg + ' · 📶 ' + c.sfi + (c.none ? ' · <b class="amb">⚠ ' + c.none + ' no name</b>' : '') + (c.late ? ' · <b class="red">⏰ ' + c.late + ' late</b>' : '') + (c.never ? ' · <b class="red">∅ ' + c.never + ' never</b>' : '') + '</div></div>'
+      + '<div style="flex:1"><div class="vg-h1">' + esc(g.label) + '</div><div class="vg-sub">' + esc(g.area) + ' · ' + c.n + ' vendos · 📟 ' + c.tg + ' · 📶 ' + c.sfi + (c.names ? ' · <b class="amb">✎ ' + c.names + ' names to check</b>' : '') + (c.late ? ' · <b class="red">⏰ ' + c.late + ' late</b>' : '') + (c.never ? ' · <b class="red">∅ ' + c.never + ' never</b>' : '') + '</div></div>'
       + '<div class="vg-actions"><button class="vg-btn" id="vg-tolist">📟 Telegram list</button></div></div>'
+      + '<div class="vg-chips">' + chips + '</div>'
       + '<input id="vg-q" class="vg-q" placeholder="Search sheet name, Telegram name, lane, VLAN or #id…" value="' + esc(st.q) + '">'
-      + '<div class="vg-n">' + rows.length + ' of ' + c.n + ' shown · tap a vendo to open its card (Info → Ledger → Reconciliation)</div>'
-      + '<div class="vg-tw"><table class="vg-t"><thead><tr><th>#</th><th>Sheet Name</th><th>Telegram Name</th><th>SpawnFi lane</th><th>Last harvest</th><th>Last result</th><th>GPS · photo</th></tr></thead><tbody>'
-      + (trs || '<tr><td colspan="7" class="mu" style="text-align:center;padding:18px">No vendo matches</td></tr>') + '</tbody></table></div>';
+      + '<div class="vg-n">' + rows.length + ' of ' + c.n + ' shown · tap a vendo to open its card; a vendo with a names check opens on 🔗 Names, where you edit them</div>'
+      + '<div class="vg-tw"><table class="vg-t"><thead><tr><th>#</th><th>Sheet Name</th><th>Telegram Name</th><th>SpawnFi lane</th><th>Names check</th><th>Last harvest</th><th>Last result</th><th>GPS · photo</th></tr></thead><tbody>'
+      + (trs || '<tr><td colspan="8" class="mu" style="text-align:center;padding:18px">No vendo matches</td></tr>') + '</tbody></table></div>';
     el.querySelector('#vg-back').onclick = () => { st.open = null; renderGroups(); };
     el.querySelector('#vg-tolist').onclick = () => showList(true);
+    el.querySelectorAll('.vg-chip').forEach(b => { b.onclick = () => { st.filt = b.dataset.f; renderList(loading); }; });
     const qb = el.querySelector('#vg-q');
     qb.oninput = () => { st.q = qb.value; const pos = qb.selectionStart; renderList(loading); const nq = el.querySelector('#vg-q'); nq.focus(); nq.setSelectionRange(pos, pos); };
     el.querySelectorAll('tbody tr[data-id]').forEach(tr => {
-      tr.onclick = () => { const v = st.vendos[tr.dataset.id]; if (v && typeof window.htShowVendoProfile === 'function') window.htShowVendoProfile(v.sheet_name || v.tg_name || '', v.area || '', 'info', v.id); };
+      tr.onclick = () => { const v = st.vendos[tr.dataset.id]; if (v && typeof window.htShowVendoProfile === 'function') window.htShowVendoProfile(v.sheet_name || v.tg_name || '', v.area || '', tr.dataset.tab || 'info', v.id); };
     });
   }
 
@@ -233,6 +269,14 @@
 .vg .mu{color:#64708c}.vg .amb{color:#b45309}.vg .red{color:#DF1A35}.vg .grn{color:#028867}
 .vg-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:10.5px;font-weight:800;white-space:nowrap}
 .vg-flags{white-space:nowrap;font-size:11px}
+.vg-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.vg-chip{border:1px solid rgba(2,90,198,.22);background:#fff;border-radius:999px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:inherit;color:#0b1a4f;transition:all .15s}
+.vg-chip b{font-weight:800;margin-left:2px}
+.vg-chip:hover{border-color:#025AC6}
+.vg-chip.on{background:linear-gradient(135deg,#0d3ba8,#311a8e);color:#fff;border-color:transparent;box-shadow:0 0 0 2px rgba(0,229,255,.35)}
+.vg-chks{max-width:220px}
+.vg-chk{display:inline-block;margin:1px 3px 1px 0;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap;background:#fef3c7;color:#7c3a00}
+.vg-chk-none{background:#fde3e7;color:#DF1A35}.vg-chk-never{background:#fde3e7;color:#DF1A35}.vg-chk-lane{background:#eef2fb;color:#64708c}
 /* the vendo card, shiny: fonts + colours only; every button, field and number stays where it is */
 body.vg-neo #vp-inner{font-family:'Jakarta',Inter,system-ui,sans-serif!important;border-radius:18px!important;background:#f6f9ff!important;
   box-shadow:0 30px 80px rgba(3,20,70,.5),0 0 0 1px rgba(80,160,255,.35)!important}
