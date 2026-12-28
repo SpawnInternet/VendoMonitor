@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- Offline harness for js/dash.29.reconby.js: a stand-in Recon tab (toolbar, rcFilter that lists the cards, rcAllRows)
+     and fake gateway reads, so the Show by bar, the group / vendo remap and the "no sales data" rule can be checked
+     without a login. Open: tests/reconby.harness.html?reconby=1 (any static server). Not loaded by the dashboard. -->
+<html><head><meta charset="utf-8"><title>reconby harness</title>
+<style>body{font-family:Inter,system-ui,sans-serif;background:#eef2fb;margin:0;padding:12px;font-size:13px;color:#141b2e}.rcg-card{background:#fff;border-radius:10px;padding:8px 10px;margin:6px 0}#log{white-space:pre-wrap;font-size:11px;color:#334155}</style>
+</head><body>
+<div style="font-size:11px;color:#64708c">Harness · <a href="?reconby=1">?reconby=1</a> (forced on) · <a href="?">?</a> (switch off)</div>
+<div id="rc-panel-recent">
+  <div><select id="rc-area" onchange="rcFilter()"><option value="">All areas</option></select>
+  <select id="rc-collector" onchange="rcFilter()"><option value="">All collectors</option></select></div>
+  <span id="rc-count"></span>
+  <div id="rc-content"></div>
+</div>
+<div id="log"></div>
+<script>
+const L = m => { document.getElementById('log').textContent += m + '\n'; };
+window.fetch = async (url) => {
+  const u = String(url); const ok = b => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (u.includes('/v_hq_switches_v1?')) return ok([{ key: 'hq_recon_showby', value: 'off' }]);
+  if (u.includes('/harvest_groups?')) return ok([{ id: 14, group_label: 'Dipolog — Group 1', area: 'DIPOLOG' }, { id: 24, group_label: 'Dipolog — Group 2', area: 'DIPOLOG' }]);
+  if (u.includes('/harvest_group_items?')) return ok(u.includes('offset=0') ? [{ group_run_id: 14, vendo_id: 1 }, { group_run_id: 14, vendo_id: 2 }, { group_run_id: 24, vendo_id: 3 }] : []);
+  L('unexpected fetch ' + u); return new Response('[]', { status: 404 });
+};
+let rcMode = 'recent';
+function rcSetMode(m) { rcMode = m; }
+let rcAllRows = [
+  { id: 101, vendo_id: 1, sheet_name: 'Sample One', tg_name: 'Sample One Piso Wifi', area: 'DIPOLOG', collector: 'Daryl', coins_total: 1000, tg_income: 1200, total_income: 1200, gap: 200, flag: 'alert', sfi_lanes: [] },
+  { id: 102, vendo_id: 2, sheet_name: 'Sample Two', tg_name: null, area: 'DIPOLOG', collector: 'Daryl', coins_total: 500, tg_income: null, cloud_income: 0, total_income: 0, gap: -500, flag: 'warn', sfi_lanes: [] },
+  { id: 103, vendo_id: 3, sheet_name: 'Sample Three', tg_name: null, area: 'DIPOLOG', collector: 'Gilbert', coins_total: 700, tg_income: null, total_income: 650, gap: -50, flag: 'warn', sfi_lanes: [{ router_name: 'Spawnfi-Dicayas', vlan: 5 }], spawnfi_income: 650 },
+  { id: 104, vendo_id: 9, sheet_name: 'Sample Nine', tg_name: 'Nine Piso Wifi', area: 'DAPITAN', collector: 'Tandoy', coins_total: 300, tg_income: 300, total_income: 300, gap: 0, flag: 'ok', sfi_lanes: [] },
+  { id: 105, vendo_id: null, sheet_name: null, tg_name: null, area: 'DAPITAN', collector: 'Tandoy', coins_total: 120, tg_income: null, total_income: null, gap: null, flag: 'nodata', sfi_lanes: [] }
+];
+let _rcOpenCollector = null; let _rcView = { filter: 'all', sort: 'date', q: '' };
+function rcShowCollector(c) { _rcOpenCollector = c; L('popup opened: ' + c + ' sort=' + _rcView.sort); }
+function rcFilter() {
+  const by = {}; rcAllRows.forEach(r => { (by[r.collector] = by[r.collector] || []).push(r); });
+  document.getElementById('rc-count').textContent = rcAllRows.length + ' harvests';
+  document.getElementById('rc-content').innerHTML = Object.keys(by).sort().map(k => '<div class="rcg-card" onclick="rcShowCollector(' + JSON.stringify(k).replace(/"/g, '&quot;') + ')"><b>' + k + '</b> · ' + by[k].length + ' harvests · ' + by[k].map(r => r.flag).join(',') + '</div>').join('');
+}
+window.ensureHarvest = async () => {};
+localStorage.removeItem('rc_showby');
+</script>
+<script src="../js/dash.29.reconby.js"></script>
+<script>
+setTimeout(() => { rcFilter(); L('switch on: ' + window.__rcBy.st.on + ' · installed: ' + window.__rcBy.st.installed); }, 300);
+</script>
+</body></html>
