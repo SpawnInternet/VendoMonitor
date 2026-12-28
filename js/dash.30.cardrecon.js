@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════
-   VENDO CARD → RECONCILIATION TAB = THE RECON TAB'S OWN ROWS (2026-12-28, owner's "use the reconciliation like this on every vendo")
+   VENDO CARD → RECONCILIATION TAB = THE RECON TAB'S OWN ROWS; NAMES TAB GETS THE SPAWNFI NAME (2026-12-28)
    The card's Reconciliation tab used to show its own short table (date, counted from, coins, sales, difference, status).
    With this on it shows the SAME row the Recon tab shows for a harvest: window, coins, 📒 Bashang, Telegram, 📶 SpawnFi,
    ☁ Cloud, total sales, coins − income, flag (🔴 Short · 🔁 repeat / 🟡 Surplus / 🔎 Checking count / No sales data /
@@ -165,6 +165,7 @@
     st.installed = true;
     const origRender = window.vpRenderRecon;
     window.vpRenderRecon = function () { return st.on ? render(() => origRender.apply(this, arguments)) : origRender.apply(this, arguments); };
+    if (typeof window.vpRenderNames === 'function') { const on = window.vpRenderNames; window.vpRenderNames = function () { const a = arguments, t = this; return st.on ? namesExtra(() => on.apply(t, a)) : on.apply(t, a); }; }
     // the confirm / account / undo / note functions find their row through _rcRow (the Recon tab's rows) — add the card's rows
     if (typeof window._rcRow === 'function') { const o = window._rcRow; window._rcRow = function (id) { return o.apply(this, arguments) || st.byId[id]; }; }
     if (typeof window.rcShowNamesById === 'function') {
@@ -172,6 +173,31 @@
       window.rcShowNamesById = function (id) { const r = st.byId[id]; if (r && !(typeof _rcRow === 'function' && _rcRow(id) !== r) && typeof rcShowNames === 'function') return rcShowNames(r.sheet_name || '', r.sheet_name || '', r.tg_name || '', r.area || '', r); return o.apply(this, arguments); };
     }
     if (typeof window._rcAfterRowChange === 'function') { const o = window._rcAfterRowChange; window._rcAfterRowChange = function () { const r = o.apply(this, arguments); redraw(); return r; }; }
+  }
+
+  // ── Names tab: the third name. Owner 2026-12-28: "this should be telegram, spawn fi and sheet name" ──
+  async function namesExtra(orig) {
+    const open = window._vpOpenSeq;
+    const r = await orig();
+    const v = window._vpVendo, body = document.getElementById('vp-body');
+    if (!v || !v.id || !body || open !== window._vpOpenSeq || window._vpTabNow !== 'names') return r;
+    const grid = body.querySelector('div[style*="grid-template-columns:1fr 1fr"]');
+    if (!grid || grid.querySelector('.vp-sfi-card')) return r;
+    let lanes = [];
+    try { lanes = await get('v_spawnfi_sites_v2?link_status=eq.linked&vendo_id=eq.' + v.id + '&select=router_name,vlan,site_name&order=router_name,vlan'); } catch (_) {}
+    if (open !== window._vpOpenSeq || window._vpTabNow !== 'names') return r;
+    const card = document.createElement('div'); card.className = 'vp-sfi-card';
+    card.style.cssText = 'background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:14px;';
+    card.innerHTML = '<div style="font-size:10px;font-weight:700;color:#5b21b6;text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;">📶 SpawnFi Name</div>'
+      + (lanes.length
+        ? lanes.map(l => '<div style="font-size:13px;font-weight:600;color:#3b0764;word-break:break-word;">' + esc(l.site_name || '(no name)') + '</div><div style="font-size:10px;color:#5b21b6;margin-top:2px;">' + esc(l.router_name) + ' · VLAN ' + esc(l.vlan) + '</div>').join('<div style="height:6px"></div>')
+          + '<div style="font-size:10px;color:#5b21b6;margin-top:4px;">Used for SpawnFi sales matching</div>'
+        : '<div style="font-size:13px;color:#9ca3af;font-style:italic;">Not linked</div><div style="font-size:10px;color:#d97706;margin-top:4px;">⚠ No SpawnFi sales can be counted</div>')
+      + '<button type="button" class="vp-sfi-go" style="margin-top:8px;height:26px;padding:0 10px;background:#fff;border:1px solid #c4b5fd;color:#5b21b6;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;">🔑 ' + (lanes.length ? 'Change in Links & keys' : 'Link it in Links & keys') + '</button>';
+    card.querySelector('.vp-sfi-go').onclick = () => { const t = document.getElementById('vp-tab-links'); if (t) t.click(); };
+    grid.style.gridTemplateColumns = '1fr 1fr 1fr';
+    grid.appendChild(card);
+    return r;
   }
 
   async function start() {
