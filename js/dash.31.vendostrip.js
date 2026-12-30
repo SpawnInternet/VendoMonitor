@@ -19,6 +19,7 @@
   const ORDER = [
     { label: 'Vendos', ids: ['vendos', 'spawnfi', 'spawncloud', 'vmap-top'] },
     { label: 'Installs', ids: ['newvendos'] },
+    { label: 'Agents', ids: ['vagents'] },
     { label: 'Checks', ids: ['suspicious'], menu: ['notsus', 'skipped'] }
   ];
   const NAMES = { notsus: 'Not Sus', skipped: 'Skipped' };

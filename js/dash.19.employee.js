@@ -350,7 +350,7 @@
 (function(){
   const GROUPS = {
     reports:   { hub: 'reports',   tabs: [['reports', '📄 Reports'], ['analytics', '📊 Analytics']] },
-    vendos:    { hub: 'vendos',    tabs: [['vendos', '📟 Telegram vendos'], ['newvendos', '🆕 New installs'], ['spawnfi', '📶 SpawnFi'], ['vmap-top', '📍 Map'], ['spawncloud', '☁ Cloud'], ['suspicious', '⚠️ Suspicious'], ['notsus', '✅ Not Sus'], ['skipped', '⏭ Skipped']] },
+    vendos:    { hub: 'vendos',    tabs: [['vendos', '📟 Telegram vendos'], ['newvendos', '🆕 New installs'], ['vagents', '🤖 Agents'], ['spawnfi', '📶 SpawnFi'], ['vmap-top', '📍 Map'], ['spawncloud', '☁ Cloud'], ['suspicious', '⚠️ Suspicious'], ['notsus', '✅ Not Sus'], ['skipped', '⏭ Skipped']] },
     system:    { hub: 'system',    tabs: [['health', '🩺 Health'], ['status', '🖥 System']] },
     employees: { hub: 'employees', tabs: [['needsyou', '🧾 Needs you'], ['employees', '💬 Chat'], ['agents', '🤖 Agents']] }   // needsyou: shown only when spawn_settings.hq_needs_you = on (dash.23)
   };
@@ -365,7 +365,8 @@
     bar.style.display = 'flex';
     // 2026-11-24: the Needs you tab exists only while spawn_settings.hq_needs_you = on (dash.23 reads the switch and re-renders)
     const tabs = GROUPS[g].tabs.filter(([pid]) => pid !== 'needsyou' || (window.__hqSwitches && String(window.__hqSwitches.hq_needs_you || '').trim().toLowerCase() === 'on'))
-      .filter(([pid]) => pid !== 'newvendos' || window.__installGapsOn === true);   // 2026-12-05: only while hq_install_gaps = on (dash.26 reads it)
+      .filter(([pid]) => pid !== 'newvendos' || window.__installGapsOn === true)    // 2026-12-05: only while hq_install_gaps = on (dash.26 reads it)
+      .filter(([pid]) => pid !== 'vagents' || window.__hqAgentsOn === true);      // 2026-12-30: only while hq_agents_pill = on (dash.35 reads it)
     bar.innerHTML = tabs.map(([pid, label]) => {
       const ob = origBtn(pid); const hidden = ob && ob.offsetParent === null && getComputedStyle(ob).display === 'none' && !ob.classList.contains('sub');
       const badge = ob && ob.querySelector('.nbadge') && ob.querySelector('.nbadge').textContent.trim();
