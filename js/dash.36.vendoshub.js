@@ -234,6 +234,16 @@
   }
   window.__vendosHubOpenList = () => go('vendos');
 
+  // ── back to the hub from the groups page / group list / Telegram list (owner 2027-01-02: "no back button") ──
+  // dash.27 draws its own heads; this only prepends one ‹ Hub button to each head it finds, and keeps it there on redraws.
+  function backBtn() { const b = document.createElement('button'); b.className = 'vg-btn vh-back'; b.textContent = '‹ Hub'; b.title = 'Back to the Vendos hub'; b.onclick = e => { e.stopPropagation(); if (typeof window.showP === 'function') window.showP('vhub', null); }; return b; }
+  function addBack() {
+    if (!st.on) return;
+    const pv = document.getElementById('panel-vendos'); if (!pv) return;
+    pv.querySelectorAll('.vg-head').forEach(h => { if (h.querySelector('.vh-back')) return; const first = h.firstElementChild; if (first && first.querySelector('#vg-back')) first.insertBefore(backBtn(), first.firstChild); else h.insertBefore(backBtn(), h.firstChild); });
+    const list = document.getElementById('view-vlist');
+    if (list && !list.querySelector('.vh-back')) { const bar = document.createElement('div'); bar.className = 'vh-backbar'; bar.appendChild(backBtn()); const t = document.createElement('span'); t.className = 'vh-mu'; t.textContent = 'Telegram vendos list'; bar.appendChild(t); list.insertBefore(bar, list.firstChild); }
+  }
   // ── where it lives ──────────────────────────────────────────────────────────────
   // the 📟 Vendos hub button calls showP('vendos', btn): while the switch is on, that click opens the hub panel instead.
   function hookShowP() {
@@ -251,7 +261,9 @@
     if (st.installed) return;
     const panel = document.getElementById('panel-vhub');
     if (!panel || !hookShowP()) return;
-    st.installed = true; css();
+    st.installed = true; css(); document.body.classList.add('vh-on');
+    const pvx = document.getElementById('panel-vendos');
+    if (pvx) { addBack(); new MutationObserver(() => addBack()).observe(pvx, { childList: true, subtree: true }); }
     new MutationObserver(() => { if (panel.classList.contains('active')) { refresh(); if (!st.timer) st.timer = setInterval(refresh, EVERY); } else if (st.timer) { clearInterval(st.timer); st.timer = null; } })
       .observe(panel, { attributes: true, attributeFilter: ['class'] });
     if (panel.classList.contains('active')) { refresh(); st.timer = setInterval(refresh, EVERY); }
@@ -299,6 +311,13 @@
 .vh-ic{font-size:22px}.vh-tt{font-size:13px;font-weight:700;color:#334155;margin-top:4px}
 .vh-big{font-size:30px;font-weight:800;line-height:1.1;letter-spacing:-.02em}.vh-sub{font-size:12px;color:#64708c}
 .vh-sub.vh-amb,.vh-amb{color:#b45309;font-weight:600}.vh-sub.vh-ok{color:#0E8A5F}.vh-sub.vh-acc{color:#5b21b6;font-weight:700}
+.vh-back{white-space:nowrap}.vh-backbar{display:flex;align-items:center;gap:10px;padding:6px 0 10px}
+body.vh-on .vg-head{align-items:center;gap:12px}body.vh-on .vg-head>div:first-child{display:flex;align-items:center;gap:8px}
+body.vh-on .vg-grid{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:1fr;gap:12px}
+body.vh-on .vg-card{display:flex;flex-direction:column;padding:16px 18px}
+body.vh-on .vg-card-b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em}
+body.vh-on .vg-card-n{margin-top:auto;padding-top:12px}
+body.vh-on .vg-card-row{border-top:1px dashed rgba(2,90,198,.15);padding-top:8px;margin-top:10px}
 .vh-foot{margin-top:10px;font-size:11.5px;color:#9aa3b8;text-align:right}
 
 @media (max-width:640px){.vh-hit{grid-template-columns:1fr}.vh-big{font-size:26px}}`;
