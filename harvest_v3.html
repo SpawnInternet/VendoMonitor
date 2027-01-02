@@ -36,7 +36,7 @@
                           even offline"): the signed document is kept on the phone and the saved card shows at once; the upload runs
                           in the background through the sync queue (the offline path, now used always) and the agreement number is
                           filled in on the card when it lands. Nothing waits on the network any more.
-     v14.22 (2027-01-02): the saved card after signing is always Bisaya — it is read by the collector, not the host (Wendell).
+     v14.23 (2027-01-02): the saved card after signing is English with a "Bisaya" button that flips it (and back) — Wendell.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1122,6 +1122,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <div id="kas-done-no" style="display:none;background:#f1f5f9;border-radius:10px;padding:10px 12px;font-weight:800;font-size:16px;color:#0E47C4;margin-bottom:12px"></div>
     <div id="kas-done-gps" style="display:none;font-size:12px;color:#b45309;margin-bottom:10px"></div>
     <button class="btn" type="button" id="kas-done-ok" style="width:100%;background:#16a34a;color:#fff;font-weight:800;padding:14px;font-size:16px" onclick="kasDoneClose()">OK</button>
+    <button type="button" id="kas-done-lang" style="width:100%;margin-top:8px;background:none;border:1px solid #cbd5e1;border-radius:10px;padding:9px;font-size:13px;font-weight:700;color:#334155" onclick="kasDoneFlip()">🗣 Bisaya</button>
   </div>
 </div>
 <!-- v14.15: Kasabutan REQUIRED before submit (switch harvest_agreement_required: off | shadow | on | names). The collector signs now,
@@ -1507,7 +1508,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.22';
+const APP_BUILD = 'v14.23';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -4990,9 +4991,18 @@ const KAS_DONE_T={
   ceb:{ sentT:'Na-save ang Kasabutan', sentS:'Gipirmahan ug gipadala na sa opisina. Naa nay kasabutan kini nga vendo.', noL:'Kasabutan No.', noWait:'Mosunod ang numero gikan sa sistema sa opisina.', gpsNo:'Walay GPS nga nakuha — makita kini sa opisina.',
        qT:'Na-save sa phone', qS:'Walay signal karon. Gitipigan sa phone ang pinirmahang Kasabutan ug mo-upload kini kung naa nay signal. Ayaw i-clear ang app data.', ok:'OK, human na',
        sendingS:'Gipirmahan ug gitipigan sa phone. Gipadala na sa opisina sa likod — padayon lang.', sendingNo:'Gipadala… mogawas dinhi ang numero sa kasabutan.' } };
+let _kasDone={kind:null,info:null,lang:'en'};
+function kasDoneFlip(){ _kasDone.lang=_kasDone.lang==='en'?'ceb':'en'; if(_kasDone.kind) kasDoneRender(_kasDone.kind,_kasDone.info); }
 function kasDoneShow(kind, info){
   const o=document.getElementById('kas-done-overlay'); if(!o){ toast(kind==='queued'?'⚡ Kasabutan saved on phone':'✅ Kasabutan saved',3000); return; }
-  const t=KAS_DONE_T.ceb, sent=kind==='sent'||kind==='sending';   // v14.22: always Bisaya — the collector reads this card, not the host
+  _kasDone={kind,info:info||{},lang:'en'};   // v14.23: English first, Bisaya on tap
+  kasDoneRender(kind,_kasDone.info);
+  o.classList.add('show');
+  try{ if(navigator.vibrate) navigator.vibrate((kind==='sent'||kind==='sending')?[40,40,40]:[80]); }catch(_){}
+}
+function kasDoneRender(kind, info){
+  const t=KAS_DONE_T[_kasDone.lang]||KAS_DONE_T.en, sent=kind==='sent'||kind==='sending';
+  try{ document.getElementById('kas-done-lang').textContent = _kasDone.lang==='en' ? '🗣 Bisaya' : '🗣 English'; }catch(_){}
   document.getElementById('kas-done-icon').textContent = sent?'✅':'⚡';
   document.getElementById('kas-done-title').textContent = t[sent?'sentT':'qT'];
   document.getElementById('kas-done-sub').textContent = kind==='sending' ? t.sendingS : t[sent?'sentS':'qS'];
@@ -5001,16 +5011,13 @@ function kasDoneShow(kind, info){
   const g=document.getElementById('kas-done-gps'); g.style.display = (sent && info && info.gps===false) ? '' : 'none'; g.textContent = t.gpsNo;
   const ok=document.getElementById('kas-done-ok'); ok.textContent=t.ok; ok.style.background = sent?'#16a34a':'#d97706';
   document.getElementById('kas-done-sheet').style.borderTop = '6px solid '+(sent?'#16a34a':'#d97706');
-  o.classList.add('show');
-  try{ if(navigator.vibrate) navigator.vibrate(sent?[40,40,40]:[80]); }catch(_){}
 }
 function kasDoneClose(){ const o=document.getElementById('kas-done-overlay'); if(o) o.classList.remove('show'); }
 // v14.21: the background send landed — fill in the number on the card if it is still open
 function kasDoneMarkSent(no, lang){
   const o=document.getElementById('kas-done-overlay'); if(!o || !o.classList.contains('show')) return;
-  const t=KAS_DONE_T.ceb; void lang;   // v14.22: always Bisaya
-  document.getElementById('kas-done-sub').textContent = t.sentS;
-  const n=document.getElementById('kas-done-no'); n.style.display=''; n.textContent = no ? (t.noL+' '+no) : t.noWait;
+  void lang; _kasDone.kind='sent'; _kasDone.info=Object.assign({},_kasDone.info||{},{no:no||null});
+  kasDoneRender('sent',_kasDone.info);   // v14.23: re-render in whichever language is showing
 }
 // ── GPS REQUIRED before submit (v14.16, switch harvest_gps_required: off | shadow | on | names) ──
 // Wendell (2027-01-02): "GPS is required to submit a harvest; if not, add a reason or override with PIN like the agreement."
