@@ -2,6 +2,7 @@
 <!-- v14.3 (2026-12-02 night): review fixes — lost photo / gave-up rows show ✗ on the Sync tab, failed queue items survive an app kill, GPS denied no longer waits 12 s.
      v14.2 (2026-12-02): + Agreement photo (switch harvest_agreement_photo → private bucket vendo-agreements).
      v14.10 (2027-01-02): + Kasabutan signed on screen (switch harvest_agreement_esign, ?kas=1 on the test link).
+     v14.11 (2027-01-02): agreement pill, slides, full-screen signature pad, collector instructions (Wendell's first test).
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -826,6 +827,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <div id="gps-status-lbl" class="gps-status">No GPS yet — tap 📍 Get GPS</div>
   </div>
   <div id="form-directions" style="display:none;background:#e0f2fe;border-radius:10px;padding:10px 14px;margin-bottom:12px;text-align:center"></div>
+  <!-- v14.11: agreement pill — the collector sees at once whether this vendo has a signed Kasabutan; tap = sign / jump to the block -->
+  <div id="kas-pill" style="display:none;text-align:center;margin:-4px 0 12px"><button type="button" onclick="kasPillTap()" style="background:#6b7280">📄 Agreement: checking…</button></div>
 
   <!-- Owner info (v4: hidden; the identity card on top replaces it. "Edit details" reveals it) -->
   <div class="card" id="v4-owner-card" style="display:none">
@@ -935,7 +938,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <input type="file" id="agreement-file-gallery" accept="image/*" style="display:none" onchange="onAgreementPicked(this)">
         <!-- v14.10: Kasabutan e-sign entry (switch harvest_agreement_esign / ?kas=1). Paper photo stays underneath. -->
         <div id="kas-entry" style="display:none;margin-bottom:8px">
-          <button class="btn" type="button" id="kas-entry-btn" onclick="kasOpen()" style="background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800">✍ Pirmahan ang Kasabutan (sa screen)</button>
+          <button class="btn" type="button" id="kas-entry-btn" onclick="kasOpen()" style="background:linear-gradient(90deg,#b91c1c,#dc2626);color:#fff;font-weight:800">⚠️ NO AGREEMENT YET — Pirmahan sa screen</button>
           <div style="text-align:center;margin-top:6px"><a href="#" onclick="kasPaperToggle();return false" id="kas-paper-link" style="font-size:12px;color:#6b7280;text-decoration:underline">📷 Papel na lang — litrato sa pinirmahan nga form</a></div>
         </div>
         <div style="display:flex;gap:8px" id="agr-paper-row">
@@ -1076,54 +1079,59 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <button class="btn btn-gray" type="button" style="width:100%" onclick="agrRemindSkip()">Continue without — submit harvest</button>
   </div>
 </div>
-<!-- v14.10: Kasabutan e-sign sheet (switch harvest_agreement_esign, default off; ?kas=1 forces it on the test link).
-     Owner reads the agreement on the phone, signs with a finger, one optional photo (holding ID / ID only / none).
-     Saves a document image to the PRIVATE bucket through the same path as the paper photo, so numbering, the
-     collector-as-signatory trigger and Vendo Monitor keep working unchanged. -->
+<!-- v14.11: Kasabutan e-sign sheet (switch harvest_agreement_esign, default off; ?kas=1 forces it on the test link).
+     Slides (details → terms 1-4 → 5-8 → 9-12 → 13 + signing) instead of one long scroll; the owner must pass every
+     slide (Back stays available) before signing; the signature pad is a full-screen pop-up. One optional photo
+     (holding ID / ID only / none). Saves ONE document image + raw signature (+ ID) to the PRIVATE bucket through the
+     same vendo record as the paper photo, so numbering, the collector-as-signatory trigger and Vendo Monitor keep
+     working unchanged. -->
 <div class="confirm-overlay" id="kas-overlay" style="align-items:stretch">
   <div class="confirm-sheet" style="max-width:none;border-radius:0;padding:0;display:flex;flex-direction:column;height:100%;animation:none">
     <div style="background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;flex:0 0 auto">
       <button type="button" onclick="kasClose()" style="background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:8px;padding:6px 10px;font-weight:700;font-family:inherit">✕</button>
-      <b style="font-size:15px">✍ Kasabutan</b>
+      <b style="font-size:15px">✍ Kasabutan <span id="kas-prog" style="font-weight:400;font-size:12px;opacity:.9"></span></b>
       <span id="kas-lang" style="display:inline-flex;border:1.5px solid rgba(255,255,255,.6);border-radius:999px;overflow:hidden">
         <button type="button" onclick="kasLang('ceb')" data-l="ceb" style="border:0;padding:5px 10px;font-weight:700;font-size:12px;font-family:inherit">Bisaya</button>
         <button type="button" onclick="kasLang('en')" data-l="en" style="border:0;padding:5px 10px;font-weight:700;font-size:12px;font-family:inherit">English</button>
       </span>
     </div>
     <div id="kas-test-tag" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px">🧪 TEST MODE — this signing gets a TEST number</div>
+    <div id="kas-dots" style="display:flex;gap:5px;justify-content:center;padding:8px 0 0;flex:0 0 auto"></div>
     <div id="kas-step1" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
-      <div id="kas-scroll" style="flex:1 1 auto;overflow:auto;padding:12px 14px 8px;-webkit-overflow-scrolling:touch">
-        <div style="display:flex;gap:6px;margin-bottom:8px">
-          <button type="button" id="kas-mode-new" onclick="kasMode('new')" class="kas-pick"></button>
-          <button type="button" id="kas-mode-old" onclick="kasMode('old')" class="kas-pick"></button>
-        </div>
-        <div id="kas-old-row" style="display:none;margin:-2px 0 8px"><label style="font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em" id="kas-start-lbl">Sukad kanus-a?</label><input type="month" id="kas-start" style="width:100%;padding:9px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:14px;font-family:inherit"></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <label style="grid-column:1/-1;font-size:11px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-top:2px" id="kas-owner-lbl">Gibilinan (tibuok ngalan)</label>
-          <input id="kas-owner" placeholder="Pangalan sa tag-iya sa balay" style="grid-column:1/-1;padding:9px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:14px;font-family:inherit">
-          <input id="kas-phone" placeholder="Cellphone (optional)" inputmode="tel" style="grid-column:1/-1;padding:9px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:14px;font-family:inherit">
-        </div>
-        <div id="kas-text" style="margin-top:10px;font-size:13.5px;line-height:1.5;color:#111827"></div>
-        <div id="kas-gate" style="background:#fef3c7;color:#92400e;font-size:12px;font-weight:700;border-radius:8px;padding:7px 8px;text-align:center;margin:10px 0 6px">⬇ I-scroll hangtod sa ubos aron maabli ang pirma</div>
-        <div id="kas-sigwrap" style="opacity:.4;pointer-events:none">
-          <div style="font-size:12px;font-weight:700;color:#374151;margin:6px 0 4px" id="kas-sig-lbl">✍ Pirma sa Gibilinan (gamit ang tudlo)</div>
-          <canvas id="kas-sig" style="width:100%;height:160px;border:2px dashed #94a3b8;border-radius:12px;background:#fcfcfd;touch-action:none;display:block"></canvas>
-          <div style="display:flex;gap:8px;margin-top:8px">
-            <button class="btn btn-gray" type="button" style="flex:0 0 30%;padding:12px" onclick="kasSigClear()" id="kas-redo">Usab</button>
-            <button class="btn" type="button" style="flex:1;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:12px" onclick="kasAgree()" id="kas-agree">UYON KO</button>
-          </div>
-          <div style="font-size:11px;color:#6b7280;text-align:center;margin-top:8px" id="kas-tiny"></div>
-        </div>
+      <div id="kas-body" style="flex:1 1 auto;overflow:auto;padding:10px 14px 12px;-webkit-overflow-scrolling:touch"></div>
+      <div style="flex:0 0 auto;display:flex;gap:8px;padding:10px 14px 14px;border-top:1px solid #e5e7eb;background:#fff">
+        <button class="btn btn-gray" type="button" id="kas-back" onclick="kasNav(-1)" style="flex:0 0 32%;padding:13px">◀ Balik</button>
+        <button class="btn" type="button" id="kas-next" onclick="kasNav(1)" style="flex:1;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:13px">Sunod ▶</button>
       </div>
     </div>
     <div id="kas-step2" style="display:none;flex:1 1 auto;overflow:auto;padding:16px 14px">
-      <div class="confirm-title" id="kas-p-title">📷 Usa ka litrato</div>
-      <div class="confirm-sub" id="kas-p-sub">Kung naa'y ID ang Gibilinan: litrato niya nga naggunit sa ID. Kung ID ra ang pwede: ID lang. Kung dili siya mosugot: walay litrato — balido gihapon ang pirma.</div>
+      <div class="confirm-title" id="kas-p-title"></div>
+      <div class="confirm-sub" id="kas-p-sub" style="margin-bottom:10px"></div>
+      <div id="kas-p-tips" style="background:#eff6ff;border-left:3px solid #2563eb;border-radius:0 8px 8px 0;padding:8px 10px;font-size:12px;color:#1e3a8a;line-height:1.5;margin-bottom:12px"></div>
       <input type="file" id="kas-file" accept="image/*" capture="environment" style="display:none" onchange="kasPhotoPicked(this)">
-      <button class="btn" type="button" style="background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:800;margin-bottom:8px" onclick="kasPhoto('holding')" id="kas-p-holding">🧑‍🦱🪪 Gibilinan nga naggunit sa ID</button>
-      <button class="btn" type="button" style="background:#f8fafc;border:1.5px solid #cbd5e1;color:#334155;font-weight:700;margin-bottom:8px" onclick="kasPhoto('id_only')" id="kas-p-id">🪪 ID lang</button>
-      <button class="btn btn-gray" type="button" onclick="kasPhoto('none')" id="kas-p-none">Walay litrato — i-save na</button>
+      <button class="btn" type="button" style="background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:800;margin-bottom:8px" onclick="kasPhoto('holding')" id="kas-p-holding"></button>
+      <button class="btn" type="button" style="background:#f8fafc;border:1.5px solid #cbd5e1;color:#334155;font-weight:700;margin-bottom:8px" onclick="kasPhoto('id_only')" id="kas-p-id"></button>
+      <button class="btn btn-gray" type="button" onclick="kasPhoto('none')" id="kas-p-none"></button>
       <div id="kas-p-status" style="font-size:12px;font-weight:700;color:#1d4ed8;text-align:center;margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+<!-- v14.11: full-screen signature pad (more room, landscape welcome, smoothed strokes, no doodle accepted) -->
+<div class="confirm-overlay" id="kas-sigpad" style="align-items:stretch;z-index:320">
+  <div style="background:#fff;width:100%;height:100%;display:flex;flex-direction:column">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid #e5e7eb;flex:0 0 auto">
+      <button type="button" onclick="kasSigPadClose(false)" style="background:#f3f4f6;border:0;border-radius:8px;padding:6px 10px;font-weight:700;font-family:inherit">✕</button>
+      <div id="kas-sigpad-hint" style="font-size:12.5px;font-weight:700;color:#374151;text-align:center;flex:1;padding:0 8px"></div>
+      <span style="width:38px"></span>
+    </div>
+    <div style="flex:1 1 auto;position:relative;min-height:0;background:#fcfcfd">
+      <canvas id="kas-sig" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block"></canvas>
+      <div id="kas-sigline" style="position:absolute;left:8%;right:8%;bottom:22%;border-bottom:2px dashed #cbd5e1;pointer-events:none"></div>
+      <div id="kas-sig-name" style="position:absolute;left:8%;right:8%;bottom:14%;text-align:center;font-size:13px;color:#9ca3af;pointer-events:none"></div>
+    </div>
+    <div style="display:flex;gap:8px;padding:10px 12px 14px;border-top:1px solid #e5e7eb;flex:0 0 auto">
+      <button class="btn btn-gray" type="button" onclick="kasSigClear()" id="kas-redo" style="flex:0 0 32%;padding:13px"></button>
+      <button class="btn" type="button" onclick="kasSigPadClose(true)" id="kas-sig-done" style="flex:1;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:13px"></button>
     </div>
   </div>
 </div>
@@ -1132,16 +1140,26 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .kas-pick.on{border-color:#1d4ed8;background:#eff6ff;color:#1d4ed8}
 #kas-lang button{background:transparent;color:#fff}
 #kas-lang button.on{background:#fff;color:#1d4ed8}
-#kas-text h3{font-size:14px;text-align:center;margin:6px 0 4px}
-#kas-text .kas-sub{text-align:center;font-size:11.5px;color:#374151;margin-bottom:8px}
-#kas-text .kas-facts{background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:8px 10px;font-size:12.5px;margin:8px 0}
-#kas-text .kas-facts div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
-#kas-text .kas-facts .kas-note{display:block;font-size:11.5px;color:#b45309;margin-top:4px}
-#kas-text ol{padding-left:18px;margin:6px 0}
-#kas-text li{margin:6px 0}
-#kas-text li.na{color:#6b7280;font-style:italic}
-#kas-text li b{color:#1e3a8a}
-#kas-text .kas-sign{border-top:1px dashed #d1d5db;margin-top:10px;padding-top:8px;font-size:12.5px}
+#kas-dots i{width:8px;height:8px;border-radius:50%;background:#d1d5db;display:inline-block}
+#kas-dots i.on{background:#1d4ed8;width:22px;border-radius:4px}
+#kas-dots i.seen{background:#93c5fd}
+#kas-body h3{font-size:15px;text-align:center;margin:6px 0 4px}
+#kas-body .kas-sub{text-align:center;font-size:11.5px;color:#374151;margin-bottom:8px}
+#kas-body .kas-facts{background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:8px 10px;font-size:12.5px;margin:8px 0}
+#kas-body .kas-facts div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+#kas-body .kas-facts .kas-note{display:block;font-size:11.5px;color:#b45309;margin-top:4px}
+#kas-body ol{padding-left:20px;margin:6px 0}
+#kas-body li{margin:10px 0;font-size:14.5px;line-height:1.55}
+#kas-body li.na{color:#6b7280;font-style:italic}
+#kas-body li b{color:#1e3a8a}
+#kas-body .kas-h{font-size:12px;font-weight:800;color:#6b7280;text-transform:uppercase;letter-spacing:.05em;margin:6px 0 4px}
+#kas-body .kas-coll{background:#fff7ed;border-left:3px solid #f59e0b;border-radius:0 8px 8px 0;padding:8px 10px;font-size:12px;color:#7c2d12;line-height:1.5;margin-bottom:10px}
+#kas-body .kas-coll ul{margin:4px 0 0;padding-left:16px}
+#kas-body .kas-sign{border:1px solid #e5e7eb;border-radius:10px;padding:10px;font-size:13px;margin-top:8px;background:#f8fafc}
+#kas-body .kas-sigprev{margin-top:8px;border:2px dashed #94a3b8;border-radius:12px;background:#fff;min-height:110px;display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:13px;overflow:hidden}
+#kas-body .kas-sigprev img{max-width:100%;max-height:150px}
+#kas-body input.kas-in{width:100%;padding:10px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:15px;font-family:inherit;margin:2px 0 8px}
+#kas-pill button{border:0;border-radius:999px;padding:7px 14px;font-weight:800;font-size:12.5px;font-family:inherit;color:#fff;cursor:pointer}
 </style>
 <!-- V4: floating vendo search — find any vendo and jump to its card -->
 <button class="v4-fab" id="v4-fab" type="button" onclick="v4SearchOpen()" aria-label="Search vendo">🔍</button>
@@ -1376,7 +1394,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.10';
+const APP_BUILD = 'v14.11';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2207,7 +2225,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.10';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.11';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4551,6 +4569,7 @@ function _agrFmt(ts){
 function _agrSetStatus(text, color){
   const el=document.getElementById('agreement-status');
   if(el){ el.textContent=text; el.style.color=color||'#6b7280'; }
+  try{ kasPillFromStatus(text, color); }catch(_){}
 }
 function _agrOnFileText(no, at){
   return no ? '✅ Agreement '+no+' on file ('+_agrFmt(at)+')'
@@ -4559,7 +4578,7 @@ function _agrOnFileText(no, at){
 async function agreementRefresh(){
   const blk=document.getElementById('agreement-block');
   if(!blk) return;
-  if(!_agrOn() || !currentItem || !currentItem.vendo_id){ blk.style.display='none'; return; }
+  if(!_agrOn() || !currentItem || !currentItem.vendo_id){ blk.style.display='none'; try{ document.getElementById('kas-pill').style.display='none'; }catch(_){} return; }
   blk.style.display='';
   try{ hvApplyTestBanner(); }catch(_){}
   try{ kasEntryRefresh(); }catch(_){}
@@ -4744,24 +4763,27 @@ function agrRemindSkip(){
   agrRemindClose();
   submitHarvest();
 }
-// ── KASABUTAN E-SIGN (v14.10, switch harvest_agreement_esign, default off; ?kas=1 forces it on the test link) ──
+// ── KASABUTAN E-SIGN (v14.10/v14.11, switch harvest_agreement_esign, default off; ?kas=1 forces it on the test link) ──
 // Wendell (2027-01-02): collectors skip the paper-photo step (334 reminders / 318 "continue without" in 30 days). New step:
-// the owner reads the Kasabutan on the phone (Bisaya | English), signs with a finger, one optional photo (holding ID / ID
-// only / none), done. No SMS code; nothing waits on signal. The phone builds ONE document image (header, facts, text
-// version + hash, signature, photo) and sends it down the same path as the paper photo: bucket vendo-agreements +
-// vendos.agreement_path/_at/_by/_lat/_lng — so the Kasabutan number trigger, the collector-as-signatory trigger, the
-// reminder and Vendo Monitor all keep working. The raw signature PNG and the raw ID photo go beside it. The signing
-// facts (text version, language, start date, photo mode, owner name/phone) are also logged to pwa_logs until the
-// signings table (Stage 1 of docs/kasabutan-esign-plan.md) exists. Old vendos: the 2-year minimum counts from the
-// install date the owner gives, and No. 11 (₱500/month, new vendos only) shows as "Dili magamit".
+// the owner reads the Kasabutan on the phone (Bisaya | English) as slides, signs with a finger on a full-screen pad, one
+// optional photo (holding ID / ID only / none), done. No SMS code; nothing waits on signal. The phone builds ONE document
+// image (header, facts, text version + hash, every term, signature, photo) and sends it down the same path as the paper
+// photo: bucket vendo-agreements + vendos.agreement_path/_at/_by/_lat/_lng — so the Kasabutan number trigger, the
+// collector-as-signatory trigger, the reminder and Vendo Monitor all keep working. The raw signature PNG and the raw
+// ID photo go beside it. The signing facts (text version, language, start date, photo mode, owner name/phone, slides
+// all seen) are logged to pwa_logs until the signings table (Stage 1 of docs/kasabutan-esign-plan.md) exists.
+// v14.11 (Wendell's first phone test): agreement pill on the card, red "NO AGREEMENT YET" / green "OK Agreement" button,
+// slides instead of one long scroll (legal: every term is shown, Back always works, the record says all slides were
+// passed), full-screen signature pad with smoothed strokes and a no-doodle check, collector instructions + valid-ID list.
 const KAS_VERSION = 'KAS-V1';
 const KAS_T = {
- ceb:{ pickNew:'Bag-o ang vendo (karon)', pickOld:'Daan na — sukad kanus-a?', startLbl:'Sukad kanus-a nabutang ang vendo?', ownerLbl:'Gibilinan (tibuok ngalan)', ownerPh:'Pangalan sa tag-iya sa balay', phonePh:'Cellphone (optional)',
+ ceb:{ pickNew:'Bag-o ang vendo (karon)', pickOld:'Daan na — sukad kanus-a?', startLbl:'Sukad kanus-a nabutang ang vendo? (bulan ug tuig)', ownerLbl:'Gibilinan (tibuok ngalan)', ownerPh:'Pangalan sa tag-iya sa balay', phoneLbl:'Cellphone sa Gibilinan (optional — para sa kopya)', phonePh:'09…',
+  collH:'Para sa collector (basaha una)', coll:['Ipabasa o ipasabot sa Gibilinan ang kasabutan. <b>Siya ang mopirma, dili ikaw.</b>','Kung daan na ang vendo, pangutan-a kanus-a gibutang (bulan ug tuig).','Human sa pirma: usa ka litrato — Gibilinan nga naggunit sa iyang ID sa dughan, klaro ang nawong ug ang ID, walay glare. Kung dili mosugot: ID lang, o walay litrato (balido gihapon).','Balido nga ID: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID nga naay litrato.'],
   title:'KASABUTAN SA PAGBILIN SA VENDO MACHINE',
   sub:'Tali sa <b>SPAWN INTERNET</b> (Lalawan, Dicayas, Dipolog City · 0997 718 5230), girepresentahan sa iyang awtorisado nga empleyado, ug sa <b>GIBILINAN</b>.',
   fOwner:'Gibilinan', fVendo:'Vendo', fSplit:'Hatian sa kita', split:'75% SPAWN · 25% Gibilinan', fHarvest:'Harvest', harvest:'matag 30 ka adlaw', fStart:'Petsa sa pagsugod',
   noteNew:'Minimum 2 ka tuig gikan niini nga petsa.', noteOld:(s)=>'Daan na nga vendo: ang 2 ka tuig ihapon gikan sa '+s+' (gisulti sa Gibilinan). Kini nga kasabutan nagrekord sa vendo nga naa na.',
-  head:'MGA KASABUTAN',
+  head:'MGA KASABUTAN', slideT:['Detalye','Kasabutan 1–4','Kasabutan 5–8','Kasabutan 9–12','Pirma'],
   terms:[
    '<b>TAG-IYA.</b> Ang vendo ug tanang gamit niini iya sa SPAWN.',
    '<b>GIDUGAYON.</b> Kini nga kasabutan magpadayon samtang naa pa ang vendo ug nagpadayon ang harvest. Ang unang 2 ka tuig sugod sa petsa sa pagsugod sa ibabaw mao ang minimum nga panahon (tan-awa ang No. 11 ug 12). Kung ang vendo nabutang na sa wala pa kini nga pirma, ang 2 ka tuig ihapon gikan sa petsa sa pagsugod, dili gikan sa petsa sa pirma; kung lapas na kini og 2 ka tuig, ang No. 12 na ang masunod.',
@@ -4777,17 +4799,21 @@ const KAS_T = {
    '<b>PADAYON NGA EPEKTIBO.</b> Human sa unang 2 ka tuig, magpadayon nga epektibo kini nga kasabutan gawas kung adunay kausaban sa kasabutan nga aprobado sa SPAWN.',
    '<b>ELEKTRONIKONG PIRMA UG LITRATO.</b> Miuyon ang Gibilinan nga ang iyang pirma nga gihimo sa screen sa cellphone sa SPAWN, ug ang litrato niya o sa iyang ID nga gikuha karon, mao ang pirma ug pag-ila niya niini nga kasabutan, sama ra og gipirmahan sa papel (R.A. 8792). Ang litrato sa ID gitipigan sa SPAWN alang lamang sa pag-ila sa Gibilinan ug pamatuod niini nga kasabutan, dili ipakita sa uban, ug tangtangon kung wala na ang vendo (R.A. 10173). Makadawat ang Gibilinan og kopya niini nga kasabutan pinaagi sa text o Messenger sa numero sa ibabaw, ug mahimo niyang hangyoon ang opisina og kopya bisan kanus-a.'],
   na11:'Dili magamit — daan na ang vendo; tan-awa ang No. 2 ug 12.',
-  signH:'PAGPIRMA', signP:'Sa pagpirma, ang duha miuyon nga gibasa ug nasabtan kini sa Bisaya, ug tinuod ang impormasyon sa ibabaw.', date:'Petsa', place:'Lugar', forSpawn:'Para sa SPAWN INTERNET', rep:'Collector (awtorisadong representante)', host:'Gibilinan', signBelow:'pirma sa ubos ⬇',
-  gate:'⬇ I-scroll hangtod sa ubos aron maabli ang pirma', sigLbl:'✍ Pirma sa Gibilinan (gamit ang tudlo)', redo:'Usab', agree:'UYON KO',
+  signH:'PAGPIRMA', signP:'Sa pagpirma, ang duha miuyon nga gibasa ug nasabtan kini sa Bisaya, ug tinuod ang impormasyon sa ibabaw.', date:'Petsa', place:'Lugar', forSpawn:'Para sa SPAWN INTERNET', rep:'Collector (awtorisadong representante)', host:'Gibilinan',
+  sigOpen:'✍ Pirmahan (tibuok screen)', sigAgain:'Usab ang pirma', sigNone:'Wala pay pirma — i-tap ang ✍ Pirmahan', sigHint:'Pirmahi sa kahon gamit ang tudlo. Pwede i-landscape ang phone para mas dako.', redo:'Usab', sigDone:'Sakto na ✓', sigDoodle:'Pirma palihog — dili tuldok o gamay nga kuris',
+  back:'◀ Balik', next:'Sunod ▶', agree:'UYON KO ✓',
   tiny:'Paalala: pwede ka mangayo og kopya sa tibuok Terms and Agreement sa opisina sa SPAWN bisan kanus-a. · Kasabutan No.: ihatag human ma-save',
-  pTitle:'📷 Usa ka litrato', pSub:'Kung naa\'y ID ang Gibilinan: litrato niya nga naggunit sa ID. Kung ID ra ang pwede: ID lang. Kung dili siya mosugot: walay litrato — balido gihapon ang pirma.', pHolding:'🧑‍🦱🪪 Gibilinan nga naggunit sa ID', pId:'🪪 ID lang', pNone:'Walay litrato — i-save na',
-  needOwner:'Isulat una ang ngalan sa Gibilinan', needStart:'Pilia kanus-a nabutang ang vendo', needSig:'Papirmaha una ang Gibilinan', saving:'📤 Gi-save…' },
- en:{ pickNew:'New vendo (today)', pickOld:'Existing — since when?', startLbl:'When was the vendo installed?', ownerLbl:'Host (full name)', ownerPh:'Name of the house owner', phonePh:'Phone (optional)',
+  pTitle:'📷 Usa ka litrato, dayon human na', pSub:'Pilia kung unsa ang gitugot sa Gibilinan. Balido ang pirma bisan walay litrato.',
+  pTips:'<b>Unsaon:</b> ipagunit ang ID sa dughan, nawong ug ID klaro sa usa ka kuha, walay glare, ayaw putla ang ID. <b>Balido nga ID:</b> National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID nga naay litrato. <b>Opisina ra ang makakita</b> — ayaw i-share bisan asa.',
+  pHolding:'🧑‍🦱🪪 Gibilinan nga naggunit sa ID', pId:'🪪 ID lang', pNone:'Walay litrato — i-save na',
+  needOwner:'Isulat una ang tibuok ngalan sa Gibilinan', needStart:'Pilia kanus-a nabutang ang vendo', needSig:'Papirmaha una ang Gibilinan', saving:'📤 Gi-save…' },
+ en:{ pickNew:'New vendo (today)', pickOld:'Existing — since when?', startLbl:'When was the vendo installed? (month and year)', ownerLbl:'Host (full name)', ownerPh:'Name of the house owner', phoneLbl:'Host\u2019s phone (optional — for the copy)', phonePh:'09…',
+  collH:'For the collector (read first)', coll:['Let the Host read, or explain, the agreement. <b>The Host signs, not you.</b>','If the vendo is old, ask when it was installed (month and year).','After signing: one photo — the Host holding the ID at chest level, face and ID clear, no glare. If declined: ID only, or no photo (still valid).','Valid IDs: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID with photo.'],
   title:'VENDO MACHINE HOSTING AGREEMENT',
   sub:'Between <b>SPAWN INTERNET</b> (Lalawan, Dicayas, Dipolog City · 0997 718 5230), represented by its authorized employee, and the <b>HOST</b>.',
   fOwner:'Host', fVendo:'Vendo', fSplit:'Income split', split:'75% SPAWN · 25% Host', fHarvest:'Harvest', harvest:'every 30 days', fStart:'Start date',
   noteNew:'Minimum 2 years from this date.', noteOld:(s)=>'Existing vendo: the 2 years count from '+s+' (as stated by the Host). This agreement records a vendo already in place.',
-  head:'TERMS',
+  head:'TERMS', slideT:['Details','Terms 1–4','Terms 5–8','Terms 9–12','Sign'],
   terms:[
    '<b>OWNERSHIP.</b> The vendo and all its equipment belong to SPAWN.',
    '<b>TERM.</b> This agreement continues while the vendo is in place and harvests continue. The first 2 years from the start date above are the minimum term (see Nos. 11 and 12). If the vendo was installed before this signing, the 2 years count from the start date, not from the signing; if more than 2 years have already passed, No. 12 applies.',
@@ -4803,11 +4829,14 @@ const KAS_T = {
    '<b>CONTINUING EFFECT.</b> After the first 2 years this agreement stays in effect unless a change approved by SPAWN is made.',
    '<b>ELECTRONIC SIGNATURE AND PHOTO.</b> The Host agrees that the signature drawn on the SPAWN phone screen, and the photo of the Host or the Host\u2019s ID taken now, are the Host\u2019s signature and identification for this agreement, with the same effect as a signature on paper (R.A. 8792). SPAWN keeps the ID photo only to identify the Host and to prove this agreement, does not show it to others, and deletes it once the vendo is gone (R.A. 10173). The Host will receive a copy of this agreement by text or Messenger at the number above and may ask the office for a copy at any time.'],
   na11:'Not applicable — vendo already in place; see Nos. 2 and 12.',
-  signH:'SIGNING', signP:'By signing, both agree that this was read and understood in Bisaya and that the information above is true.', date:'Date', place:'Place', forSpawn:'For SPAWN INTERNET', rep:'Collector (authorized representative)', host:'Host', signBelow:'sign below ⬇',
-  gate:'⬇ Scroll to the end to unlock the signature', sigLbl:'✍ Host\u2019s signature (finger)', redo:'Redo', agree:'I AGREE',
+  signH:'SIGNING', signP:'By signing, both agree that this was read and understood in Bisaya and that the information above is true.', date:'Date', place:'Place', forSpawn:'For SPAWN INTERNET', rep:'Collector (authorized representative)', host:'Host',
+  sigOpen:'✍ Sign (full screen)', sigAgain:'Sign again', sigNone:'No signature yet — tap ✍ Sign', sigHint:'Sign inside the box with a finger. Turn the phone sideways for more room.', redo:'Redo', sigDone:'Done ✓', sigDoodle:'Please sign — not a dot or a small scribble',
+  back:'◀ Back', next:'Next ▶', agree:'I AGREE ✓',
   tiny:'You may ask the SPAWN office for a copy of the full Terms and Agreement at any time. · Agreement No.: given after save',
-  pTitle:'📷 One photo', pSub:'If the Host has an ID: a photo of the Host holding the ID. If only the ID is allowed: ID only. If the Host declines: no photo — the signature is still valid.', pHolding:'🧑‍🦱🪪 Host holding the ID', pId:'🪪 ID only', pNone:'No photo — save now',
-  needOwner:'Type the Host\u2019s name first', needStart:'Pick when the vendo was installed', needSig:'The Host must sign first', saving:'📤 Saving…' }
+  pTitle:'📷 One photo, then done', pSub:'Pick what the Host allows. The signature is valid even without a photo.',
+  pTips:'<b>How:</b> Host holds the ID at chest level, face and ID clear in one shot, no glare, do not crop the ID. <b>Valid IDs:</b> National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID with photo. <b>Office only</b> — never share it anywhere.',
+  pHolding:'🧑‍🦱🪪 Host holding the ID', pId:'🪪 ID only', pNone:'No photo — save now',
+  needOwner:'Type the Host\u2019s full name first', needStart:'Pick when the vendo was installed', needSig:'The Host must sign first', saving:'📤 Saving…' }
 };
 function _kasOn(){
   if(!_agrOn()) return false;
@@ -4818,23 +4847,47 @@ function _kasOn(){
   const me = String(selectedCollector||'').toLowerCase().replace(/^(collect|jobs):/,'');
   return !!me && v.split(/[,\s]+/).filter(Boolean).indexOf(me)!==-1;     // names list = canary
 }
-let _kas = null;      // the signing in progress on this phone: {vid, lang, mode, owner, phone, unlocked, dirty, step}
+let _kas = null;      // the signing in progress on this phone
 let _kasPaper = false;
+// ── card pill + entry button ──
+function kasPillFromStatus(text, color){
+  const p=document.getElementById('kas-pill'); if(!p) return;
+  const b=p.querySelector('button'); if(!b) return;
+  let bg='#6b7280', label='📄 Agreement: checking…';
+  if(/^✅/.test(text)){ bg='#15803d'; const m=text.match(/Agreement\s+([A-Z-]+\d+)/); label='✅ OK Agreement'+(m?' · '+m[1]:''); }
+  else if(/^⚠️/.test(text)){ bg='#b91c1c'; label='⚠️ NO AGREEMENT YET — i-tap'; }
+  else if(/^⏳/.test(text)){ bg='#b45309'; label='⏳ Agreement na-save sa phone'; }
+  else if(/^📤/.test(text)){ bg='#1d4ed8'; label='📤 Agreement: sending…'; }
+  else if(/Offline/.test(text)){ bg='#6b7280'; label='📵 Agreement: offline — pwede gihapon mopirma'; }
+  b.style.background=bg; b.textContent=label;
+}
+function kasPillTap(){
+  if(_kasOn()){ kasOpen(); return; }
+  const blk=document.getElementById('agreement-block'); if(blk) blk.scrollIntoView({behavior:'smooth',block:'center'});
+}
 function kasEntryRefresh(){
-  const e=document.getElementById('kas-entry'), row=document.getElementById('agr-paper-row');
+  const e=document.getElementById('kas-entry'), row=document.getElementById('agr-paper-row'), pill=document.getElementById('kas-pill');
   if(!e||!row) return;
   const on=_kasOn();
   e.style.display = on ? '' : 'none';
   row.style.display = (!on || _kasPaper) ? 'flex' : 'none';
+  if(pill) pill.style.display = _agrOn() ? '' : 'none';
+  const b=document.getElementById('kas-entry-btn'); if(!b) return;
+  const vid=currentItem&&currentItem.vendo_id;
+  const queued=(offlineQueue||[]).some(q=>(q.type==='agreement'||q.type==='agreement_sign') && q.vendoId===vid);
+  const has=!!(currentItem && (currentItem._agreementAt || currentItem._agreementSent)) || queued;
+  if(has){ b.textContent='✅ OK Agreement'+(currentItem&&currentItem._agreementNo?' · '+currentItem._agreementNo:'')+' — pirmahan usab kung nausab'; b.style.background='#f0fdf4'; b.style.color='#15803d'; b.style.border='1.5px solid #86efac'; }
+  else { b.textContent='⚠️ NO AGREEMENT YET — Pirmahan sa screen'; b.style.background='linear-gradient(90deg,#b91c1c,#dc2626)'; b.style.color='#fff'; b.style.border='0'; }
 }
 function kasPaperToggle(){ _kasPaper=!_kasPaper; kasEntryRefresh(); }
 function kasT(){ return KAS_T[(_kas&&_kas.lang)||'ceb']; }
 function kasEsc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function kasFmtMonth(ym, lang){
+function kasFmtMonth(ym){
   if(!ym) return '';
   const [y,m]=ym.split('-').map(Number); if(!y||!m) return ym;
-  try{ return new Date(y,m-1,1).toLocaleDateString(lang==='en'?'en-US':'en-US',{month:'short',year:'numeric'}); }catch(_){ return ym; }
+  try{ return new Date(y,m-1,1).toLocaleDateString('en-US',{month:'short',year:'numeric'}); }catch(_){ return ym; }
 }
+// ── open / close / slides ──
 function kasOpen(){
   if(!currentItem || !currentItem.vendo_id){ toast('Open a vendo first',2000); return; }
   const vid=currentItem.vendo_id;
@@ -4843,90 +4896,132 @@ function kasOpen(){
   const oldByRecord = !!(di && (Date.now()-new Date(di).getTime()) > 90*86400000);
   _kas = { vid, lang:'ceb', mode: oldByRecord?'old':'new', startYM: di ? String(di).slice(0,7) : '', owner: currentItem.owner_name||'', phone: currentItem.contact_number||'',
            label: currentItem.sheet_name||currentItem.tg_name||'vendo', addr: [currentItem.address, currentItem.barangay].filter(Boolean).join(', '),
-           unlocked:false, dirty:false, step:1, photoMode:null, photoBlob:null };
-  document.getElementById('kas-owner').value=_kas.owner;
-  document.getElementById('kas-phone').value=_kas.phone;
-  document.getElementById('kas-start').value=_kas.startYM;
+           slide:0, seen:[true,false,false,false,false], sigBlob:null, sigUrl:null, sigLen:0, sigStrokes:0, step:1, photoMode:null, photoBlob:null, collOpen:true };
   document.getElementById('kas-step1').style.display='flex';
   document.getElementById('kas-step2').style.display='none';
   document.getElementById('kas-p-status').textContent='';
-  try{ document.getElementById('kas-test-tag').style.display = (document.getElementById('agreement-test-tag')||{}).style && document.getElementById('agreement-test-tag').style.display!=='none' ? '' : 'none'; }catch(_){}
+  try{ const tt=document.getElementById('agreement-test-tag'); document.getElementById('kas-test-tag').style.display = (tt && tt.style.display!=='none') ? '' : 'none'; }catch(_){}
   kasRender();
   document.getElementById('kas-overlay').classList.add('show');
-  requestAnimationFrame(()=>{ kasSigSetup(); kasSigClear(); document.getElementById('kas-scroll').scrollTop=0; kasGateCheck(); });
 }
-function kasClose(){ document.getElementById('kas-overlay').classList.remove('show'); _kas=null; }
-function kasLang(l){ if(!_kas) return; _kas.lang=l; kasRender(); }
-function kasMode(m){ if(!_kas) return; _kas.mode=m; kasRender(); }
-function kasRender(){
-  if(!_kas) return; const t=kasT(), d=_kas;
-  d.owner=document.getElementById('kas-owner').value.trim(); d.phone=document.getElementById('kas-phone').value.trim(); d.startYM=document.getElementById('kas-start').value;
-  document.querySelectorAll('#kas-lang button').forEach(b=>b.classList.toggle('on', b.dataset.l===d.lang));
-  const bn=document.getElementById('kas-mode-new'), bo=document.getElementById('kas-mode-old');
-  bn.textContent=t.pickNew; bo.textContent=t.pickOld; bn.classList.toggle('on',d.mode==='new'); bo.classList.toggle('on',d.mode==='old');
-  document.getElementById('kas-old-row').style.display = d.mode==='old' ? '' : 'none';
-  document.getElementById('kas-start-lbl').textContent=t.startLbl;
-  document.getElementById('kas-owner-lbl').textContent=t.ownerLbl;
-  document.getElementById('kas-owner').placeholder=t.ownerPh; document.getElementById('kas-phone').placeholder=t.phonePh;
-  document.getElementById('kas-gate').textContent=t.gate; document.getElementById('kas-sig-lbl').textContent=t.sigLbl;
-  document.getElementById('kas-redo').textContent=t.redo; document.getElementById('kas-agree').textContent=t.agree; document.getElementById('kas-tiny').textContent=t.tiny;
-  document.getElementById('kas-p-title').textContent=t.pTitle; document.getElementById('kas-p-sub').textContent=t.pSub;
-  document.getElementById('kas-p-holding').textContent=t.pHolding; document.getElementById('kas-p-id').textContent=t.pId; document.getElementById('kas-p-none').textContent=t.pNone;
-  const today=_agrFmt(Date.now());
-  const start = d.mode==='old' ? (kasFmtMonth(d.startYM,d.lang)||'—') : today;
-  const terms=t.terms.map((s,i)=> (i===10 && d.mode==='old') ? '<li class="na">'+t.na11+'</li>' : '<li>'+s+'</li>').join('');
-  document.getElementById('kas-text').innerHTML =
-    '<h3>'+t.title+'</h3><div class="kas-sub">'+t.sub+'</div>'+
-    '<div class="kas-facts"><div><span>'+t.fOwner+'</span><b>'+kasEsc(d.owner||'—')+(d.phone?' · '+kasEsc(d.phone):'')+'</b></div>'+
+function kasClose(){ document.getElementById('kas-overlay').classList.remove('show'); document.getElementById('kas-sigpad').classList.remove('show'); if(_kas&&_kas.sigUrl){ try{ URL.revokeObjectURL(_kas.sigUrl); }catch(_){} } _kas=null; }
+function kasLang(l){ if(!_kas) return; kasReadInputs(); _kas.lang=l; kasRender(); }
+function kasMode(m){ if(!_kas) return; kasReadInputs(); _kas.mode=m; kasRender(); }
+function kasCollToggle(){ if(!_kas) return; kasReadInputs(); _kas.collOpen=!_kas.collOpen; kasRender(); }
+function kasReadInputs(){
+  if(!_kas) return;
+  const o=document.getElementById('kas-owner'), p=document.getElementById('kas-phone'), s=document.getElementById('kas-start');
+  if(o) _kas.owner=o.value.trim(); if(p) _kas.phone=p.value.trim(); if(s) _kas.startYM=s.value;
+}
+function kasStartLabel(){ const d=_kas; return d.mode==='old' ? (kasFmtMonth(d.startYM)||'—') : _agrFmt(Date.now()); }
+function kasFacts(){
+  const t=kasT(), d=_kas, start=kasStartLabel();
+  return '<div class="kas-facts"><div><span>'+t.fOwner+'</span><b>'+kasEsc(d.owner||'—')+(d.phone?' · '+kasEsc(d.phone):'')+'</b></div>'+
     '<div><span>'+t.fVendo+'</span><b>'+kasEsc(d.label)+(d.addr?' · '+kasEsc(d.addr):'')+'</b></div>'+
     '<div><span>'+t.fSplit+'</span><b>'+t.split+'</b></div><div><span>'+t.fHarvest+'</span><b>'+t.harvest+'</b></div>'+
     '<div><span>'+t.fStart+'</span><b>'+kasEsc(start)+'</b></div>'+
-    '<span class="kas-note">'+(d.mode==='old' ? t.noteOld(kasEsc(start)) : t.noteNew)+'</span></div>'+
-    '<b style="font-size:12.5px">'+t.head+'</b><ol>'+terms+'</ol>'+
-    '<div class="kas-sign"><b>'+t.signH+'</b><br>'+t.signP+'<br>'+t.date+': <b>'+today+'</b> · '+t.place+': <b>'+kasEsc(d.addr||d.label)+'</b><br>'+
-    t.forSpawn+': <b>'+kasEsc(selectedCollector||'')+'</b>, '+t.rep+'<br>'+t.host+': <b>'+kasEsc(d.owner||'—')+'</b> — '+t.signBelow+'</div>';
-  kasGateCheck();
+    '<span class="kas-note">'+(d.mode==='old' ? t.noteOld(kasEsc(start)) : t.noteNew)+'</span></div>';
 }
-function kasGateCheck(){
-  if(!_kas) return;
-  const sc=document.getElementById('kas-scroll');
-  const atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
-  if(atEnd && !_kas.unlocked){ _kas.unlocked=true; }
-  const w=document.getElementById('kas-sigwrap'), g=document.getElementById('kas-gate');
-  w.style.opacity=_kas.unlocked?'1':'.4'; w.style.pointerEvents=_kas.unlocked?'auto':'none'; g.style.display=_kas.unlocked?'none':'';
+function kasTermsHtml(from, to){
+  const t=kasT(), d=_kas; let h='<ol start="'+(from+1)+'">';
+  for(let i=from;i<to;i++) h += (i===10 && d.mode==='old') ? '<li class="na">'+t.na11+'</li>' : '<li>'+t.terms[i]+'</li>';
+  return h+'</ol>';
 }
-document.addEventListener('DOMContentLoaded',()=>{
-  try{
-    document.getElementById('kas-scroll').addEventListener('scroll', kasGateCheck, {passive:true});
-    ['kas-owner','kas-phone','kas-start'].forEach(id=>document.getElementById(id).addEventListener('change', kasRender));
-  }catch(_){}
-});
-// Signature pad: pointer events on a device-pixel-sized canvas; the image is kept as drawn (no smoothing tricks).
-let _kasCtx=null, _kasDrawing=false, _kasLast=null;
-function kasSigSetup(){
-  const c=document.getElementById('kas-sig'); if(!c) return;
-  const dpr=Math.min(2, window.devicePixelRatio||1), r=c.getBoundingClientRect();
-  if(c.width!==Math.round(r.width*dpr)){ c.width=Math.round(r.width*dpr); c.height=Math.round(r.height*dpr); }
-  _kasCtx=c.getContext('2d'); _kasCtx.setTransform(dpr,0,0,dpr,0,0); _kasCtx.lineWidth=2.4; _kasCtx.lineCap='round'; _kasCtx.lineJoin='round'; _kasCtx.strokeStyle='#111827';
-  if(!c._kasBound){
-    c._kasBound=true;
-    const pos=e=>{ const b=c.getBoundingClientRect(); return {x:e.clientX-b.left, y:e.clientY-b.top}; };
-    c.addEventListener('pointerdown',e=>{ if(!_kas||!_kas.unlocked) return; e.preventDefault(); c.setPointerCapture(e.pointerId); _kasDrawing=true; _kasLast=pos(e); _kasCtx.beginPath(); _kasCtx.moveTo(_kasLast.x,_kasLast.y); _kasCtx.lineTo(_kasLast.x+0.1,_kasLast.y+0.1); _kasCtx.stroke(); _kas.dirty=true; });
-    c.addEventListener('pointermove',e=>{ if(!_kasDrawing) return; e.preventDefault(); const p=pos(e); _kasCtx.beginPath(); _kasCtx.moveTo(_kasLast.x,_kasLast.y); _kasCtx.lineTo(p.x,p.y); _kasCtx.stroke(); _kasLast=p; });
-    const up=e=>{ _kasDrawing=false; _kasLast=null; };
-    c.addEventListener('pointerup',up); c.addEventListener('pointercancel',up); c.addEventListener('pointerleave',up);
+function kasRender(){
+  if(!_kas) return; const t=kasT(), d=_kas, i=d.slide;
+  document.querySelectorAll('#kas-lang button').forEach(b=>b.classList.toggle('on', b.dataset.l===d.lang));
+  document.getElementById('kas-prog').textContent='· '+(i+1)+'/5 '+t.slideT[i];
+  document.getElementById('kas-dots').innerHTML=[0,1,2,3,4].map(k=>'<i class="'+(k===i?'on':d.seen[k]?'seen':'')+'"></i>').join('');
+  let h='';
+  if(i===0){
+    h += '<div class="kas-coll"><b style="cursor:pointer" onclick="kasCollToggle()">'+(d.collOpen?'▾ ':'▸ ')+t.collH+'</b>'+(d.collOpen?'<ul>'+t.coll.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'')+'</div>';
+    h += '<div style="display:flex;gap:6px;margin-bottom:8px"><button type="button" class="kas-pick'+(d.mode==='new'?' on':'')+'" onclick="kasMode(\'new\')">'+t.pickNew+'</button><button type="button" class="kas-pick'+(d.mode==='old'?' on':'')+'" onclick="kasMode(\'old\')">'+t.pickOld+'</button></div>';
+    if(d.mode==='old') h += '<div class="kas-h">'+t.startLbl+'</div><input type="month" id="kas-start" class="kas-in" value="'+kasEsc(d.startYM)+'">';
+    h += '<div class="kas-h">'+t.ownerLbl+'</div><input id="kas-owner" class="kas-in" placeholder="'+t.ownerPh+'" value="'+kasEsc(d.owner)+'">';
+    h += '<div class="kas-h">'+t.phoneLbl+'</div><input id="kas-phone" class="kas-in" inputmode="tel" placeholder="'+t.phonePh+'" value="'+kasEsc(d.phone)+'">';
+    h += '<h3>'+t.title+'</h3><div class="kas-sub">'+t.sub+'</div>'+kasFacts();
+  } else if(i===1){ h += '<div class="kas-h">'+t.head+'</div>'+kasTermsHtml(0,4); }
+  else if(i===2){ h += '<div class="kas-h">'+t.head+'</div>'+kasTermsHtml(4,8); }
+  else if(i===3){ h += '<div class="kas-h">'+t.head+'</div>'+kasTermsHtml(8,12); }
+  else {
+    const today=_agrFmt(Date.now());
+    h += '<div class="kas-h">'+t.head+'</div>'+kasTermsHtml(12,13);
+    h += '<div class="kas-sign"><b>'+t.signH+'</b><br>'+t.signP+'<br>'+t.date+': <b>'+today+'</b> · '+t.place+': <b>'+kasEsc(d.addr||d.label)+'</b><br>'+
+         t.forSpawn+': <b>'+kasEsc(selectedCollector||'')+'</b>, '+t.rep+'<br>'+t.host+': <b>'+kasEsc(d.owner||'—')+'</b></div>';
+    h += '<div class="kas-sigprev" onclick="kasSigPadOpen()">'+(d.sigUrl?'<img src="'+d.sigUrl+'" alt="">':t.sigNone)+'</div>';
+    h += '<button class="btn" type="button" onclick="kasSigPadOpen()" style="margin-top:8px;background:#eff6ff;border:1.5px solid #bfdbfe;color:#1d4ed8;font-weight:800;padding:12px">'+(d.sigUrl?t.sigAgain:t.sigOpen)+'</button>';
+    h += '<div style="font-size:11px;color:#6b7280;text-align:center;margin-top:8px">'+t.tiny+'</div>';
   }
+  const body=document.getElementById('kas-body'); body.innerHTML=h; body.scrollTop=0;
+  ['kas-owner','kas-phone','kas-start'].forEach(id=>{ const el=document.getElementById(id); if(el) el.addEventListener('change',()=>{ kasReadInputs(); if(id!=='kas-phone') kasRender(); }); });
+  const back=document.getElementById('kas-back'), next=document.getElementById('kas-next');
+  back.textContent=t.back; back.style.visibility = i===0 ? 'hidden' : 'visible';
+  if(i<4){ next.textContent=t.next; next.style.background='linear-gradient(90deg,#0E47C4,#7A2A9E)'; }
+  else { next.textContent=t.agree; next.style.background = d.sigBlob ? 'linear-gradient(90deg,#15803d,#16a34a)' : '#9ca3af'; }
+  document.getElementById('kas-p-title').textContent=t.pTitle; document.getElementById('kas-p-sub').textContent=t.pSub; document.getElementById('kas-p-tips').innerHTML=t.pTips;
+  document.getElementById('kas-p-holding').textContent=t.pHolding; document.getElementById('kas-p-id').textContent=t.pId; document.getElementById('kas-p-none').textContent=t.pNone;
+  document.getElementById('kas-sigpad-hint').textContent=t.sigHint; document.getElementById('kas-redo').textContent=t.redo; document.getElementById('kas-sig-done').textContent=t.sigDone;
 }
-function kasSigClear(){ const c=document.getElementById('kas-sig'); if(!c||!_kasCtx) return; _kasCtx.save(); _kasCtx.setTransform(1,0,0,1,0,0); _kasCtx.clearRect(0,0,c.width,c.height); _kasCtx.restore(); if(_kas) _kas.dirty=false; }
+function kasNav(dir){
+  if(!_kas) return; const t=kasT(), d=_kas; kasReadInputs();
+  if(dir>0 && d.slide===0){
+    if(!d.owner){ toast(t.needOwner,2500); const o=document.getElementById('kas-owner'); if(o) o.focus(); return; }
+    if(d.mode==='old' && !d.startYM){ toast(t.needStart,2500); const s=document.getElementById('kas-start'); if(s) s.focus(); return; }
+  }
+  if(dir>0 && d.slide===4){ kasAgree(); return; }
+  d.slide=Math.max(0, Math.min(4, d.slide+dir)); d.seen[d.slide]=true; kasRender();
+}
 function kasAgree(){
-  if(!_kas) return; const t=kasT(); kasRender();
-  if(!_kas.owner){ toast(t.needOwner,2500); document.getElementById('kas-owner').focus(); return; }
-  if(_kas.mode==='old' && !_kas.startYM){ toast(t.needStart,2500); document.getElementById('kas-start').focus(); return; }
-  if(!_kas.dirty){ toast(t.needSig,2500); return; }
+  if(!_kas) return; const t=kasT();
+  if(!_kas.sigBlob){ toast(t.needSig,2500); kasSigPadOpen(); return; }
   _kas.step=2;
   document.getElementById('kas-step1').style.display='none';
   document.getElementById('kas-step2').style.display='';
 }
+// ── full-screen signature pad: smoothed strokes, coalesced pointer events, no dots/doodles accepted ──
+let _kasCtx=null, _kasDrawing=false, _kasPts=[];
+function kasSigPadOpen(){
+  if(!_kas) return;
+  const pad=document.getElementById('kas-sigpad'); pad.classList.add('show');
+  document.getElementById('kas-sig-name').textContent=(_kas.owner||'')+' — '+kasT().host;
+  requestAnimationFrame(()=>{ kasSigSetup(); kasSigClear(); });
+}
+function kasSigSetup(){
+  const c=document.getElementById('kas-sig'); if(!c) return;
+  const dpr=Math.min(3, window.devicePixelRatio||1), r=c.getBoundingClientRect();
+  const W=Math.round(r.width*dpr), Hh=Math.round(r.height*dpr);
+  if(c.width!==W || c.height!==Hh){ c.width=W; c.height=Hh; }
+  _kasCtx=c.getContext('2d'); _kasCtx.setTransform(dpr,0,0,dpr,0,0); _kasCtx.lineWidth=3.2; _kasCtx.lineCap='round'; _kasCtx.lineJoin='round'; _kasCtx.strokeStyle='#111827';
+  if(!c._kasBound){
+    c._kasBound=true;
+    const pos=e=>{ const b=c.getBoundingClientRect(); return {x:e.clientX-b.left, y:e.clientY-b.top}; };
+    const seg=(p)=>{ // quadratic smoothing through mid-points
+      _kasPts.push(p); const n=_kasPts.length; if(n<3){ return; }
+      const a=_kasPts[n-3], b=_kasPts[n-2], m1={x:(a.x+b.x)/2,y:(a.y+b.y)/2}, m2={x:(b.x+p.x)/2,y:(b.y+p.y)/2};
+      _kasCtx.beginPath(); _kasCtx.moveTo(m1.x,m1.y); _kasCtx.quadraticCurveTo(b.x,b.y,m2.x,m2.y); _kasCtx.stroke();
+      if(_kas) _kas.sigLen += Math.hypot(p.x-b.x, p.y-b.y);
+    };
+    c.addEventListener('pointerdown',e=>{ if(!_kas) return; e.preventDefault(); try{ c.setPointerCapture(e.pointerId); }catch(_){} _kasDrawing=true; _kasPts=[]; const p=pos(e); _kasPts.push(p); _kasCtx.beginPath(); _kasCtx.arc(p.x,p.y,1.4,0,6.3); _kasCtx.fillStyle='#111827'; _kasCtx.fill(); if(_kas) _kas.sigStrokes++; });
+    c.addEventListener('pointermove',e=>{ if(!_kasDrawing) return; e.preventDefault(); const evs=(e.getCoalescedEvents&&e.getCoalescedEvents().length)?e.getCoalescedEvents():[e]; for(const ev of evs) seg(pos(ev)); });
+    const up=e=>{ if(!_kasDrawing) return; _kasDrawing=false; if(_kasPts.length>=2){ const a=_kasPts[_kasPts.length-2], b=_kasPts[_kasPts.length-1]; _kasCtx.beginPath(); _kasCtx.moveTo((a.x+b.x)/2,(a.y+b.y)/2); _kasCtx.lineTo(b.x,b.y); _kasCtx.stroke(); } _kasPts=[]; };
+    c.addEventListener('pointerup',up); c.addEventListener('pointercancel',up); c.addEventListener('pointerleave',up);
+  }
+}
+function kasSigClear(){ const c=document.getElementById('kas-sig'); if(!c||!_kasCtx) return; _kasCtx.save(); _kasCtx.setTransform(1,0,0,1,0,0); _kasCtx.clearRect(0,0,c.width,c.height); _kasCtx.restore(); if(_kas){ _kas.sigLen=0; _kas.sigStrokes=0; } }
+async function kasSigPadClose(keep){
+  const pad=document.getElementById('kas-sigpad');
+  if(keep && _kas){
+    if(_kas.sigLen < 220){ toast(kasT().sigDoodle,2800); return; }     // ~a short name; dots and tiny scribbles fail
+    const c=document.getElementById('kas-sig');
+    const blob=await new Promise(res=>c.toBlob(b=>res(b),'image/png'));
+    if(!blob){ toast('❌ signature not saved — try again',2500); return; }
+    if(_kas.sigUrl){ try{ URL.revokeObjectURL(_kas.sigUrl); }catch(_){} }
+    _kas.sigBlob=blob; _kas.sigUrl=URL.createObjectURL(blob);
+  }
+  pad.classList.remove('show');
+  if(_kas) kasRender();
+}
+// ── photo step ──
 function kasPhoto(mode){
   if(!_kas) return; _kas.photoMode=mode;
   if(mode==='none'){ kasSave(); return; }
@@ -4957,21 +5052,20 @@ async function kasBuildDoc(sigBlob, idBlob, meta){
   x.font='18px sans-serif'; x.fillStyle='#374151'; x.fillText('SPAWN INTERNET · Lalawan, Dicayas, Dipolog City · 0997 718 5230', W/2, y); y+=40; x.textAlign='left';
   const facts=[[t.fOwner, meta.owner_name+(meta.owner_phone?' · '+meta.owner_phone:'')],[t.fVendo, meta.vendo_label+(meta.vendo_addr?' · '+meta.vendo_addr:'')],[t.fSplit,t.split],[t.fHarvest,t.harvest],[t.fStart, meta.start_label],
                ['Kasabutan No.', meta.is_test?'TEST':'(gihatag sa sistema human ma-save / given by the system after save)'],[t.date, meta.signed_label],['GPS', meta.gps?(meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m'):'—'],
-               [t.forSpawn, meta.collector+' — '+t.rep],['Teksto / Text', KAS_VERSION+' ('+meta.lang+') · SHA-256 '+(meta.text_sha256||'').slice(0,16)+'…']];
+               [t.forSpawn, meta.collector+' — '+t.rep],['Teksto / Text', KAS_VERSION+' ('+meta.lang+') · SHA-256 '+(meta.text_sha256||'').slice(0,16)+'… · slides 1-5 all shown']];
   x.fillStyle='#f8fafc'; x.fillRect(60,y-26,W-120,facts.length*30+20); x.strokeStyle='#e5e7eb'; x.strokeRect(60,y-26,W-120,facts.length*30+20);
   for(const [k,v] of facts){ x.font='bold 17px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, 80, y); x.font='17px sans-serif'; x.fillStyle='#111'; wrap(v, 330, y, W-410, 22, '17px sans-serif'); y+=30; }
   y+=30;
   x.font='bold 19px sans-serif'; x.fillStyle='#111'; x.fillText(t.head, 60, y); y+=26;
   const terms=t.terms.map((s,i)=>(i===10&&meta.mode==='old')?t.na11:strip(s));
   for(let i=0;i<terms.length;i++){ y=wrap((i+1)+'. '+terms[i], 60, y, W-120, 19, '14.5px sans-serif', (i===10&&meta.mode==='old')?'#6b7280':'#111')+6; if(y>H-420) break; }
-  // signature + photo block
   const by=Math.max(y+20, H-400);
   x.strokeStyle='#d1d5db'; x.beginPath(); x.moveTo(60,by); x.lineTo(W-60,by); x.stroke();
   x.font='bold 16px sans-serif'; x.fillStyle='#111'; x.fillText(t.signH+' — '+strip(t.signP), 60, by+30);
   x.font='15px sans-serif'; x.fillStyle='#374151'; x.fillText(t.host+': '+meta.owner_name, 60, by+60); x.fillText(t.forSpawn+': '+meta.collector+' ('+t.rep+')', 60, by+84);
   x.fillText(t.date+': '+meta.signed_label+' · '+t.place+': '+(meta.vendo_addr||meta.vendo_label), 60, by+108);
-  try{ const sig=await createImageBitmap(sigBlob); const sw=520, sh=Math.round(sw*sig.height/sig.width); x.strokeStyle='#94a3b8'; x.strokeRect(60,by+130,sw+20,Math.min(sh,220)+20); x.drawImage(sig,70,by+140,sw,Math.min(sh,220)); }catch(_){}
-  x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText(t.host+' — '+t.sigLbl.replace(/^✍ /,''), 60, by+130+Math.min(240,260)+16);
+  try{ const sig=await createImageBitmap(sigBlob); const sw=520, sh=Math.min(220, Math.round(sw*sig.height/sig.width)); x.strokeStyle='#94a3b8'; x.strokeRect(60,by+130,sw+20,sh+20); x.drawImage(sig,70,by+140,sw,sh); }catch(_){}
+  x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText(t.host+' — '+strip(t.sigHint).split('.')[0], 60, by+130+240+16);
   if(idBlob){ try{ const im=await createImageBitmap(idBlob); const bw=520, bh=Math.round(bw*im.height/im.width); const hh=Math.min(bh,260); x.drawImage(im, W-60-bw, by+130, bw, hh); x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText((meta.id_mode==='holding'?'Litrato: Gibilinan nga naggunit sa ID':'Litrato: ID')+' · office only', W-60-bw, by+130+hh+16); }catch(_){} }
   else { x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText('Walay litrato / no photo (owner declined)', W-60-520, by+150); }
   x.font='12px sans-serif'; x.fillStyle='#9ca3af'; x.fillText('Spawn Harvest '+APP_BUILD+' · signed on phone · '+meta.signed_at, 60, H-30);
@@ -4985,15 +5079,14 @@ async function kasSave(){
   ['kas-p-holding','kas-p-id','kas-p-none'].forEach(id=>document.getElementById(id).disabled=true);
   try{
     const ts=Date.now();
-    const sigBlob=await new Promise(res=>document.getElementById('kas-sig').toBlob(b=>res(b),'image/png'));
-    if(!sigBlob) throw new Error('signature missing');
+    const sigBlob=d.sigBlob; if(!sigBlob) throw new Error('signature missing');
     const gps=await _agrGPSFast();
     const textPlain=KAS_T[d.lang].terms.map((s,i)=>((i===10&&d.mode==='old')?KAS_T[d.lang].na11:s)).join('\n');
     const sha=await kasSha256(KAS_VERSION+'|'+d.lang+'|'+textPlain);
-    const isTest = (document.getElementById('agreement-test-tag')||{style:{display:'none'}}).style.display!=='none';
+    const tt=document.getElementById('agreement-test-tag'); const isTest=!!(tt && tt.style.display!=='none');
     const meta={ version:KAS_VERSION, lang:d.lang, text_sha256:sha, mode:d.mode, start_date:d.mode==='old'?(d.startYM+'-01'):new Date(ts).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}),
-                 start_source:d.mode==='old'?'host':'new', start_label:d.mode==='old'?kasFmtMonth(d.startYM,d.lang):_agrFmt(ts),
-                 owner_name:d.owner, owner_phone:d.phone||null, vendo_label:d.label, vendo_addr:d.addr||null, id_mode:d.photoMode||'none',
+                 start_source:d.mode==='old'?'host':'new', start_label:kasStartLabel(), slides_seen:d.seen.every(Boolean),
+                 owner_name:d.owner, owner_phone:d.phone||null, vendo_label:d.label, vendo_addr:d.addr||null, id_mode:d.photoMode||'none', sig_len_px:Math.round(d.sigLen), sig_strokes:d.sigStrokes,
                  collector:selectedCollector||'collector', signed_at:new Date(ts).toISOString(), signed_label:_agrFmt(ts), gps, app_build:APP_BUILD, is_test:isTest,
                  device:(navigator.userAgent||'').slice(0,120) };
     const docBlob=await kasBuildDoc(sigBlob, d.photoBlob, meta);
