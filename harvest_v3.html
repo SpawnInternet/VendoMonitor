@@ -27,6 +27,15 @@
                           the camera; the stamped picture (name, time, coordinates) IS the GPS. Wendell: "every time Get GPS is
                           clicked the camera must open so they take a photo of the vendo". The stamp on the picture now follows the
                           Conota layout he showed: name · address · phone · collector, dd.MM.yyyy HH:mm, coordinates, plus code + barangay.
+     v14.21 (2027-01-02): GPS fast + exact + offline (Wendell: "make the GPS exact and fast and accurate even if offline"). While the
+                          GPS rule is on for the collector: the phone starts listening the moment a vendo opens (warm-up), the capture
+                          is seeded with warm readings ≤20 s old, stops early only at ≤8 m, accepts ≤20 m after 5 s (30 s cap as
+                          before), and the fix is the accuracy-weighted mean of the tight readings, not one sample. No network is
+                          used at any point — the GPS chip works with no signal. Rule off = v14.20 behaviour.
+                          Kasabutan save is instant, online or offline (Wendell: "make the saving of the agreement faster and works
+                          even offline"): the signed document is kept on the phone and the saved card shows at once; the upload runs
+                          in the background through the sync queue (the offline path, now used always) and the agreement number is
+                          filled in on the card when it lands. Nothing waits on the network any more.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1497,7 +1506,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.20';
+const APP_BUILD = 'v14.21';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2198,6 +2207,7 @@ function fmtDist(km){return km<1?Math.round(km*1000)+' m':km.toFixed(1)+' km';}
 function fmt(n){return (parseFloat(n)||0).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});}
 function showScreen(id){
   try{ sessionStorage.setItem('last_screen', id); }catch(e){}
+  try{ if(id!=='screen-form' && typeof _gpsWarmStop==='function') _gpsWarmStop(); }catch(_){}   // v14.21: no background GPS off the vendo screen
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   window.scrollTo(0,0);
@@ -4171,6 +4181,7 @@ function openItem(idx){
   if(window._v4GpsWatch!==undefined && window._v4GpsWatch!==null){ try{ navigator.geolocation.clearWatch(window._v4GpsWatch); }catch(_){} window._v4GpsWatch=null; }
   currentItem=currentItems[idx]; currentItemIdx=idx; capturedGPS=null; _v4SheetEntered=null;
   v4RenderIdentityBox();
+  try{ _gpsWarmStart(); }catch(_){}      // v14.21: start listening now so the capture is seconds, not 30 s
   try{ gpsReqRenderNote(); }catch(_){}   // v14.17: GPS-required note beside the button
   _dupConfirmed=false;   // a fresh card must ask again before double-harvesting
   const name=currentItem.sheet_name||currentItem.tg_name||'Vendo';
@@ -4584,6 +4595,33 @@ function _photoFilename(){
   return `spawn_${name}_${ds}.jpg`;
 }
 
+// ── GPS WARM-UP (v14.21) ─────────────────────────────────────────────────────
+// A cold GPS fix with no data can take 20–30 s; once the chip is tracking, the next fix is seconds. So while the GPS rule
+// is on we keep a background watch alive from the moment a vendo opens (3-minute cap, stopped when the screen is left),
+// keep the last minute of readings, and seed the real capture with them. Offline makes no difference: the chip needs no signal.
+let _gpsWarmId=null, _gpsWarmT=null; const _gpsWarmBuf=[];
+function _gpsWarmOn(){ try{ return typeof _gpsReqMode==='function' && _gpsReqMode()!=='off'; }catch(_){ return false; } }
+function _gpsWarmStart(){
+  if(!_gpsWarmOn() || !navigator.geolocation || _gpsWarmId!==null) return;
+  try{
+    _gpsWarmId=navigator.geolocation.watchPosition(pos=>{
+      _gpsWarmBuf.push({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:pos.coords.accuracy,t:Date.now()});
+      while(_gpsWarmBuf.length>40) _gpsWarmBuf.shift();
+      try{ const lbl=document.getElementById('gps-status-lbl'); if(lbl && /No GPS yet/.test(lbl.textContent)) lbl.textContent='📡 GPS warming up… ±'+Math.round(pos.coords.accuracy)+' m (tap Get GPS when ready)'; }catch(_){}
+    }, ()=>{}, {enableHighAccuracy:true, maximumAge:0, timeout:60000});
+    clearTimeout(_gpsWarmT); _gpsWarmT=setTimeout(_gpsWarmStop, 180000);
+  }catch(_){ _gpsWarmId=null; }
+}
+function _gpsWarmStop(){ clearTimeout(_gpsWarmT); if(_gpsWarmId!==null){ try{ navigator.geolocation.clearWatch(_gpsWarmId); }catch(_){} _gpsWarmId=null; } }
+function _gpsWarmRecent(ms){ const now=Date.now(); return _gpsWarmBuf.filter(r=>now-r.t<=ms); }
+// Accuracy-weighted mean of the readings whose accuracy is within 10 m of the best one (jitter averages out; one-off outliers do not pull)
+function _gpsBlend(readings){
+  const best=readings.reduce((a,b)=>a.acc<b.acc?a:b);
+  const tight=readings.filter(r=>r.acc<=best.acc+10);
+  if(tight.length<2) return best;
+  let sw=0, la=0, ln=0; tight.forEach(r=>{ const w=1/Math.max(1,r.acc*r.acc); sw+=w; la+=r.lat*w; ln+=r.lng*w; });
+  return {lat:la/sw, lng:ln/sw, acc:best.acc};
+}
 function bestOfThreeGPS(lbl, onFinalized){
   if(!navigator.geolocation){
     lbl.className='gps-status err'; lbl.textContent='❌ GPS not supported'; return;
@@ -4595,6 +4633,9 @@ function bestOfThreeGPS(lbl, onFinalized){
   const GOOD_ACC=20;
   const MAX_WAIT=30000;   // v4: cold fix with no data can take 30 s
   let denied=false;
+  // v14.21: precise mode while the GPS rule is on — exact stop at ≤8 m, ≤20 m accepted after 5 s, seeded with warm readings
+  const _precise=_gpsWarmOn(); const EXACT_ACC=8; const SOFT_MS=5000; const t0=Date.now(); let softTimer=null;
+  if(_precise){ _gpsWarmRecent(20000).forEach(r=>readings.push({lat:r.lat,lng:r.lng,acc:r.acc})); _gpsWarmStart(); }
 
   function finalize(){
     if(done) return;
@@ -4612,8 +4653,9 @@ function bestOfThreeGPS(lbl, onFinalized){
       if(onFinalized) onFinalized(null);
       return;
     }
-    const best=readings.reduce((a,b)=>a.acc<b.acc?a:b);
-    capturedGPS={lat:best.lat,lng:best.lng,acc:Math.round(best.acc),at:new Date().toISOString(),itemId:currentItem?currentItem.id:null};
+    clearTimeout(softTimer);
+    const best=_precise ? _gpsBlend(readings) : readings.reduce((a,b)=>a.acc<b.acc?a:b);
+    capturedGPS={lat:best.lat,lng:best.lng,acc:Math.round(best.acc),at:new Date().toISOString(),itemId:currentItem?currentItem.id:null, blended:_precise?readings.length:undefined};
     if(best.acc>V4_GPS_WEAK_M && currentItem){ v4GpsWeakTries[currentItem.id]=(v4GpsWeakTries[currentItem.id]||0)+1; }
     const accStr='±'+Math.round(best.acc)+'m';
     const coordStr=`${best.lat.toFixed(6)}, ${best.lng.toFixed(6)}`;
@@ -4629,13 +4671,21 @@ function bestOfThreeGPS(lbl, onFinalized){
 
   const deadline=setTimeout(finalize, MAX_WAIT);
 
+  // v14.21: a warm seed that is already exact finishes at once
+  if(_precise && readings.length && readings.some(r=>r.acc<=EXACT_ACC)){ clearTimeout(deadline); setTimeout(finalize, 0); }
   watchId=navigator.geolocation.watchPosition(
     pos=>{
       readings.push({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:pos.coords.accuracy});
-      lbl.textContent='📍 Getting GPS… ±'+Math.round(pos.coords.accuracy)+'m';
-      if(pos.coords.accuracy<=GOOD_ACC){
-        clearTimeout(deadline);
-        finalize();
+      const bestAcc=Math.round(readings.reduce((a,b)=>a.acc<b.acc?a:b).acc);
+      lbl.textContent='📍 Getting GPS… ±'+Math.round(pos.coords.accuracy)+'m'+(_precise?' (best ±'+bestAcc+' m, '+Math.round((Date.now()-t0)/1000)+' s)':'');
+      if(!_precise){
+        if(pos.coords.accuracy<=GOOD_ACC){ clearTimeout(deadline); finalize(); }
+        return;
+      }
+      if(pos.coords.accuracy<=EXACT_ACC){ clearTimeout(deadline); finalize(); return; }          // exact — stop now
+      if(bestAcc<=GOOD_ACC && !softTimer){                                                           // good — give it 5 s to get exact, then take it
+        const left=Math.max(0, SOFT_MS-(Date.now()-t0));
+        softTimer=setTimeout(()=>{ clearTimeout(deadline); finalize(); }, left);
       }
     },
     err=>{ if(err&&err.code===1){ denied=true; clearTimeout(deadline); finalize(); } },
@@ -4934,17 +4984,19 @@ function _hvOnFor(key){
 // Wendell (2027-01-02): "have a pop up that says it is saved, so the collector can confirm it is done — make sure it works offline too."
 const KAS_DONE_T={
   en:{ sentT:'Kasabutan saved', sentS:'Signed and sent to the office. This vendo now has an agreement on file.', noL:'Agreement No.', noWait:'The agreement number follows from the office system.', gpsNo:'No GPS fix was captured — the office will see this.',
-       qT:'Saved on this phone', qS:'No signal right now. The signed Kasabutan is kept on this phone and uploads by itself when there is signal. Do not clear the app data.', ok:'OK, done' },
+       qT:'Saved on this phone', qS:'No signal right now. The signed Kasabutan is kept on this phone and uploads by itself when there is signal. Do not clear the app data.', ok:'OK, done',
+       sendingS:'Signed and kept on this phone. It is being sent to the office in the background — you can carry on.', sendingNo:'Sending… the agreement number appears here in a moment.' },
   ceb:{ sentT:'Na-save ang Kasabutan', sentS:'Gipirmahan ug gipadala na sa opisina. Naa nay kasabutan kini nga vendo.', noL:'Kasabutan No.', noWait:'Mosunod ang numero gikan sa sistema sa opisina.', gpsNo:'Walay GPS nga nakuha — makita kini sa opisina.',
-       qT:'Na-save sa phone', qS:'Walay signal karon. Gitipigan sa phone ang pinirmahang Kasabutan ug mo-upload kini kung naa nay signal. Ayaw i-clear ang app data.', ok:'OK, human na' } };
+       qT:'Na-save sa phone', qS:'Walay signal karon. Gitipigan sa phone ang pinirmahang Kasabutan ug mo-upload kini kung naa nay signal. Ayaw i-clear ang app data.', ok:'OK, human na',
+       sendingS:'Gipirmahan ug gitipigan sa phone. Gipadala na sa opisina sa likod — padayon lang.', sendingNo:'Gipadala… mogawas dinhi ang numero sa kasabutan.' } };
 function kasDoneShow(kind, info){
-  const o=document.getElementById('kas-done-overlay'); if(!o){ toast(kind==='sent'?'✅ Kasabutan saved':'⚡ Kasabutan saved on phone',3000); return; }
-  const t=KAS_DONE_T[(info&&info.lang)||'en']||KAS_DONE_T.en, sent=kind==='sent';
+  const o=document.getElementById('kas-done-overlay'); if(!o){ toast(kind==='queued'?'⚡ Kasabutan saved on phone':'✅ Kasabutan saved',3000); return; }
+  const t=KAS_DONE_T[(info&&info.lang)||'en']||KAS_DONE_T.en, sent=kind==='sent'||kind==='sending';   // v14.21: 'sending' = saved on phone, upload running
   document.getElementById('kas-done-icon').textContent = sent?'✅':'⚡';
   document.getElementById('kas-done-title').textContent = t[sent?'sentT':'qT'];
-  document.getElementById('kas-done-sub').textContent = t[sent?'sentS':'qS'];
+  document.getElementById('kas-done-sub').textContent = kind==='sending' ? t.sendingS : t[sent?'sentS':'qS'];
   const no=document.getElementById('kas-done-no');
-  if(sent){ no.style.display=''; no.textContent = (info&&info.no) ? (t.noL+' '+info.no) : t.noWait; } else no.style.display='none';
+  if(sent){ no.style.display=''; no.textContent = (info&&info.no) ? (t.noL+' '+info.no) : (kind==='sending' ? t.sendingNo : t.noWait); } else no.style.display='none';
   const g=document.getElementById('kas-done-gps'); g.style.display = (sent && info && info.gps===false) ? '' : 'none'; g.textContent = t.gpsNo;
   const ok=document.getElementById('kas-done-ok'); ok.textContent=t.ok; ok.style.background = sent?'#16a34a':'#d97706';
   document.getElementById('kas-done-sheet').style.borderTop = '6px solid '+(sent?'#16a34a':'#d97706');
@@ -4952,6 +5004,13 @@ function kasDoneShow(kind, info){
   try{ if(navigator.vibrate) navigator.vibrate(sent?[40,40,40]:[80]); }catch(_){}
 }
 function kasDoneClose(){ const o=document.getElementById('kas-done-overlay'); if(o) o.classList.remove('show'); }
+// v14.21: the background send landed — fill in the number on the card if it is still open
+function kasDoneMarkSent(no, lang){
+  const o=document.getElementById('kas-done-overlay'); if(!o || !o.classList.contains('show')) return;
+  const t=KAS_DONE_T[lang||'en']||KAS_DONE_T.en;
+  document.getElementById('kas-done-sub').textContent = t.sentS;
+  const n=document.getElementById('kas-done-no'); n.style.display=''; n.textContent = no ? (t.noL+' '+no) : t.noWait;
+}
 // ── GPS REQUIRED before submit (v14.16, switch harvest_gps_required: off | shadow | on | names) ──
 // Wendell (2027-01-02): "GPS is required to submit a harvest; if not, add a reason or override with PIN like the agreement."
 // The v4 guard asks for GPS only when the vendo has none on file; this asks for a FRESH reading every time (15-minute freshness,
@@ -5556,22 +5615,26 @@ async function kasSave(){
     if(!docBlob) throw new Error('could not build the document image');
     const q={type:'agreement_sign', uid:'k_'+ts+'_'+Math.random().toString(36).slice(2,8), vendoId:vid, label:d.label, by:selectedCollector||'collector', ts, gps,
              path:null, sigPath:null, idPath:null, docKey:null, sigKey:null, idKey:null, hasId:!!d.photoBlob, meta};
-    let sent=false;
-    if(navigator.onLine){
-      try{ await _kasSend(q, {doc:docBlob, sig:sigBlob, id:d.photoBlob}); sent=true; }
-      catch(e){ pwLog('error','kasabutan upload failed — queued',{vendo:vid,error:e.message}); }
-    }
-    if(sent){
-      _agrOnFileRemember(vid);
-      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=q.agreementNo||null; currentItem._agreementSent=true; }
-      kasDoneShow('sent',{lang:d.lang, no:q.agreementNo||null, gps:!!gps});
-    } else {
-      q.docKey='kas_'+vid+'_'+ts+'_doc'; q.sigKey='kas_'+vid+'_'+ts+'_sig'; if(d.photoBlob) q.idKey='kas_'+vid+'_'+ts+'_id';
-      const ok1=await savePhotoOffline(q.docKey, docBlob), ok2=await savePhotoOffline(q.sigKey, sigBlob), ok3=d.photoBlob?await savePhotoOffline(q.idKey, d.photoBlob):true;
-      if(!(ok1&&ok2&&ok3)) throw new Error('could not save on this phone — try again');
-      await _agrQueuePush(q);
-      _agrOnFileRemember(vid);
-      kasDoneShow('queued',{lang:d.lang});
+    // v14.21: keep it on the phone FIRST, show the card at once, send in the background (same path as offline).
+    q.docKey='kas_'+vid+'_'+ts+'_doc'; q.sigKey='kas_'+vid+'_'+ts+'_sig'; if(d.photoBlob) q.idKey='kas_'+vid+'_'+ts+'_id';
+    const ok1=await savePhotoOffline(q.docKey, docBlob), ok2=await savePhotoOffline(q.sigKey, sigBlob), ok3=d.photoBlob?await savePhotoOffline(q.idKey, d.photoBlob):true;
+    if(!(ok1&&ok2&&ok3)) throw new Error('could not save on this phone — try again');
+    await _agrQueuePush(q);
+    _agrOnFileRemember(vid);
+    if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementSent=true; }
+    const _online=navigator.onLine;
+    kasDoneShow(_online?'sending':'queued',{lang:d.lang, gps:!!gps});
+    if(_online){
+      // background send: flushQueue handles agreement_sign (blobs from IndexedDB → _kasSend → cleanup, retries on failure)
+      setTimeout(async()=>{
+        try{ if(typeof _flushing==='undefined' || !_flushing) await flushQueue(); }catch(_){}
+        const still=(offlineQueue||[]).some(x=>x.uid===q.uid);
+        if(!still){
+          if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementNo=q.agreementNo||null; }
+          try{ kasDoneMarkSent(q.agreementNo||null, d.lang); }catch(_){}
+          try{ if(currentItem && currentItem.vendo_id===vid) agreementRefresh(); }catch(_){}
+        }
+      }, 50);
     }
     kasClose();
   }catch(e){
