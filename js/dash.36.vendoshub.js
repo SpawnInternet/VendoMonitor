@@ -21,8 +21,12 @@
   const H = { apikey: 'gw', Authorization: 'Bearer gw' };
   const FORCED = /[?&]hub=1\b/.test(location.search);
   const EVERY = 90 * 1000;
+  // The hub shows only the HARVEST agents Wendell described (plan docs/plans/2026-12-30-vendos-hub-agents.md, "More agents"):
+  // placer, overdue, newly installed, name matcher, the two harvest auditors, reconciliation, pull-out, end-of-day harvest,
+  // income checker, and the two still to build (collector performance, box tracker). GCash, SMS, jobs, pollers stay in Employees.
+  const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null };
+                bypass: false, slide: 0, slideTimer: null, expand: null };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nophone = s => String(s == null ? '' : s).replace(/\+?\d[\d\s-]{8,}\d/g, m => m.replace(/\D/g, '').length >= 9 ? '' : m).replace(/\s+-\s+-/g, ' -').trim();
@@ -66,8 +70,8 @@
     const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
     try {
       const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh] = await Promise.all([
-        get('v_hq_chat_v2?role=eq.agent&kind=in.(report,question)&select=id,employee_id,employee,at,day,kind,text,options,status,topic&order=at.desc&limit=30').catch(() => []),
-        get('v_hq_agent_cards_v1?select=msg_id&limit=300').catch(() => null),
+        get('v_hq_chat_v2?role=eq.agent&kind=in.(report,question)&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,employee,at,day,kind,text,options,status,topic&order=at.desc&limit=30').catch(() => []),
+        get('v_hq_agent_cards_v1?employee_id=in.(' + HARVEST.join(',') + ')&select=msg_id&limit=300').catch(() => null),
         count('vendos?status=eq.active'),
         count('vendos?status=eq.active&tg_name=not.is.null'),
         count('harvest_groups?status=eq.active'),
@@ -155,12 +159,33 @@
     return '<div class="vh-hero"><img class="vh-logo" src="icon-192.png" alt=""><div class="vh-hero-t"><div class="vh-hi">' + greeting() + ' <span>👋</span></div><div class="vh-hi-sub">Vendo Monitor · ' + esc(date) + '.</div></div>'
       + '<div class="vh-hero-r"><div class="vh-clock">' + esc(hhmm()) + '</div><span class="vh-chip-w">📟 Vendos</span></div></div>';
   }
+  // A report's figures as bars: the first line with 3+ "name number" pairs ("By area: DIPOLOG 34, DAPITAN 31, …",
+  // "Groups with most: Dipolog — Group 2 21, …"), or its "Label: 23 · ₱29,676" lines. Nothing is computed; the numbers are the agent's.
+  const PAL = ['#1B6BE0', '#7c3aed', '#db2777', '#f59e0b', '#16a34a', '#0ea5e9', '#64748b'];
+  function chartOf(text) {
+    const lines = String(text || '').split('\n');
+    for (const ln of lines) {
+      const body = ln.includes(':') ? ln.slice(ln.indexOf(':') + 1) : ln;
+      const parts = body.split(/,\s+/).map(p => p.trim()).filter(Boolean);
+      const pairs = parts.map(p => { const m = p.match(/^(.+?)\s+(\d[\d,]*)\s*$/); return m ? { label: m[1].replace(/\s*—\s*/g, ' '), v: Number(m[2].replace(/,/g, '')) } : null; });
+      if (pairs.length >= 3 && pairs.every(Boolean)) return { title: ln.includes(':') ? ln.slice(0, ln.indexOf(':')).replace(/^[^\w]+/, '').trim() : '', items: pairs.slice(0, 7) };
+    }
+    const kv = lines.map(ln => { const m = ln.match(/^([A-Za-z][^:]{2,40}?)(?:\s*\(([^)]*)\))?:\s*(\d[\d,]*)\b/); return m ? { label: m[1].trim(), v: Number(m[3].replace(/,/g, '')) } : null; }).filter(Boolean);
+    return kv.length >= 2 ? { title: '', items: kv.slice(0, 6) } : null;
+  }
+  function chartHtml(c) {
+    if (!c || !c.items.length) return '';
+    const max = Math.max.apply(null, c.items.map(i => i.v)) || 1;
+    return '<div class="vh-chart">' + (c.title ? '<div class="vh-chart-t">' + esc(c.title) + '</div>' : '')
+      + c.items.map((i, k) => '<div class="vh-bar"><span class="vh-bar-l">' + esc(i.label) + '</span><span class="vh-bar-track"><span class="vh-bar-fill" style="width:' + Math.max(3, Math.round(i.v / max * 100)) + '%;background:' + PAL[k % PAL.length] + '"></span></span><span class="vh-bar-v">' + n(i.v) + '</span></div>').join('') + '</div>';
+  }
   function slide(b) {
     const opts = b.kind === 'question' ? (b.options || []).filter(o => o && o.v != null && o.v !== 'skip').slice(0, 4) : [];
     const replying = st.reply === b.id;
     return '<div class="vh-slide" data-open="' + b.id + '">'
       + '<div class="vh-who">' + icon(b.employee_id) + ' <b>' + esc(b.employee || b.employee_id) + '</b><span class="vh-mu"> · ' + (b.kind === 'report' ? 'report · ' : 'question · ') + esc(ago(b.at)) + ' ago</span></div>'
-      + '<div class="vh-stext">' + esc(nophone(b.text)) + '</div>'
+      + (function () { const t = nophone(b.text), long = t.length > 380 && st.expand !== b.id, shown = long ? t.slice(0, 380).replace(/\s+\S*$/, '') + '…' : t;
+          return '<div class="vh-stext' + (b.kind === 'report' ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : ''); })()
       + '<div class="vh-row">' + opts.map(o => '<button class="vh-btn vh-pri" data-tap="' + esc(o.v) + '" data-id="' + b.id + '">' + esc(o.label || o.v) + '</button>').join('')
       + '<button class="vh-btn" data-reply="' + b.id + '">💬 Reply</button><a href="#" class="vh-link" data-open="' + b.id + '">Open in Agents ›</a></div>'
       + (replying ? '<div class="vh-row"><input class="vh-in" data-rtext="' + b.id + '" placeholder="Your reply…"><button class="vh-btn vh-pri" data-send="' + b.id + '">Send</button><button class="vh-btn" data-rcancel="1">Cancel</button></div>' : '')
@@ -229,9 +254,10 @@
       if (keep) { q.focus(); try { q.setSelectionRange(keep.s, keep.e); } catch (_) {} }
     }
     host.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
-    host.querySelectorAll('[data-slide]').forEach(b => b.onclick = e => { e.stopPropagation(); st.slide = Number(b.dataset.slide); st.reply = null; draw(); });
+    host.querySelectorAll('[data-slide]').forEach(b => b.onclick = e => { e.stopPropagation(); st.slide = Number(b.dataset.slide); st.reply = null; st.expand = null; draw(); });
+    host.querySelectorAll('[data-expand]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.expand = Number(a.dataset.expand); clearTimeout(st.slideTimer); draw(); });
     clearTimeout(st.slideTimer);
-    if (st.bubbles.length > 1 && st.reply == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
+    if (st.bubbles.length > 1 && st.reply == null && st.expand == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
     host.querySelectorAll('[data-hit]').forEach(h => h.onclick = () => openCard(Number(h.dataset.hit), h.dataset.name, h.dataset.area, h.dataset.recon === '1'));
     host.querySelectorAll('[data-open]').forEach(el => el.onclick = e => { if (e.target.closest('button,input,a[data-open]') && !e.target.closest('a[data-open]')) return; e.preventDefault(); openAgents(st.bubbles.find(b => String(b.id) === el.dataset.open)); });
     host.querySelectorAll('[data-tap]').forEach(b => b.onclick = e => { e.stopPropagation(); tap(st.bubbles.find(x => String(x.id) === b.dataset.id), b.dataset.tap, b); });
@@ -320,6 +346,14 @@
 .vh-empty{flex:1;display:flex;align-items:center;justify-content:center;color:#475569;font-size:15px;text-align:center;padding:20px}
 .vh-slide{flex:1;display:flex;flex-direction:column;gap:10px;cursor:pointer}
 .vh-who{font-size:13px;color:#5b21b6}.vh-who b{font-weight:800}
+.vh-stext.vh-rep{font-size:clamp(14px,1.15vw,16.5px);font-weight:500;line-height:1.5;color:#1e293b}
+.vh-more{color:#1B6BE0;font-weight:700;text-decoration:none;font-size:13px}
+.vh-chart{margin:4px 0 2px;padding:10px 12px;background:#f6f8fe;border-radius:14px}
+.vh-chart-t{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#64708c;margin-bottom:6px}
+.vh-bar{display:grid;grid-template-columns:minmax(90px,38%) 1fr 48px;gap:8px;align-items:center;font-size:12px;margin:3px 0}
+.vh-bar-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#334155;font-weight:600}
+.vh-bar-track{height:10px;background:#e3e8f4;border-radius:5px;overflow:hidden}.vh-bar-fill{display:block;height:100%;border-radius:5px}
+.vh-bar-v{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;color:#0b1a4f}
 .vh-stext{white-space:pre-wrap;word-break:break-word;font-size:clamp(17px,1.6vw,22px);font-weight:600;line-height:1.4;color:#0b1a4f;flex:1}
 .vh-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .vh-btn{border:1px solid #c9d4ea;border-radius:999px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;background:#fff;color:#0b1a4f}
