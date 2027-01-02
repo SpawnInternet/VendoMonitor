@@ -24,6 +24,7 @@
   // The hub shows only the HARVEST agents Wendell described (plan docs/plans/2026-12-30-vendos-hub-agents.md, "More agents"):
   // placer, overdue, newly installed, name matcher, the two harvest auditors, reconciliation, pull-out, end-of-day harvest,
   // income checker, and the two still to build (collector performance, box tracker). GCash, SMS, jobs, pollers stay in Employees.
+  const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
                 bypass: false, slide: 0, slideTimer: null, expand: null };
@@ -69,7 +70,7 @@
     st.busy = true;
     const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
     try {
-      const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh] = await Promise.all([
+      const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh, od] = await Promise.all([
         get('v_hq_chat_v2?role=eq.agent&kind=in.(report,question)&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,employee,at,day,kind,text,options,status,topic&order=at.desc&limit=30').catch(() => []),
         get('v_hq_agent_cards_v1?employee_id=in.(' + HARVEST.join(',') + ')&select=msg_id&limit=300').catch(() => null),
         count('vendos?status=eq.active'),
@@ -77,8 +78,10 @@
         count('harvest_groups?status=eq.active'),
         count('v_spawnfi_sites_v2?vendo_id=not.is.null'),
         count('v_spawnfi_sites_v2?vendo_id=is.null'),
-        count('vendos?status=eq.active&created_at=gte.' + encodeURIComponent(since7))
+        count('vendos?status=eq.active&created_at=gte.' + encodeURIComponent(since7)),
+        get('v_hq_chat_v2?employee_id=eq.overdue&kind=eq.report&select=text,at&order=at.desc&limit=1').catch(() => [])
       ]);
+      st.overdue = (od && od[0]) || null;
       const today = todayPH();
       const live = (chat || []).filter(b => b.kind === 'question' ? b.status === 'open' : String(b.day) === today);
       st.bubbles = live.slice(0, 8); st.more = Math.max(0, live.length - st.bubbles.length);
@@ -185,7 +188,7 @@
     return '<div class="vh-slide" data-open="' + b.id + '">'
       + '<div class="vh-who">' + icon(b.employee_id) + ' <b>' + esc(b.employee || b.employee_id) + '</b><span class="vh-mu"> · ' + (b.kind === 'report' ? 'report · ' : 'question · ') + esc(ago(b.at)) + ' ago</span></div>'
       + (function () { const t = nophone(b.text), long = t.length > 380 && st.expand !== b.id, shown = long ? t.slice(0, 380).replace(/\s+\S*$/, '') + '…' : t;
-          return '<div class="vh-stext' + (b.kind === 'report' ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : ''); })()
+          return '<div class="vh-stext' + (b.kind === 'report' || t.length > 140 ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : ''); })()
       + '<div class="vh-row">' + opts.map(o => '<button class="vh-btn vh-pri" data-tap="' + esc(o.v) + '" data-id="' + b.id + '">' + esc(o.label || o.v) + '</button>').join('')
       + '<button class="vh-btn" data-reply="' + b.id + '">💬 Reply</button><a href="#" class="vh-link" data-open="' + b.id + '">Open in Agents ›</a></div>'
       + (replying ? '<div class="vh-row"><input class="vh-in" data-rtext="' + b.id + '" placeholder="Your reply…"><button class="vh-btn vh-pri" data-send="' + b.id + '">Send</button><button class="vh-btn" data-rcancel="1">Cancel</button></div>' : '')
@@ -202,6 +205,18 @@
       + '<div class="vh-show-f"><button class="vh-arr" data-slide="' + ((i - 1 + n0) % n0) + '" aria-label="previous">‹</button><div class="vh-dots">' + dots + '</div><button class="vh-arr" data-slide="' + ((i + 1) % n0) + '" aria-label="next">›</button></div></div>';
   }
   function strip() { return show(); }
+  // the pages the hidden pills strip used to reach — small chips, same showP as before
+  function more() {
+    const M = [['vmap-top', '📍 Map'], ['spawncloud', '☁ Cloud'], ['suspicious', '⚠️ Suspicious'], ['notsus', '✅ Not Sus'], ['skipped', '⏭ Skipped']];
+    return '<div class="vh-more-row"><span class="vh-mu">More</span>' + M.map(m => '<button class="vh-chip" data-go="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>';
+  }
+  // Overdue by area — the Overdue agent's own figures ("By area: DIPOLOG 34, …"); a tap opens Harvest › Overdue (the page that owns it)
+  function overdueBlock() {
+    const o = st.overdue; if (!o) return '';
+    const m = String(o.text || '').match(/(\d[\d,]*)\s+overdue/i), total = m ? m[1] : '';
+    const c = chartOf(o.text); if (!c || !/area/i.test(c.title)) return '';
+    return '<button class="vh-od" data-go="overdue"><div class="vh-od-h"><span>⏳ <b>Overdue by area</b>' + (total ? ' · ' + esc(total) : '') + '</span><span class="vh-mu">' + esc(ago(o.at)) + ' ago · open ›</span></div>' + chartHtml({ title: '', items: c.items.slice(0, 6) }) + '</button>';
+  }
 
   // ── app tiles, Finance-home style ───────────────────────────────────────────────
   function tile(go, ic, title, big, sub, tone, grad) {
@@ -240,7 +255,7 @@
     return '<div class="vh-wrap">' + hero()
       + '<div class="vh-cols"><div class="vh-col-l">' + show() + '</div>'
       + '<div class="vh-col-r"><div class="vh-search"><span class="vh-sico">🔎</span><input id="vh-q" class="vh-q" placeholder="Search any vendo — sheet name, Telegram name, owner, SpawnFi lane, VLAN" value="' + esc(st.q) + '" autocomplete="off"></div>'
-      + results() + tiles() + '</div></div>'
+      + results() + overdueBlock() + tiles() + more() + '</div></div>'
       + '<div class="vh-foot">' + (st.err ? '<span class="vh-amb">' + esc(st.err) + '</span> · ' : '') + (st.at ? 'refreshed ' + esc(st.at) : '') + '</div></div>';
   }
   function draw() {
@@ -268,6 +283,11 @@
   }
   function go(pid) {
     // All vendo records → the Dec 28 "Vendos by harvest group" page (dash.27); Telegram vendos → its Telegram list
+    if (pid === 'overdue') {   // Harvest › Overdue owns the detail; the hub only links
+      if (typeof window.showP === 'function') window.showP('harvest', null);
+      Promise.resolve(typeof window.ensureHarvest === 'function' ? window.ensureHarvest() : null).catch(() => {}).then(() => setTimeout(() => { const b = document.getElementById('hbtn-overdue'); if (b) b.click(); }, 150));
+      return;
+    }
     if (pid === 'groups' || pid === 'vendos') {
       st.bypass = true; try { window.showP('vendos', null); } finally { st.bypass = false; }
       if (typeof window.vgShowList === 'function') window.vgShowList(pid === 'vendos');
@@ -298,18 +318,28 @@
     const wrapped = function (id, btn) {
       if (st.on && id === 'vendos' && !st.bypass) { id = 'vhub'; btn = null; }
       const r = orig.call(this, id, btn);
+      setTimeout(placeBack, 30);
       if (id === 'vhub') { const hb = document.querySelector('.nav-bar button[data-hub="vendos"]'); if (hb) hb.classList.add('active'); }
       return r;
     };
     wrapped.__vhub = true; window.showP = wrapped; return true;
+  }
+  // after every panel change: ‹ Hub visible on the Vendos pages (not on the hub itself), the pills strip hidden on the Vendos side
+  function placeBack() {
+    const fab = document.getElementById('vh-fabback'); if (!fab) return;
+    const act = Array.from(document.querySelectorAll('.panel.active')).map(p => p.id.replace(/^panel-/, ''));
+    const onVendos = act.some(id => VPANELS.includes(id)), onHub = act.includes('vhub');
+    fab.style.display = st.on && onVendos && !onHub ? 'inline-flex' : 'none';
+    const bar = document.getElementById('subnav'); if (bar && st.on && (onVendos || onHub)) bar.style.display = 'none';
   }
   function install() {
     if (st.installed) return;
     const panel = document.getElementById('panel-vhub');
     if (!panel || !hookShowP()) return;
     st.installed = true; css(); document.body.classList.add('vh-on');
-    const pvx = document.getElementById('panel-vendos');
-    if (pvx) { addBack(); new MutationObserver(() => addBack()).observe(pvx, { childList: true, subtree: true }); }
+    const fab = document.createElement('button'); fab.id = 'vh-fabback'; fab.className = 'vh-fabback'; fab.innerHTML = '‹ Hub'; fab.title = 'Back to the Vendos hub';
+    fab.onclick = () => { if (typeof window.showP === 'function') window.showP('vhub', null); }; document.body.appendChild(fab); placeBack();
+    const bar = document.getElementById('subnav'); if (bar) new MutationObserver(() => placeBack()).observe(bar, { childList: true });
     new MutationObserver(() => { if (panel.classList.contains('active')) { refresh(); if (!st.timer) st.timer = setInterval(refresh, EVERY); } else if (st.timer) { clearInterval(st.timer); st.timer = null; } })
       .observe(panel, { attributes: true, attributeFilter: ['class'] });
     if (panel.classList.contains('active')) { refresh(); st.timer = setInterval(refresh, EVERY); }
@@ -370,6 +400,8 @@
 .vh-res.vh-mu,.vh-res.vh-amb{padding:12px 16px}
 .vh-hit{display:grid;grid-template-columns:1.2fr 1.6fr .8fr;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;cursor:pointer}
 .vh-hit:hover{background:#f3f6fd}.vh-hit.vh-free{cursor:default}.vh-hname{font-weight:700}
+.vh-more-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;font-size:12px}
+.vh-chip{border:none;background:#fff;color:#0b1a4f;border-radius:999px;padding:6px 12px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(11,26,79,.08)}.vh-chip:hover{background:#eaf0ff}
 .vh-apps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .vh-app{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;background:#fff;border:none;border-radius:20px;padding:18px 10px 16px;cursor:pointer;font-family:inherit;color:#0b1a4f;box-shadow:0 10px 26px rgba(11,26,79,.10);overflow:hidden;transition:transform .12s,box-shadow .12s}
 .vh-app:after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(90deg,#f5c400,#22c55e,#14b8a6,#1B6BE0,#a0197a)}
@@ -380,6 +412,11 @@
 .vh-app-s{font-size:11px;color:#64708c;text-align:center;min-height:1.2em}
 .vh-app-s.vh-amb{color:#b45309;font-weight:600}.vh-app-s.vh-ok{color:#0E8A5F}.vh-app-s.vh-acc{color:#5b21b6;font-weight:700}
 .vh-foot{margin-top:10px;font-size:11.5px;color:#9aa3b8;text-align:right}
+.vh-fabback{position:fixed;left:18px;bottom:18px;z-index:60;display:none;align-items:center;gap:4px;height:44px;padding:0 18px 0 14px;border:none;border-radius:999px;background:#0b1a4f;color:#fff;font-family:inherit;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 10px 26px rgba(11,26,79,.35)}
+.vh-fabback:hover{background:#1c4fd8}
+.vh-od{display:block;width:100%;text-align:left;background:#fff;border:none;border-radius:18px;padding:12px 14px 8px;margin-bottom:12px;cursor:pointer;font-family:inherit;color:#0b1a4f;box-shadow:0 10px 26px rgba(11,26,79,.10)}
+.vh-od .vh-chart{background:transparent;padding:4px 0 0;margin:0}
+.vh-od-h{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;gap:8px}
 .vh-back{white-space:nowrap}.vh-backbar{display:flex;align-items:center;gap:10px;padding:6px 0 10px}
 body.vh-on .vg-head{align-items:center;gap:12px}body.vh-on .vg-head>div:first-child{display:flex;align-items:center;gap:8px}
 body.vh-on .vg-grid{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:1fr;gap:12px}

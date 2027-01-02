@@ -52,7 +52,7 @@
     st.busy = true;
     try {
       const [cards, progress, comments] = await Promise.all([
-        get('v_hq_agent_cards_v1?select=*&order=at.desc&limit=200'),
+        get('v_hq_agent_cards_v1?employee_id=in.(' + ['vendo_placer','overdue','newly_installed','name_matcher','audit_harvest','harvest_auditor','reconciliation','pullout','eod_harvest','income_checker','collector_performance','box_tracker'].join(',') + ')&select=*&order=at.desc&limit=200'),   // 2027-01-02 stage A: harvest agents only on the Vendos side
         get('v_hq_progress_v1?select=*&order=at.desc&limit=150'),
         get('v_hq_chat_v2?topic=eq.comment&select=id,employee_id,employee,at,text,reply_to,reply_to_text&order=at.desc&limit=60').catch(() => [])
       ]);
