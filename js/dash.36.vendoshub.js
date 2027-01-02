@@ -27,7 +27,7 @@
   const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null, expand: null };
+                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {} };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nophone = s => String(s == null ? '' : s).replace(/\+?\d[\d\s-]{8,}\d/g, m => m.replace(/\D/g, '').length >= 9 ? '' : m).replace(/\s+-\s+-/g, ' -').trim();
@@ -128,7 +128,7 @@
     if (typeof window.showP === 'function') window.showP(window.__hqAgentsOn ? 'vagents' : 'needsyou', null);
   }
   async function tap(b, ans, btn) {
-    btn.disabled = true; btn.textContent = 'Doing it…';
+    btn.dataset.label = btn.textContent; btn.disabled = true; btn.textContent = 'Doing it…';
     try {
       const card = await get('v_hq_agent_cards_v1?msg_id=eq.' + b.id + '&select=topic,vendo_id,vendo,options').then(r => r[0]).catch(() => null);
       let p = null;
@@ -137,8 +137,22 @@
         p = await pw('move ' + ((card.vendo || {}).sheet_name || ('#' + card.vendo_id)) + ' to ' + (o ? o.label : ans));
         if (!p) { btn.disabled = false; btn.textContent = ans; draw(); return; }
       }
-      const r = await rpc('spawn_hq_agent_decide_v1', { p_id: b.id, p_answer: ans, p_note: null, p_pw: p });
-      toast('✅ ' + ((r && r.text) || 'Done'));
+      let r;
+      if (b.topic === 'audit_money') {
+        // same as Employees: the label carries the amount the owner confirms; decide refuses if it moved since
+        const label = btn.dataset.label || btn.textContent, num = (String(label).match(/₱\s*([\d,]+(?:\.\d+)?)/) || [])[1];
+        if (ans === 'charge' && !await confirmBox('💳 Charge as utang', 'Charge ' + String(label).replace(/^\s*Charge\s*/i, '') + ' as utang? Undo: ✕ in the Recon tab.', 'Charge', true)) { btn.disabled = false; draw(); return; }
+        r = await rpc('hq_audit_decide', { p_msg: b.id, p_choice: ans, p_note: null, p_expect: ans === 'charge' && num ? Number(num.replace(/,/g, '')) : null });
+      } else if (b.topic === 'pullout') {
+        r = await rpc('hq_pullout_decide', { p_msg: b.id, p_choice: ans, p_note: null });
+      } else if (b.topic === 'newvendo') {
+        if (ans === 'create' && !await confirmBox('🆕 New vendo', 'Create a new vendo from this post? It is added as active and joins the first harvest group of its area; move or retire it on the vendo card.', 'Create vendo')) { btn.disabled = false; draw(); return; }
+        r = await rpc('hq_newvendo_decide', { p_msg: b.id, p_choice: ans, p_note: null });
+      } else {
+        r = await rpc('spawn_hq_agent_decide_v1', { p_id: b.id, p_answer: ans, p_note: null, p_pw: p });
+      }
+      if (r && r.ok === false) throw new Error(r.error || 'refused');
+      toast('✅ ' + ((r && (r.ack || r.text)) || 'Done'));
       refresh();
     } catch (e) { toast('Not done: ' + e.message); draw(); }
   }
@@ -187,12 +201,110 @@
     const replying = st.reply === b.id;
     return '<div class="vh-slide" data-open="' + b.id + '">'
       + '<div class="vh-who">' + icon(b.employee_id) + ' <b>' + esc(b.employee || b.employee_id) + '</b><span class="vh-mu"> · ' + (b.kind === 'report' ? 'report · ' : 'question · ') + esc(ago(b.at)) + ' ago</span></div>'
-      + (function () { const t = nophone(b.text), long = t.length > 380 && st.expand !== b.id, shown = long ? t.slice(0, 380).replace(/\s+\S*$/, '') + '…' : t;
-          return '<div class="vh-stext' + (b.kind === 'report' || t.length > 140 ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : ''); })()
-      + '<div class="vh-row">' + opts.map(o => '<button class="vh-btn vh-pri" data-tap="' + esc(o.v) + '" data-id="' + b.id + '">' + esc(o.label || o.v) + '</button>').join('')
+      + body(b)
+      + '<div class="vh-row">' + actions(b, opts)
       + '<button class="vh-btn" data-reply="' + b.id + '">💬 Reply</button><a href="#" class="vh-link" data-open="' + b.id + '">Open in Agents ›</a></div>'
       + (replying ? '<div class="vh-row"><input class="vh-in" data-rtext="' + b.id + '" placeholder="Your reply…"><button class="vh-btn vh-pri" data-send="' + b.id + '">Send</button><button class="vh-btn" data-rcancel="1">Cancel</button></div>' : '')
+      + (st.pick === b.id ? pickBox(b) : '')
+      + (st.field === b.id ? '<div class="vh-row vh-noopen"><span class="vh-mu">🛠 Job order for the field:</span><input class="vh-in" data-ftext="' + b.id + '" placeholder="What should the lineman check? (optional)"><button class="vh-btn vh-pri" data-fsend="' + b.id + '">Send to field</button><button class="vh-btn" data-fcancel="1">Cancel</button></div>' : '')
       + '</div>';
+  }
+  // ── structured cards (stage B, owner 2027-01-02: "check the agents' work in place — link or edit right there") ──
+  // The text is the agent's; these only read it into boxes. Nothing is computed.
+  const RX_V = /#(\d+)\s+(.+?)\s+·\s+VLAN\s+(\S+)\s+·\s+([A-Z][A-Z ]*?)\s+·\s+card\s+"([^"]*)"(?:\s+·\s+TG\s+"([^"]*)")?/;
+  function parseLink(text) {
+    const L = String(text || '').split('\n'), out = { best: null, why: '', cands: [], router: '', vlan: '', panel: '' };
+    const lm = (L[0] || '').match(/^SpawnFi\s+(\S+)\s+·\s+VLAN\s+(\S+)\s+·\s+panel name\s+"([^"]*)"/); if (lm) { out.router = lm[1]; out.vlan = lm[2]; out.panel = lm[3]; }
+    L.forEach(ln => {
+      const t = ln.trim(), m = t.match(RX_V);
+      if (/^Best match:/.test(t) && m) out.best = { id: m[1], name: m[2], vlan: m[3], area: m[4], card: m[5], tg: m[6] || '' };
+      else if (/^\s+#\d+\s/.test(ln) && m) out.cands.push({ id: m[1], name: m[2], vlan: m[3], area: m[4], sim: (t.match(/\(sim ([\d.]+)/) || [])[1] || '' });
+      else if (!out.why && /VLAN|match|names/i.test(t) && !/^(Best match|SpawnFi|Other candidates|Is this)/.test(t)) out.why = t;
+    });
+    out.score = (out.why.match(/\(([\d.]+)\)/) || [])[1] || '';
+    return out;
+  }
+  function parsePost(text) {
+    const f = { lines: [] }; let after = false;
+    String(text || '').split('\n').forEach(ln => {
+      const m = ln.match(/^\s*(Name|Address|Server|vlan ID|Installer|Date Installed|Note|GPS|Read as)\s*:\s*(.*)$/i);
+      if (m) { f[m[1].toLowerCase().replace(/\s+/g, '_')] = m[2].trim(); if (/^read as/i.test(m[1])) after = true; }
+      else if (after && ln.trim() && !/^What should/i.test(ln.trim())) f.lines.push(ln.trim());
+    });
+    const p = String(text || '').match(/^SPAWN VENDO post by (.+?) \((.+?)\)/); if (p) { f.poster = p[1]; f.posted = p[2]; }
+    return f;
+  }
+  const short = s => String(s || '').replace(/\s*piso\s*wifi\s*$/i, '').trim() || s;
+  function plainText(b) {
+    const t = nophone(b.text), long = t.length > 380 && st.expand !== b.id, shown = long ? t.slice(0, 380).replace(/\s+\S*$/, '') + '…' : t;
+    return '<div class="vh-stext' + (b.kind === 'report' || t.length > 140 ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : '');
+  }
+  function body(b) {
+    if (b.kind === 'question' && b.topic === 'spawnfi_link') {
+      const p = parseLink(b.text); if (!p.best) return plainText(b);
+      return '<div class="vh-struct vh-noopen"><div class="vh-two">'
+        + '<div class="vh-box"><div class="vh-box-t">📶 Lane with no vendo</div><div class="vh-box-b">' + esc(laneName(p.panel) || p.panel) + '</div><div class="vh-mu">' + esc(String(p.router).replace(/^spawnfi-/i, '')) + ' · VLAN ' + esc(p.vlan) + '</div></div>'
+        + '<div class="vh-box"><div class="vh-box-t">Best match' + (p.score ? ' · score ' + esc(p.score) : '') + '</div><div class="vh-box-b">' + esc(p.best.name) + '</div><div class="vh-mu">#' + esc(p.best.id) + ' · ' + esc(p.best.area) + ' · VLAN ' + esc(p.best.vlan) + (p.best.tg ? ' · 📟 ' + esc(p.best.tg) : '') + '</div></div></div>'
+        + (p.why ? '<div class="vh-why">' + esc(p.why) + '</div>' : '')
+        + (p.cands.length ? '<details class="vh-cands"><summary>' + p.cands.length + ' more candidate' + (p.cands.length === 1 ? '' : 's') + ' — tap one to link it</summary>'
+            + p.cands.map(c => '<button class="vh-cand" data-pick="' + esc(c.id) + '" data-id="' + b.id + '" data-label="' + esc(c.name) + '">#' + esc(c.id) + ' ' + esc(c.name) + ' <span class="vh-mu">· ' + esc(c.area) + ' · VLAN ' + esc(c.vlan) + (c.sim ? ' · ' + esc(c.sim) : '') + '</span></button>').join('') + '</details>' : '')
+        + '</div>';
+    }
+    if (b.kind === 'question' && b.topic === 'newvendo') {
+      const p = parsePost(b.text); if (!p.name) return plainText(b);
+      const F = [['Address', p.address], ['Server · VLAN', [p.server, p.vlan_id ? 'VLAN ' + p.vlan_id : ''].filter(Boolean).join(' · ')], ['Installer', p.installer], ['Installed', p.date_installed], ['Note', p.note]].filter(x => x[1]);
+      return '<div class="vh-struct vh-noopen"><div class="vh-box-t">🆕 New vendo post' + (p.poster ? ' by ' + esc(nophone(p.poster)) : '') + (p.posted ? ' · ' + esc(p.posted) : '') + '</div>'
+        + '<div class="vh-post-name">' + esc(nophone(p.name)) + '</div>'
+        + '<div class="vh-fields">' + F.map(x => '<div class="vh-f"><span class="vh-f-k">' + esc(x[0]) + '</span><span class="vh-f-v">' + esc(nophone(x[1])) + '</span></div>').join('') + '</div>'
+        + (p.gps && /^https?:\/\//.test(p.gps) ? '<a class="vh-chip vh-gps" href="' + esc(p.gps) + '" target="_blank" rel="noopener">📍 Open GPS</a>' : '')
+        + (p.read_as ? '<div class="vh-why">Read as: ' + esc(nophone(p.read_as)) + (p.lines.length ? ' · ' + esc(p.lines.join(' ')) : '') + '</div>' : '')
+        + '</div>';
+    }
+    return plainText(b);
+  }
+  // buttons per kind; the decide function each one reaches is chosen in tap()
+  const LBL = { create: 'Create vendo', merge: 'Same vendo', ignore: 'Ignore', flag: 'Flag for pull-out', active: "It's still there", apply: 'Yes', no: 'No' };
+  function actions(b, opts) {
+    let h = '';
+    if (b.kind === 'question' && b.topic === 'spawnfi_link') {
+      const p = parseLink(b.text);
+      h += '<button class="vh-btn vh-pri" data-tap="apply" data-id="' + b.id + '">🔗 Link to ' + esc(short(p.best ? p.best.name : 'this vendo')) + '</button>'
+         + '<button class="vh-btn" data-tap="no" data-id="' + b.id + '">Not this one</button>'
+         + '<button class="vh-btn" data-pickopen="' + b.id + '">🔎 Pick another vendo…</button>';
+    } else {
+      h += opts.map(o => '<button class="vh-btn vh-pri" data-tap="' + esc(o.v) + '" data-id="' + b.id + '">' + esc(o.label || LBL[o.v] || o.v) + '</button>').join('');
+    }
+    if (b.kind === 'question' && st.sw.hq_send_to_field === 'on') h += '<button class="vh-btn" data-field="' + b.id + '">🛠 Send to field</button>';
+    return h;
+  }
+  function pickBox(b) {
+    const R = st.pickRes;
+    return '<div class="vh-pick vh-noopen"><div class="vh-row"><input class="vh-in" data-ptext="' + b.id + '" placeholder="Sheet name, Telegram name, owner or #id…" value="' + esc(st.pickQ) + '" autocomplete="off"><button class="vh-btn" data-pcancel="1">Cancel</button></div>'
+      + (st.pickQ.length < 2 ? '' : !R ? '<div class="vh-mu">Searching…</div>' : !R.length ? '<div class="vh-mu">Nothing called "' + esc(st.pickQ) + '".</div>'
+        : '<div class="vh-row">' + R.map(v => '<button class="vh-cand" data-pick="' + v.id + '" data-id="' + b.id + '" data-label="' + esc(v.sheet_name || v.tg_name || '') + '">#' + v.id + ' ' + esc(v.sheet_name || v.tg_name || '') + ' <span class="vh-mu">· ' + esc(v.area || '') + ' · VLAN ' + esc(v.vlan == null ? '—' : v.vlan) + '</span></button>').join('') + '</div>')
+      + '</div>';
+  }
+  async function pickSearch(q) {
+    st.pickQ = q = String(q || '').trim(); st.pickRes = null; draw();
+    if (q.length < 2) return;
+    try {
+      const qq = encodeURIComponent('*' + q.replace(/[%,()*]/g, ' ') + '*');
+      const or = /^#?\d+$/.test(q) ? 'or=(id.eq.' + q.replace('#', '') + ',vlan.eq.' + q.replace('#', '') + ')' : 'or=(sheet_name.ilike.' + qq + ',tg_name.ilike.' + qq + ',owner_name.ilike.' + qq + ')';
+      const rows = await get('vendos?select=id,sheet_name,tg_name,area,vlan&status=eq.active&' + or + '&order=sheet_name&limit=6');
+      if (st.pickQ === q) { st.pickRes = rows || []; draw(); }
+    } catch (e) { st.pickRes = []; toast('Search failed: ' + e.message); draw(); }
+  }
+  const confirmBox = async (title, text, ok, danger) => typeof window.askConfirm === 'function' ? window.askConfirm({ title, body: esc(text), ok, danger: !!danger }) : confirm(text);
+  async function pick(b, id, label, btn) {
+    if (!await confirmBox('🔗 Link this lane', 'Link the lane to #' + id + ' ' + label + '? Its SpawnFi sales then count for that vendo.', 'Link it')) return;
+    btn.disabled = true; btn.textContent = 'Linking…';
+    try { const r = await rpc('spawn_hq_agent_decide_v1', { p_id: b.id, p_answer: 'typed', p_note: '#' + id, p_pw: null }); toast('✅ ' + ((r && (r.ack || r.text)) || 'Done')); st.pick = null; refresh(); }
+    catch (e) { toast('Not done: ' + e.message); draw(); }
+  }
+  async function sendField(b, note, btn) {
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try { const r = await rpc('spawn_hq_send_to_field_v1', { p_msg: b.id, p_note: String(note || '').trim() || null }); toast('🛠 ' + ((r && r.ack) || 'Job order made')); st.field = null; refresh(); }
+    catch (e) { toast('Not sent: ' + e.message); draw(); }
   }
   function show() {
     if (!st.at) return '<div class="vh-show"><div class="vh-show-h">🤖 <b>Agents</b></div><div class="vh-empty">Loading…</div></div>';
@@ -269,16 +381,25 @@
       if (keep) { q.focus(); try { q.setSelectionRange(keep.s, keep.e); } catch (_) {} }
     }
     host.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
-    host.querySelectorAll('[data-slide]').forEach(b => b.onclick = e => { e.stopPropagation(); st.slide = Number(b.dataset.slide); st.reply = null; st.expand = null; draw(); });
+    host.querySelectorAll('[data-slide]').forEach(b => b.onclick = e => { e.stopPropagation(); st.slide = Number(b.dataset.slide); st.reply = null; st.expand = null; st.pick = null; st.field = null; draw(); });
     host.querySelectorAll('[data-expand]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.expand = Number(a.dataset.expand); clearTimeout(st.slideTimer); draw(); });
     clearTimeout(st.slideTimer);
-    if (st.bubbles.length > 1 && st.reply == null && st.expand == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
+    if (st.bubbles.length > 1 && st.reply == null && st.expand == null && st.pick == null && st.field == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
     host.querySelectorAll('[data-hit]').forEach(h => h.onclick = () => openCard(Number(h.dataset.hit), h.dataset.name, h.dataset.area, h.dataset.recon === '1'));
-    host.querySelectorAll('[data-open]').forEach(el => el.onclick = e => { if (e.target.closest('button,input,a[data-open]') && !e.target.closest('a[data-open]')) return; e.preventDefault(); openAgents(st.bubbles.find(b => String(b.id) === el.dataset.open)); });
+    host.querySelectorAll('[data-open]').forEach(el => el.onclick = e => { if (e.target.closest('.vh-noopen')) return; if (e.target.closest('button,input,a[data-open]') && !e.target.closest('a[data-open]')) return; e.preventDefault(); openAgents(st.bubbles.find(b => String(b.id) === el.dataset.open)); });
     host.querySelectorAll('[data-tap]').forEach(b => b.onclick = e => { e.stopPropagation(); tap(st.bubbles.find(x => String(x.id) === b.dataset.id), b.dataset.tap, b); });
     host.querySelectorAll('[data-reply]').forEach(b => b.onclick = e => { e.stopPropagation(); st.reply = Number(b.dataset.reply); draw(); const i = host.querySelector('[data-rtext]'); if (i) i.focus(); });
     host.querySelectorAll('[data-rcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.reply = null; draw(); });
     host.querySelectorAll('[data-send]').forEach(b => b.onclick = e => { e.stopPropagation(); const i = host.querySelector('[data-rtext="' + b.dataset.send + '"]'); reply(st.bubbles.find(x => String(x.id) === b.dataset.send), i ? i.value : '', b); });
+    host.querySelectorAll('[data-pickopen]').forEach(b => b.onclick = e => { e.stopPropagation(); st.pick = Number(b.dataset.pickopen); st.pickQ = ''; st.pickRes = null; st.reply = null; st.field = null; clearTimeout(st.slideTimer); draw(); const i = host.querySelector('[data-ptext]'); if (i) i.focus(); });
+    host.querySelectorAll('[data-pcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.pick = null; draw(); });
+    host.querySelectorAll('[data-ptext]').forEach(i => { let t = null; i.onclick = e => e.stopPropagation(); i.oninput = () => { clearTimeout(t); t = setTimeout(() => pickSearch(i.value), 250); }; });
+    host.querySelectorAll('[data-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); pick(st.bubbles.find(x => String(x.id) === b.dataset.id), b.dataset.pick, b.dataset.label || '', b); });
+    host.querySelectorAll('[data-field]').forEach(b => b.onclick = e => { e.stopPropagation(); st.field = Number(b.dataset.field); st.reply = null; st.pick = null; clearTimeout(st.slideTimer); draw(); const i = host.querySelector('[data-ftext]'); if (i) i.focus(); });
+    host.querySelectorAll('[data-fcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.field = null; draw(); });
+    host.querySelectorAll('[data-fsend]').forEach(b => b.onclick = e => { e.stopPropagation(); const i = host.querySelector('[data-ftext="' + b.dataset.fsend + '"]'); sendField(st.bubbles.find(x => String(x.id) === b.dataset.fsend), i ? i.value : '', b); });
+    host.querySelectorAll('[data-ftext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-fsend="' + i.dataset.ftext + '"]').click(); }; });
+    host.querySelectorAll('.vh-cands summary').forEach(sm => sm.onclick = e => { e.stopPropagation(); clearTimeout(st.slideTimer); });
     host.querySelectorAll('[data-rtext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-send="' + i.dataset.rtext + '"]').click(); }; });
   }
   function go(pid) {
@@ -348,7 +469,9 @@
   }
   async function readSwitch() {
     if (FORCED) return true;
-    try { const rows = await fetch(SB + '/rest/v1/v_hq_switches_v1?select=key,value&key=eq.hq_vendos_hub', { headers: H }).then(r => r.ok ? r.json() : []); return !!(rows[0] && String(rows[0].value).trim().toLowerCase() === 'on'); }
+    try { const rows = await fetch(SB + '/rest/v1/v_hq_switches_v1?select=key,value', { headers: H }).then(r => r.ok ? r.json() : []);
+          st.sw = {}; rows.forEach(r => { st.sw[r.key] = String(r.value == null ? '' : r.value).trim().toLowerCase(); });
+          return st.sw.hq_vendos_hub === 'on'; }
     catch (_) { return false; }
   }
   async function start() {
@@ -386,6 +509,20 @@
 .vh-bar-v{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;color:#0b1a4f}
 .vh-stext{white-space:pre-wrap;word-break:break-word;font-size:clamp(17px,1.6vw,22px);font-weight:600;line-height:1.4;color:#0b1a4f;flex:1}
 .vh-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.vh-struct{display:flex;flex-direction:column;gap:8px;margin:2px 0 4px}
+.vh-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}@media(max-width:700px){.vh-two{grid-template-columns:1fr}}
+.vh-box{background:#f6f8fe;border-radius:14px;padding:10px 12px;min-width:0}
+.vh-box-t{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#64708c;margin-bottom:3px}
+.vh-box-b{font-size:16px;font-weight:800;color:#0b1a4f;line-height:1.25;word-break:break-word}
+.vh-why{font-size:13.5px;color:#334155;background:#fff7e6;border-left:3px solid #f59e0b;border-radius:8px;padding:6px 10px}
+.vh-cands summary{cursor:pointer;font-size:12.5px;font-weight:700;color:#1B6BE0;list-style:none}.vh-cands summary::-webkit-details-marker{display:none}
+.vh-cands summary::before{content:'▸ ';}.vh-cands[open] summary::before{content:'▾ ';}
+.vh-cand{display:inline-flex;gap:4px;align-items:center;margin:6px 6px 0 0;border:1px solid #c9d4ea;background:#fff;border-radius:999px;padding:6px 12px;font-family:inherit;font-size:12.5px;font-weight:700;color:#0b1a4f;cursor:pointer;text-align:left}.vh-cand:hover{background:#eaf0ff}
+.vh-post-name{font-size:20px;font-weight:800;color:#0b1a4f;line-height:1.2}
+.vh-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}@media(max-width:700px){.vh-fields{grid-template-columns:1fr}}
+.vh-f{display:flex;flex-direction:column;min-width:0}.vh-f-k{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#64708c}.vh-f-v{font-size:13.5px;color:#1e293b;font-weight:600;word-break:break-word}
+.vh-gps{align-self:flex-start;text-decoration:none}
+.vh-pick{background:#f6f8fe;border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .vh-btn{border:1px solid #c9d4ea;border-radius:999px;padding:8px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;background:#fff;color:#0b1a4f}
 .vh-btn:disabled{opacity:.6;cursor:default}.vh-pri{background:#025AC6;color:#fff;border-color:#025AC6}
 .vh-link{margin-left:auto;font-size:12.5px;color:#1B6BE0;font-weight:700;text-decoration:none;white-space:nowrap}
@@ -429,6 +566,6 @@ body.vh-on .vg-card-row{border-top:1px dashed rgba(2,90,198,.15);padding-top:8px
     document.head.appendChild(c);
   }
 
-  window.__vendosHub = { st, refresh, draw, html, search };
+  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(start, 1200)); else setTimeout(start, 1200);
 })();
