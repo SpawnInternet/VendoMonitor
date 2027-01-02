@@ -27,7 +27,7 @@
   const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {}, keeper: null, lane: null, groups: null };
+                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {}, keeper: null, lane: null, groups: null, today: null, col: { open: false, win: 'month', data: {}, busy: false, err: null } };
   // The keeper inbox: an owner-only claude.ai page; its Send button wakes the Claude session that watches it (stage C, step 1).
   // The hash only carries "r-<last reply id>-<count>"; the keeper reads the replies themselves from the database.
   const INBOX_URL = 'https://claude.ai/artifact/52a5f9fGvrFBrzU3en73YF';
@@ -97,7 +97,92 @@
       st.at = hhmm(); st.err = null;
     } catch (e) { st.err = e.message; console.warn('[hub] read', e.message); }
     st.busy = false;
+    if (colOn()) { try { await loadToday(); if (st.col.open) await loadCollectors(); } catch (e) { console.warn('[hub] collectors', e.message); } }
     draw();
+  }
+
+  // ── collectors (switch hq_hub_collectors, 2027-01-02: "the collector harvests here also, the daily … add collector performance tab") ──
+  // Same rows as Harvest › Records / Performance (the harvests table, is_test excluded); the hub shows them, the Harvest tab owns them.
+  const colOn = () => FORCED ? true : ((st.sw || {}).hq_hub_collectors === 'on');
+  const php = v => '₱' + Math.round(Number(v) || 0).toLocaleString();
+  async function pageAll(path, max) {   // Supabase caps a read at 1,000 rows — page by offset
+    const out = []; for (let off = 0; off < (max || 5000); off += 1000) { const rows = await get(path + '&limit=1000&offset=' + off); out.push.apply(out, rows); if (rows.length < 1000) break; } return out;
+  }
+  async function loadToday() {
+    const d = todayPH();
+    const rows = await get('harvests?harvest_date=eq.' + d + '&is_test=not.is.true&select=collector,spawn_share,coins_total,created_at,harvested_at,harvest_lat,sheet_name,vendo_name&order=created_at.desc&limit=1000').catch(() => null);
+    if (!rows) return;
+    const by = {};
+    rows.forEach(r => { const c = r.collector || '—'; const b = by[c] || (by[c] = { name: c, n: 0, spawn: 0, coins: 0, gps: 0, last: null, lastV: '' });
+      b.n++; b.spawn += Number(r.spawn_share) || 0; b.coins += Number(r.coins_total) || 0; if (r.harvest_lat != null) b.gps++;
+      const t = r.harvested_at || r.created_at; if (!b.last || t > b.last) { b.last = t; b.lastV = r.sheet_name || r.vendo_name || ''; } });
+    st.today = { day: d, rows: Object.values(by).sort((a, b) => b.spawn - a.spawn), total: rows.length };
+  }
+  function winRange(w) {
+    const t = new Date(Date.now() + 8 * 3600000), y = t.getUTCFullYear(), m = t.getUTCMonth();
+    const iso = x => x.toISOString().slice(0, 10);
+    if (w === 'last') return { from: iso(new Date(Date.UTC(y, m - 1, 1))), to: iso(new Date(Date.UTC(y, m, 0))), label: new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-PH', { month: 'long', timeZone: 'UTC' }) };
+    if (w === '90') return { from: iso(new Date(t.getTime() - 90 * 86400000)), to: iso(t), label: 'last 90 days' };
+    return { from: iso(new Date(Date.UTC(y, m, 1))), to: iso(t), label: t.toLocaleString('en-PH', { month: 'long', timeZone: 'UTC' }) };
+  }
+  async function loadCollectors(force) {
+    const w = st.col.win, c = st.col.data[w];
+    if (!force && c && Date.now() - c.at < 5 * 60000) return;
+    st.col.busy = true; st.col.err = null; draw();
+    try {
+      const R = winRange(w), span = '&harvest_date=gte.' + R.from + '&harvest_date=lte.' + R.to;
+      const [hv, agr, eod] = await Promise.all([
+        pageAll('harvests?is_test=not.is.true' + span + '&select=collector,spawn_share,coins_total,harvest_date,harvest_lat,sheet_name,vendo_name&order=harvest_date.desc', 5000),
+        get('vendos?agreement_by=not.is.null&agreement_at=gte.' + R.from + '&agreement_at=lte.' + R.to + 'T23:59:59&select=agreement_by&limit=1000').catch(() => []),
+        get('v_hq_chat_v2?employee_id=eq.eod_harvest&role=eq.agent&kind=eq.report&day=gte.' + R.from + '&day=lte.' + R.to + '&select=day,text&order=id.desc&limit=300').catch(() => [])
+      ]);
+      const by = {};
+      const B = name => by[name] || (by[name] = { name, n: 0, spawn: 0, coins: 0, gps: 0, days: new Set(), big: null, agree: 0, absent: new Set() });
+      hv.forEach(r => { const b = B(r.collector || '—'); b.n++; b.spawn += Number(r.spawn_share) || 0; b.coins += Number(r.coins_total) || 0; if (r.harvest_lat != null) b.gps++; b.days.add(r.harvest_date);
+        const ct = Number(r.coins_total) || 0; if (!b.big || ct > b.big.coins) b.big = { coins: ct, vendo: r.sheet_name || r.vendo_name || '', date: r.harvest_date }; });
+      agr.forEach(a => { B(a.agreement_by).agree++; });
+      // absent = a weekday the End-of-day agent said "<Name> saved nothing today" (its own rule: usually works this weekday), one per day
+      eod.forEach(m => { const re = /([A-Z][\w.\-']+) saved nothing today/g; let k; while ((k = re.exec(String(m.text || '')))) B(k[1]).absent.add(String(m.day)); });
+      const rows = Object.values(by).map(b => ({ name: b.name, n: b.n, spawn: b.spawn, coins: b.coins, gps: b.n ? Math.round(100 * b.gps / b.n) : null, days: b.days.size, big: b.big, agree: b.agree, absent: [...b.absent].filter(d => !b.days.has(d)).length }))
+        .filter(b => b.n || b.agree || b.absent).sort((a, b) => b.spawn - a.spawn);
+      st.col.data[w] = { at: Date.now(), rows, range: R, total: hv.length };
+    } catch (e) { st.col.err = e.message; }
+    st.col.busy = false; draw();
+  }
+  function todayBlock() {
+    if (!colOn()) return '';
+    const t = st.today; if (!t) return '';
+    const head = '<div class="vh-td-h"><span>🧺 <b>Harvests today</b><span class="vh-mu"> · ' + (t.total ? t.total + ' saved' : 'none yet') + '</span></span><span class="vh-mu">Records ›</span></div>';
+    if (!t.rows.length) return '<button class="vh-td" data-go="records">' + head + '<div class="vh-td-empty">Nobody has saved a harvest yet today.</div></button>';
+    return '<button class="vh-td" data-go="records">' + head + t.rows.map(r => '<div class="vh-td-r"><span class="vh-td-n">' + esc(r.name) + '</span><span class="vh-td-c">' + r.n + ' harvest' + (r.n === 1 ? '' : 's') + '</span><span class="vh-td-p">' + php(r.spawn) + '</span>'
+      + '<span class="vh-td-s">' + (r.gps ? '📍 ' + r.gps + '/' + r.n : '<span class="vh-amb">📍 no GPS</span>') + ' · ' + (ago(r.last) === 'now' ? 'just now' : 'last ' + esc(ago(r.last)) + ' ago') + (r.lastV ? ' · ' + esc(nophone(r.lastV)) : '') + '</span></div>').join('') + '</button>';
+  }
+  function collectorsPanel() {
+    if (!colOn() || !st.col.open) return '';
+    const W = [['month', 'This month'], ['last', 'Last month'], ['90', '90 days']];
+    const c = st.col.data[st.col.win];
+    let body;
+    if (st.col.err) body = '<div class="vh-td-empty vh-amb">Could not read: ' + esc(st.col.err) + '</div>';
+    else if (!c) body = '<div class="vh-td-empty">Loading…</div>';
+    else if (!c.rows.length) body = '<div class="vh-td-empty">No harvests in ' + esc(c.range.label) + '.</div>';
+    else {
+      const med = ['🥇', '🥈', '🥉'], top = c.rows[0].spawn || 1;
+      body = '<div class="vh-cl-grid">' + c.rows.map((r, i) => '<div class="vh-cl">'
+        + '<div class="vh-cl-h"><span class="vh-cl-med">' + (med[i] || '🏅') + '</span><div><div class="vh-cl-n">' + esc(r.name) + '</div><div class="vh-mu">' + r.n + ' harvests · ' + r.days + ' day' + (r.days === 1 ? '' : 's') + ' worked</div></div><div class="vh-cl-p">' + php(r.spawn) + '<small>Spawn share</small></div></div>'
+        + '<div class="vh-cl-bar"><i style="width:' + Math.max(3, Math.round(100 * r.spawn / top)) + '%"></i></div>'
+        + '<div class="vh-cl-stats">'
+        + '<div><b>' + (r.big ? php(r.big.coins) : '—') + '</b><span>biggest box' + (r.big ? ' · ' + esc(nophone(r.big.vendo)) + ' · ' + esc(r.big.date) : '') + '</span></div>'
+        + '<div class="' + (r.gps == null ? '' : r.gps >= 50 ? 'vh-g-ok' : 'vh-g-amb') + '"><b>' + (r.gps == null ? '—' : r.gps + '%') + '</b><span>harvests with GPS</span></div>'
+        + '<div class="' + (r.agree ? 'vh-g-ok' : '') + '"><b>' + r.agree + '</b><span>agreements signed</span></div>'
+        + '<div class="' + (r.absent ? 'vh-g-amb' : 'vh-g-ok') + '"><b>' + r.days + ' / ' + r.absent + '</b><span>days present / absent</span></div>'
+        + '</div></div>').join('') + '</div>';
+    }
+    return '<div class="vh-clp" id="vh-clp"><div class="vh-clp-h"><span>👷 <b>Collectors</b>' + (c ? '<span class="vh-mu"> · ' + esc(c.range.label) + ' · ' + c.total + ' harvests</span>' : '') + '</span>'
+      + '<span class="vh-clp-w">' + W.map(w => '<button class="vh-chip' + (w[0] === st.col.win ? ' vh-chip-on' : '') + '" data-cw="' + w[0] + '">' + w[1] + '</button>').join('') + '</span>'
+      + '<a href="#" class="vh-link" data-go="perf">Performance tab ›</a><button class="vh-x" data-cclose aria-label="close">✕</button></div>'
+      + (st.col.busy ? '<div class="vh-mu" style="font-size:12px;padding:0 4px 6px">reading…</div>' : '')
+      + body
+      + '<div class="vh-mu vh-clp-f">Absent = a weekday the End-of-day agent said the collector usually works but saved nothing (its own rule). Agreements = signed in this window. Same rows as Harvest › Records and Performance.</div></div>';
   }
 
   // A reply is "waiting" until a Claude line (meta.claude = true) answers it (reply_to = the reply) or comes later on the same agent.
@@ -427,6 +512,7 @@
       + tile('newvendos', '🆕', 'New installs', c.fresh, 'last 7 days', '', 'linear-gradient(135deg,#16a34a,#0ea5e9)')
       + tile('vagents', '🤖', 'Agents', c.agents, c.agents == null ? '' : c.agents ? 'to decide' : 'nothing waiting', c.agents ? 'acc' : 'ok', 'linear-gradient(135deg,#f59e0b,#db2777)')
       + overdueTile()
+      + (colOn() ? tile('collectors', '👷', 'Collectors', st.today ? st.today.rows.length : null, st.today ? (st.today.total ? st.today.total + ' harvests today' : 'nobody yet today') : '', '', 'linear-gradient(135deg,#0d9488,#1B6BE0)') : '')
       + '</div>';
   }
 
@@ -543,9 +629,9 @@
   }
   function html() {
     return '<div class="vh-wrap">' + hero()
-      + '<div class="vh-cols"><div class="vh-col-l">' + show() + keeperBar() + '</div>'
+      + '<div class="vh-cols"><div class="vh-col-l">' + show() + keeperBar() + todayBlock() + '</div>'
       + '<div class="vh-col-r"><div class="vh-search"><span class="vh-sico">🔎</span><input id="vh-q" class="vh-q" placeholder="Search any vendo — sheet name, Telegram name, owner, SpawnFi lane, VLAN" value="' + esc(st.q) + '" autocomplete="off"></div>'
-      + results() + overdueBlock() + tiles() + more() + '</div></div>'
+      + results() + overdueBlock() + tiles() + more() + '</div></div>' + collectorsPanel()
       + '<div class="vh-foot">' + (st.err ? '<span class="vh-amb">' + esc(st.err) + '</span> · ' : '') + (st.at ? 'refreshed ' + esc(st.at) : '') + '</div></div>';
   }
   function draw() {
@@ -586,12 +672,20 @@
     host.querySelectorAll('[data-lf]').forEach(i => { i.onclick = e => e.stopPropagation(); i.oninput = i.onchange = () => { if (!st.lane) return; st.lane.form[i.dataset.lf] = i.value; if (st.lane.err) { st.lane.err = ''; const e = i.closest('.vh-lane').querySelector('.vh-row .vh-amb'); if (e) e.remove(); } if (i.dataset.lf === 'area') { st.lane.form.group = ''; draw(); } }; });
     host.querySelectorAll('[data-lsave]').forEach(b => b.onclick = e => { e.stopPropagation(); laneCreate(); });
     host.querySelectorAll('[data-find]').forEach(b => b.onclick = e => { e.stopPropagation(); findVendo(b.dataset.find, b.dataset.recon === '1', b); });
+    host.querySelectorAll('[data-cw]').forEach(b => b.onclick = e => { e.stopPropagation(); st.col.win = b.dataset.cw; loadCollectors(); });
+    host.querySelectorAll('[data-cclose]').forEach(b => b.onclick = e => { e.stopPropagation(); st.col.open = false; draw(); });
     host.querySelectorAll('[data-sec]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.secOpen[a.dataset.sec] = !st.secOpen[a.dataset.sec]; clearTimeout(st.slideTimer); draw(); });
     host.querySelectorAll('.vh-cands summary').forEach(sm => sm.onclick = e => { e.stopPropagation(); clearTimeout(st.slideTimer); });
     host.querySelectorAll('[data-rtext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-send="' + i.dataset.rtext + '"]').click(); }; });
   }
   function go(pid) {
     // All vendo records → the Dec 28 "Vendos by harvest group" page (dash.27); Telegram vendos → its Telegram list
+    if (pid === 'collectors') { st.col.open = true; draw(); loadCollectors(); setTimeout(() => { const p = document.getElementById('vh-clp'); if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); return; }
+    if (pid === 'records' || pid === 'perf') {   // Harvest › Records / Performance own the rows; the hub only links
+      if (typeof window.showP === 'function') window.showP('harvest', null);
+      Promise.resolve(typeof window.ensureHarvest === 'function' ? window.ensureHarvest() : null).catch(() => {}).then(() => setTimeout(() => { const b = document.getElementById(pid === 'perf' ? 'hbtn-perf' : 'hbtn-livefeed'); if (b) b.click(); }, 150));
+      return;
+    }
     if (pid === 'overdue') {   // Harvest › Overdue owns the detail; the hub only links
       if (typeof window.showP === 'function') window.showP('harvest', null);
       Promise.resolve(typeof window.ensureHarvest === 'function' ? window.ensureHarvest() : null).catch(() => {}).then(() => setTimeout(() => { const b = document.getElementById('hbtn-overdue'); if (b) b.click(); }, 150));
@@ -688,6 +782,24 @@
 .vh-kb-last{font-size:12px;color:#334155;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vh-kb-last b{color:#0b1a4f}
 .vh-kb-btn{flex:none;text-decoration:none;font-weight:900;font-size:13px;color:#fff;background:linear-gradient(135deg,#1e3cb8,#025AC6);border-radius:999px;padding:9px 16px;box-shadow:0 5px 14px rgba(2,90,198,.3)}
 .vh-kb-quiet{background:#fff;color:#1B6BE0;border:1px solid #c9d4ea;box-shadow:none}
+.vh-td{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;margin-top:12px;background:#fff;border:1px solid #e3e8f4;border-radius:18px;padding:12px 14px;box-shadow:0 4px 14px rgba(11,26,79,.06)}
+.vh-td:hover{border-color:#bcd0f5}.vh-td-h{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px}.vh-td-h .vh-mu{font-size:12px}
+.vh-td-empty{font-size:13px;color:#475569;padding:6px 2px}
+.vh-td-r{display:grid;grid-template-columns:minmax(90px,auto) auto 1fr;grid-template-areas:"n c p" "s s s";align-items:center;column-gap:10px;padding:7px 2px;border-top:1px solid #f1f4fa;font-size:13px}
+.vh-td-n{grid-area:n;font-weight:800;color:#0b1a4f}.vh-td-c{grid-area:c;color:#334155}.vh-td-p{grid-area:p;text-align:right;font-weight:900;color:#047857}.vh-td-s{grid-area:s;font-size:11.5px;color:#64708c;margin-top:1px}
+.vh-clp{margin-top:16px;background:#fff;border-radius:20px;box-shadow:0 10px 30px rgba(11,26,79,.10);padding:16px 20px 12px}
+.vh-clp-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;margin-bottom:10px}.vh-clp-w{display:flex;gap:6px;margin-left:8px}.vh-clp-h .vh-link{margin-left:auto}
+.vh-chip-on{background:#0b1a4f;color:#fff;border-color:#0b1a4f}
+.vh-x{border:none;background:#eef2fb;color:#334155;border-radius:999px;width:28px;height:28px;cursor:pointer;font-size:13px}
+.vh-cl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.vh-cl{border:1px solid #e3e8f4;border-radius:16px;padding:12px 14px;background:linear-gradient(180deg,#fff,#f8faff)}
+.vh-cl-h{display:flex;align-items:center;gap:10px}.vh-cl-med{font-size:24px}.vh-cl-n{font-weight:900;font-size:15px;color:#0b1a4f}.vh-cl-h .vh-mu{font-size:11.5px}
+.vh-cl-p{margin-left:auto;text-align:right;font-weight:900;font-size:17px;color:#047857;display:flex;flex-direction:column}.vh-cl-p small{font-size:10px;color:#64708c;font-weight:600}
+.vh-cl-bar{height:6px;border-radius:999px;background:#eef2fb;margin:10px 0 8px;overflow:hidden}.vh-cl-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#1B6BE0,#14b8a6)}
+.vh-cl-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}.vh-cl-stats>div{background:#fff;border:1px solid #eef2fb;border-radius:10px;padding:6px 9px;display:flex;flex-direction:column;min-width:0}
+.vh-cl-stats b{font-size:13.5px;color:#0b1a4f}.vh-cl-stats span{font-size:10.5px;color:#64708c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vh-g-ok b{color:#047857}.vh-g-amb b{color:#b45309}
+.vh-clp-f{font-size:11px;margin-top:10px}
 .vh-cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
 .vh-show{position:relative;background:#fff;border-radius:20px;box-shadow:0 10px 30px rgba(11,26,79,.10);padding:18px 22px 14px;min-height:300px;display:flex;flex-direction:column;overflow:hidden}
 .vh-show:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#f5c400,#22c55e,#14b8a6,#1B6BE0,#a0197a)}
