@@ -292,8 +292,10 @@
     if (pid === 'groups') { openGroups(null); return; }
     if (pid === 'newvendos' && window.__installGapsOn !== true) pid = 'vendos';
     if (pid === 'vagents' && window.__hqAgentsOn !== true) pid = 'needsyou';
+    if (pid === 'vendos') { st.bypass = true; try { window.showP('vendos', null); } finally { st.bypass = false; } return; }
     if (typeof window.showP === 'function') window.showP(pid, null);
   }
+  window.__vendosHubOpenList = () => go('vendos');
 
   // ── where it lives ──────────────────────────────────────────────────────────────
   // the 📟 Vendos hub button calls showP('vendos', btn): while the switch is on, that click opens the hub panel instead.
@@ -301,7 +303,7 @@
     if (typeof window.showP !== 'function' || window.showP.__vhub) return false;
     const orig = window.showP;
     const wrapped = function (id, btn) {
-      if (st.on && id === 'vendos' && btn && btn.dataset && btn.dataset.hub === 'vendos') { id = 'vhub'; btn = null; }
+      if (st.on && id === 'vendos' && !st.bypass) { id = 'vhub'; btn = null; }
       const r = orig.call(this, id, btn);
       if (id === 'vhub') { const hb = document.querySelector('.nav-bar button[data-hub="vendos"]'); if (hb) hb.classList.add('active'); }
       return r;
@@ -316,6 +318,8 @@
     new MutationObserver(() => { if (panel.classList.contains('active')) { refresh(); if (!st.timer) st.timer = setInterval(refresh, EVERY); } else if (st.timer) { clearInterval(st.timer); st.timer = null; } })
       .observe(panel, { attributes: true, attributeFilter: ['class'] });
     if (panel.classList.contains('active')) { refresh(); st.timer = setInterval(refresh, EVERY); }
+    const pv = document.getElementById('panel-vendos');
+    if (pv && pv.classList.contains('active') && typeof window.showP === 'function') window.showP('vendos', null);
   }
   async function readSwitch() {
     if (FORCED) return true;
