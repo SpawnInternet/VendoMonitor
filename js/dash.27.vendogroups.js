@@ -248,7 +248,7 @@
     catch (e) { el.innerHTML = '<div class="vg-sub" style="padding:20px;color:#DF1A35">Could not load the groups: ' + esc(e.message) + '</div><button class="vg-btn" onclick="vgShow()">Try again</button>'; }
     st.loading = false;
   }
-  window.vgShow = shown;
+  window.vgShow = shown; window.vgShowList = showList;   // 2027-01-02: the Vendos hub's tiles use these
   function hook() {
     if (typeof window.showP !== 'function' || window.showP.__vg) return false;
     const orig = window.showP;
