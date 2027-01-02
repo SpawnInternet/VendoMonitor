@@ -5248,7 +5248,10 @@ async function kasBuildDoc(sigBlob, idBlob, meta){
   x.font='bold 11px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.no.toUpperCase(), nbX+14, 48);
   x.font='bold 22px sans-serif'; x.fillStyle=meta.is_test?'#b91c1c':'#0E47C4'; x.fillText(meta.is_test?'TEST':'— — —', nbX+14, 75);
   x.font='10.5px sans-serif'; x.fillStyle='#6b7280'; x.fillText(meta.is_test?'test signing — not a real agreement':L.noPending, nbX+14, 91);
-  if(meta.is_test){ x.save(); x.translate(W/2,H/2); x.rotate(-Math.PI/5); x.font='bold 240px sans-serif'; x.fillStyle='rgba(220,38,38,0.07)'; x.textAlign='center'; x.fillText('TEST',0,90); x.restore(); x.textAlign='left'; }
+  // watermark (Wendell 2027-01-02): SPAWN on every document; a test signing adds a red TEST SIGNING line under it
+  x.save(); x.translate(W/2,H/2); x.rotate(-Math.PI/5); x.textAlign='center'; x.font='bold 230px sans-serif'; x.fillStyle='rgba(14,71,196,0.07)'; x.fillText('SPAWN',0,80);
+  if(meta.is_test){ x.font='bold 90px sans-serif'; x.fillStyle='rgba(220,38,38,0.12)'; x.fillText('TEST SIGNING',0,190); }
+  x.restore(); x.textAlign='left';
   x.fillStyle='#0E47C4'; x.fillRect(0,H-8,W,8);
   let y=124+M-22;
   y=wrap(L.parties, M, y, W-2*M, 20, '14.5px sans-serif', '#111')+8;
