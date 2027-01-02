@@ -49,7 +49,8 @@
     if (prefer) { const cr = r.headers.get('content-range') || ''; const m = cr.match(/\/(\d+)$/); return m ? Number(m[1]) : (await r.json()).length; }
     return r.json();
   }
-  const count = path => get(path + (path.includes('?') ? '&' : '?') + 'select=id&limit=1', 'count=exact').catch(() => null);
+  // col = a column the table/view really has (v_spawnfi_sites_v2 has no id → the SpawnFi tile showed "—" live on 2027-01-02)
+  const count = (path, col) => get(path + (path.includes('?') ? '&' : '?') + 'select=' + (col || 'id') + '&limit=1', 'count=exact').catch(() => null);
   async function rpc(fn, body) {
     try { if (typeof window.ensureHarvest === 'function') await window.ensureHarvest(); } catch (_) {}
     if (typeof window.vpRpc === 'function') return window.vpRpc(fn, body);
@@ -79,8 +80,8 @@
         count('vendos?status=eq.active'),
         count('vendos?status=eq.active&tg_name=not.is.null'),
         count('harvest_groups?status=eq.active'),
-        count('v_spawnfi_sites_v2?vendo_id=not.is.null'),
-        count('v_spawnfi_sites_v2?vendo_id=is.null'),
+        count('v_spawnfi_sites_v2?vendo_id=not.is.null', 'vlan'),
+        count('v_spawnfi_sites_v2?vendo_id=is.null', 'vlan'),
         count('vendos?status=eq.active&created_at=gte.' + encodeURIComponent(since7)),
         get('v_hq_chat_v2?employee_id=eq.overdue&kind=eq.report&select=text,at&order=at.desc&limit=1').catch(() => []),
         get('v_hq_chat_v2?role=eq.owner&topic=eq.reply&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,employee,at,text,reply_to&order=id.desc&limit=40').catch(() => []),
@@ -410,6 +411,13 @@
     return '<button class="vh-app" data-go="' + go + '"><span class="vh-app-ic" style="background:' + grad + '">' + ic + '</span><span class="vh-app-t">' + title + '</span>'
       + '<span class="vh-app-n">' + (big == null ? '—' : n(big)) + '</span><span class="vh-app-s' + (tone ? ' vh-' + tone : '') + '">' + sub + '</span></button>';
   }
+  // Overdue vendos: the Overdue agent's own numbers ("N overdue against their own cycle", "still online (M)"); tap → Harvest › Overdue
+  function overdueTile() {
+    const o = st.overdue, t = String((o && o.text) || '');
+    const m = t.match(/(\d[\d,]*)\s+overdue/i), on = t.match(/still online\s*\((\d+)\)/i);
+    const big = m ? Number(m[1].replace(/,/g, '')) : null;
+    return tile('overdue', '⏳', 'Overdue vendos', big, big == null ? (o ? 'no count in the last report' : '') : on ? on[1] + ' online over 60 days' : 'against their own cycle', big ? 'amb' : 'ok', 'linear-gradient(135deg,#f97316,#dc2626)');
+  }
   function tiles() {
     const c = st.counts;
     return '<div class="vh-apps">'
@@ -418,6 +426,7 @@
       + tile('vendos', '📟', 'Telegram vendos', c.tg, c.vendos != null && c.tg != null ? (c.vendos - c.tg) + ' with no Telegram' : '', '', 'linear-gradient(135deg,#0ea5e9,#1B6BE0)')
       + tile('newvendos', '🆕', 'New installs', c.fresh, 'last 7 days', '', 'linear-gradient(135deg,#16a34a,#0ea5e9)')
       + tile('vagents', '🤖', 'Agents', c.agents, c.agents == null ? '' : c.agents ? 'to decide' : 'nothing waiting', c.agents ? 'acc' : 'ok', 'linear-gradient(135deg,#f59e0b,#db2777)')
+      + overdueTile()
       + '</div>';
   }
 
