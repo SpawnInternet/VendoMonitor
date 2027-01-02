@@ -37,6 +37,7 @@
                           in the background through the sync queue (the offline path, now used always) and the agreement number is
                           filled in on the card when it lands. Nothing waits on the network any more.
      v14.23 (2027-01-02): the saved card after signing is English with a "Bisaya" button that flips it (and back) — Wendell.
+     v14.24 (2027-01-02): English card says "Agreement saved", not "Kasabutan saved" (Wendell).
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1508,7 +1509,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.23';
+const APP_BUILD = 'v14.24';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -4985,8 +4986,8 @@ function _hvOnFor(key){
 // ── SAVED SHEET after a Kasabutan signing (v14.15) ──
 // Wendell (2027-01-02): "have a pop up that says it is saved, so the collector can confirm it is done — make sure it works offline too."
 const KAS_DONE_T={
-  en:{ sentT:'Kasabutan saved', sentS:'Signed and sent to the office. This vendo now has an agreement on file.', noL:'Agreement No.', noWait:'The agreement number follows from the office system.', gpsNo:'No GPS fix was captured — the office will see this.',
-       qT:'Saved on this phone', qS:'No signal right now. The signed Kasabutan is kept on this phone and uploads by itself when there is signal. Do not clear the app data.', ok:'OK, done',
+  en:{ sentT:'Agreement saved', sentS:'Signed and sent to the office. This vendo now has an agreement on file.', noL:'Agreement No.', noWait:'The agreement number follows from the office system.', gpsNo:'No GPS fix was captured — the office will see this.',
+       qT:'Saved on this phone', qS:'No signal right now. The signed agreement is kept on this phone and uploads by itself when there is signal. Do not clear the app data.', ok:'OK, done',
        sendingS:'Signed and kept on this phone. It is being sent to the office in the background — you can carry on.', sendingNo:'Sending… the agreement number appears here in a moment.' },
   ceb:{ sentT:'Na-save ang Kasabutan', sentS:'Gipirmahan ug gipadala na sa opisina. Naa nay kasabutan kini nga vendo.', noL:'Kasabutan No.', noWait:'Mosunod ang numero gikan sa sistema sa opisina.', gpsNo:'Walay GPS nga nakuha — makita kini sa opisina.',
        qT:'Na-save sa phone', qS:'Walay signal karon. Gitipigan sa phone ang pinirmahang Kasabutan ug mo-upload kini kung naa nay signal. Ayaw i-clear ang app data.', ok:'OK, human na',
