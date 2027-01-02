@@ -4,6 +4,7 @@
      v14.10 (2027-01-02): + Kasabutan signed on screen (switch harvest_agreement_esign, ?kas=1 on the test link).
      v14.11 (2027-01-02): agreement pill, slides, full-screen signature pad, collector instructions (Wendell's first test).
      v14.12 (2027-01-02): start date automatic from Spawn's records (ask only when none; "can't recall" allowed), landscape signature pad.
+     v14.13 (2027-01-02): English first, Bisaya second (Wendell).
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1092,8 +1093,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <button type="button" onclick="kasClose()" style="background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:8px;padding:6px 10px;font-weight:700;font-family:inherit">✕</button>
       <b style="font-size:15px">✍ Kasabutan <span id="kas-prog" style="font-weight:400;font-size:12px;opacity:.9"></span></b>
       <span id="kas-lang" style="display:inline-flex;border:1.5px solid rgba(255,255,255,.6);border-radius:999px;overflow:hidden">
-        <button type="button" onclick="kasLang('ceb')" data-l="ceb" style="border:0;padding:5px 10px;font-weight:700;font-size:12px;font-family:inherit">Bisaya</button>
         <button type="button" onclick="kasLang('en')" data-l="en" style="border:0;padding:5px 10px;font-weight:700;font-size:12px;font-family:inherit">English</button>
+        <button type="button" onclick="kasLang('ceb')" data-l="ceb" style="border:0;padding:5px 10px;font-weight:700;font-size:12px;font-family:inherit">Bisaya</button>
       </span>
     </div>
     <div id="kas-test-tag" style="display:none;background:#f59e0b;color:#111;text-align:center;font-weight:800;font-size:12px;padding:6px 10px">🧪 TEST MODE — this signing gets a TEST number</div>
@@ -1396,7 +1397,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.12';
+const APP_BUILD = 'v14.13';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2227,7 +2228,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.12';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.13';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4801,7 +4802,7 @@ const KAS_T = {
    '<b>PADAYON NGA EPEKTIBO.</b> Human sa unang 2 ka tuig, magpadayon nga epektibo kini nga kasabutan gawas kung adunay kausaban sa kasabutan nga aprobado sa SPAWN.',
    '<b>ELEKTRONIKONG PIRMA UG LITRATO.</b> Miuyon ang Gibilinan nga ang iyang pirma nga gihimo sa screen sa cellphone sa SPAWN, ug ang litrato niya o sa iyang ID nga gikuha karon, mao ang pirma ug pag-ila niya niini nga kasabutan, sama ra og gipirmahan sa papel (R.A. 8792). Ang litrato sa ID gitipigan sa SPAWN alang lamang sa pag-ila sa Gibilinan ug pamatuod niini nga kasabutan, dili ipakita sa uban, ug tangtangon kung wala na ang vendo (R.A. 10173). Makadawat ang Gibilinan og kopya niini nga kasabutan pinaagi sa text o Messenger sa numero sa ibabaw, ug mahimo niyang hangyoon ang opisina og kopya bisan kanus-a.'],
   na11:'Dili magamit — daan na ang vendo; tan-awa ang No. 2 ug 12.',
-  signH:'PAGPIRMA', signP:'Sa pagpirma, ang duha miuyon nga gibasa ug nasabtan kini sa Bisaya, ug tinuod ang impormasyon sa ibabaw.', date:'Petsa', place:'Lugar', forSpawn:'Para sa SPAWN INTERNET', rep:'Collector (awtorisadong representante)', host:'Gibilinan',
+  signH:'PAGPIRMA', signP:'Sa pagpirma, ang duha miuyon nga gibasa ug nasabtan kini sa Bisaya (English anaa sa mao ra nga screen), ug tinuod ang impormasyon sa ibabaw.', date:'Petsa', place:'Lugar', forSpawn:'Para sa SPAWN INTERNET', rep:'Collector (awtorisadong representante)', host:'Gibilinan',
   sigOpen:'✍ Pirmahan (tibuok screen)', sigAgain:'Usab ang pirma', sigNone:'Wala pay pirma — i-tap ang ✍ Pirmahan', sigHint:'Pirmahi sa kahon gamit ang tudlo. Pwede i-landscape ang phone para mas dako.', redo:'Usab', sigDone:'Sakto na ✓', sigDoodle:'Pirma palihog — dili tuldok o gamay nga kuris',
   back:'◀ Balik', next:'Sunod ▶', agree:'UYON KO ✓',
   tiny:'Paalala: pwede ka mangayo og kopya sa tibuok Terms and Agreement sa opisina sa SPAWN bisan kanus-a. · Kasabutan No.: ihatag human ma-save',
@@ -4831,7 +4832,7 @@ const KAS_T = {
    '<b>CONTINUING EFFECT.</b> After the first 2 years this agreement stays in effect unless a change approved by SPAWN is made.',
    '<b>ELECTRONIC SIGNATURE AND PHOTO.</b> The Host agrees that the signature drawn on the SPAWN phone screen, and the photo of the Host or the Host\u2019s ID taken now, are the Host\u2019s signature and identification for this agreement, with the same effect as a signature on paper (R.A. 8792). SPAWN keeps the ID photo only to identify the Host and to prove this agreement, does not show it to others, and deletes it once the vendo is gone (R.A. 10173). The Host will receive a copy of this agreement by text or Messenger at the number above and may ask the office for a copy at any time.'],
   na11:'Not applicable — vendo already in place; see Nos. 2 and 12.',
-  signH:'SIGNING', signP:'By signing, both agree that this was read and understood in Bisaya and that the information above is true.', date:'Date', place:'Place', forSpawn:'For SPAWN INTERNET', rep:'Collector (authorized representative)', host:'Host',
+  signH:'SIGNING', signP:'By signing, both agree that this was read and understood in English (Bisaya available on the same screen) and that the information above is true.', date:'Date', place:'Place', forSpawn:'For SPAWN INTERNET', rep:'Collector (authorized representative)', host:'Host',
   sigOpen:'✍ Sign (full screen)', sigAgain:'Sign again', sigNone:'No signature yet — tap ✍ Sign', sigHint:'Sign inside the box with a finger. Turn the phone sideways for more room.', redo:'Redo', sigDone:'Done ✓', sigDoodle:'Please sign — not a dot or a small scribble',
   back:'◀ Back', next:'Next ▶', agree:'I AGREE ✓',
   tiny:'You may ask the SPAWN office for a copy of the full Terms and Agreement at any time. · Agreement No.: given after save',
@@ -4882,7 +4883,7 @@ function kasEntryRefresh(){
   else { b.textContent='⚠️ NO AGREEMENT YET — Pirmahan sa screen'; b.style.background='linear-gradient(90deg,#b91c1c,#dc2626)'; b.style.color='#fff'; b.style.border='0'; }
 }
 function kasPaperToggle(){ _kasPaper=!_kasPaper; kasEntryRefresh(); }
-function kasT(){ return KAS_T[(_kas&&_kas.lang)||'ceb']; }
+function kasT(){ return KAS_T[(_kas&&_kas.lang)||'en']; }
 function kasEsc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function kasFmtMonth(ym){
   if(!ym) return '';
@@ -4896,7 +4897,7 @@ function kasOpen(){
   if(_agrInFlight.has(vid)){ toast('⏳ Still sending the last one — wait for the ✅',2500); return; }
   const di = currentItem.date_installed || null;
   const oldByRecord = !!(di && (Date.now()-new Date(di).getTime()) > 90*86400000);
-  _kas = { vid, lang:'ceb', mode: oldByRecord?'old':'new', startYM: di ? String(di).slice(0,7) : '', startSrc: di ? 'record' : null, hint: di ? {date:String(di).slice(0,10), src:'record'} : null, editStart:false, owner: currentItem.owner_name||'', phone: currentItem.contact_number||'',
+  _kas = { vid, lang:'en', mode: oldByRecord?'old':'new', startYM: di ? String(di).slice(0,7) : '', startSrc: di ? 'record' : null, hint: di ? {date:String(di).slice(0,10), src:'record'} : null, editStart:false, owner: currentItem.owner_name||'', phone: currentItem.contact_number||'',
            label: currentItem.sheet_name||currentItem.tg_name||'vendo', addr: [currentItem.address, currentItem.barangay].filter(Boolean).join(', '),
            slide:0, seen:[true,false,false,false,false], sigBlob:null, sigUrl:null, sigLen:0, sigStrokes:0, step:1, photoMode:null, photoBlob:null, collOpen:true };
   document.getElementById('kas-step1').style.display='flex';
