@@ -27,7 +27,10 @@
   const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {} };
+                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {}, keeper: null };
+  // The keeper inbox: an owner-only claude.ai page; its Send button wakes the Claude session that watches it (stage C, step 1).
+  // The hash only carries "r-<last reply id>-<count>"; the keeper reads the replies themselves from the database.
+  const INBOX_URL = 'https://claude.ai/artifact/52a5f9fGvrFBrzU3en73YF';
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nophone = s => String(s == null ? '' : s).replace(/\+?\d[\d\s-]{8,}\d/g, m => m.replace(/\D/g, '').length >= 9 ? '' : m).replace(/\s+-\s+-/g, ' -').trim();
@@ -70,7 +73,7 @@
     st.busy = true;
     const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
     try {
-      const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh, od] = await Promise.all([
+      const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh, od, ownerReplies, claudeRows] = await Promise.all([
         get('v_hq_chat_v2?role=eq.agent&kind=in.(report,question)&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,employee,at,day,kind,text,options,status,topic&order=at.desc&limit=30').catch(() => []),
         get('v_hq_agent_cards_v1?employee_id=in.(' + HARVEST.join(',') + ')&select=msg_id&limit=300').catch(() => null),
         count('vendos?status=eq.active'),
@@ -79,9 +82,12 @@
         count('v_spawnfi_sites_v2?vendo_id=not.is.null'),
         count('v_spawnfi_sites_v2?vendo_id=is.null'),
         count('vendos?status=eq.active&created_at=gte.' + encodeURIComponent(since7)),
-        get('v_hq_chat_v2?employee_id=eq.overdue&kind=eq.report&select=text,at&order=at.desc&limit=1').catch(() => [])
+        get('v_hq_chat_v2?employee_id=eq.overdue&kind=eq.report&select=text,at&order=at.desc&limit=1').catch(() => []),
+        get('v_hq_chat_v2?role=eq.owner&topic=eq.reply&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,employee,at,text,reply_to&order=id.desc&limit=40').catch(() => []),
+        get('v_hq_chat_v2?is_claude=eq.true&employee_id=in.(' + HARVEST.join(',') + ')&select=id,employee_id,at,text,reply_to&order=id.desc&limit=60').catch(() => [])
       ]);
       st.overdue = (od && od[0]) || null;
+      st.keeper = keeperState(null, ownerReplies, claudeRows);
       const today = todayPH();
       const live = (chat || []).filter(b => b.kind === 'question' ? b.status === 'open' : String(b.day) === today);
       st.bubbles = live.slice(0, 8); st.more = Math.max(0, live.length - st.bubbles.length);
@@ -93,6 +99,24 @@
     draw();
   }
 
+  // A reply is "waiting" until a Claude line (meta.claude = true) answers it (reply_to = the reply) or comes later on the same agent.
+  function keeperState(_, replies, claude) {
+    replies = replies || []; claude = claude || [];
+    const answered = new Set(claude.map(c => c.reply_to).filter(Boolean));
+    const lastByEmp = {}; claude.forEach(c => { if (!lastByEmp[c.employee_id] || c.id > lastByEmp[c.employee_id]) lastByEmp[c.employee_id] = c.id; });
+    const waiting = replies.filter(r => !answered.has(r.id) && !(lastByEmp[r.employee_id] > r.id));
+    const last = claude[0] || null;
+    return { waiting, lastId: waiting.length ? Math.max.apply(null, waiting.map(r => r.id)) : null, last };
+  }
+  function keeperBar() {
+    const k = st.keeper; if (!k) return '';
+    const n = k.waiting.length, href = INBOX_URL + (n ? '#r-' + k.lastId + '-' + n : '');
+    const trunc = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t, tm = iso => { try { return new Date(iso).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+    const lastLine = k.last ? '<div class="vh-kb-last"><b>Claude</b> ' + esc(trunc(nophone(k.last.text).replace(/\s+/g, ' '), 110)) + ' <span class="vh-mu">· ' + esc(tm(k.last.at)) + '</span></div>' : '';
+    return '<div class="vh-kb' + (n ? ' vh-kb-on' : '') + '"><div class="vh-kb-ico">🤖</div><div class="vh-kb-t"><b>Claude keeper</b><span>'
+      + (n ? n + (n === 1 ? ' reply' : ' replies') + ' waiting for Claude' : 'Nothing waiting for Claude') + '</span>' + lastLine + '</div>'
+      + '<a class="vh-kb-btn' + (n ? '' : ' vh-kb-quiet') + '" href="' + href + '" target="_blank" rel="noopener">' + (n ? 'Send to Claude ›' : 'Inbox ›') + '</a></div>';
+  }
   // ── search ──────────────────────────────────────────────────────────────────────
   async function search(q) {
     q = String(q || '').trim(); st.q = q;
@@ -416,7 +440,7 @@
 
   function html() {
     return '<div class="vh-wrap">' + hero()
-      + '<div class="vh-cols"><div class="vh-col-l">' + show() + '</div>'
+      + '<div class="vh-cols"><div class="vh-col-l">' + show() + keeperBar() + '</div>'
       + '<div class="vh-col-r"><div class="vh-search"><span class="vh-sico">🔎</span><input id="vh-q" class="vh-q" placeholder="Search any vendo — sheet name, Telegram name, owner, SpawnFi lane, VLAN" value="' + esc(st.q) + '" autocomplete="off"></div>'
       + results() + overdueBlock() + tiles() + more() + '</div></div>'
       + '<div class="vh-foot">' + (st.err ? '<span class="vh-amb">' + esc(st.err) + '</span> · ' : '') + (st.at ? 'refreshed ' + esc(st.at) : '') + '</div></div>';
@@ -545,6 +569,14 @@
 .vh-hi-sub{font-size:14px;opacity:.9;margin-top:4px}
 .vh-hero-r{margin-left:auto;text-align:right}.vh-clock{font-size:26px;font-weight:800;letter-spacing:-.01em}
 .vh-chip-w{display:inline-block;margin-top:6px;border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;background:rgba(255,255,255,.12)}
+.vh-kb{display:flex;align-items:center;gap:12px;margin-top:12px;background:#fff;border:1px solid #e3e8f4;border-radius:18px;padding:12px 14px;box-shadow:0 4px 14px rgba(11,26,79,.06)}
+.vh-kb-on{border-color:#bcd0f5;background:linear-gradient(90deg,#f3f7ff,#fff)}
+.vh-kb-ico{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#1e3cb8,#025AC6);display:grid;place-items:center;font-size:19px;flex:none;box-shadow:0 4px 10px rgba(2,90,198,.25)}
+.vh-kb-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}.vh-kb-t>b{font-size:13px;color:#0b1a4f}.vh-kb-t>span{font-size:12.5px;color:#64708c;font-weight:600}
+.vh-kb-on .vh-kb-t>span{color:#1B6BE0;font-weight:800}
+.vh-kb-last{font-size:12px;color:#334155;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vh-kb-last b{color:#0b1a4f}
+.vh-kb-btn{flex:none;text-decoration:none;font-weight:900;font-size:13px;color:#fff;background:linear-gradient(135deg,#1e3cb8,#025AC6);border-radius:999px;padding:9px 16px;box-shadow:0 5px 14px rgba(2,90,198,.3)}
+.vh-kb-quiet{background:#fff;color:#1B6BE0;border:1px solid #c9d4ea;box-shadow:none}
 .vh-cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
 .vh-show{position:relative;background:#fff;border-radius:20px;box-shadow:0 10px 30px rgba(11,26,79,.10);padding:18px 22px 14px;min-height:300px;display:flex;flex-direction:column;overflow:hidden}
 .vh-show:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#f5c400,#22c55e,#14b8a6,#1B6BE0,#a0197a)}
@@ -632,6 +664,6 @@ body.vh-on .vg-card-row{border-top:1px dashed rgba(2,90,198,.15);padding-top:8px
     document.head.appendChild(c);
   }
 
-  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost, parseReport };
+  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost, parseReport, keeperState };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(start, 1200)); else setTimeout(start, 1200);
 })();
