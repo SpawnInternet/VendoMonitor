@@ -17,6 +17,10 @@
                           a vendo skipped with a reason is OVERDUE (red card, red pill, counted in the overdue numbers) this round
                           and the next; a ⏸ Skip button sits on every pending card in the list (all under harvest_skip_reasons /
                           harvest_gps_required, so off = v14.16).
+     v14.18 (2027-01-02): token "photo" in harvest_gps_required (e.g. "photo Rendell") = the fresh GPS must come WITH A PICTURE of the
+                          vendo taken through the camera (GPS is sampled with the snap); a bare Get GPS tap no longer satisfies the
+                          rule. Wendell: "the harvest must be a picture, not just standing." The sheet, the notes and the camera
+                          button all say so; the override with reason + PIN stays.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1135,8 +1139,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 <div class="confirm-overlay" id="gps-req-overlay">
   <div class="confirm-sheet">
     <div class="confirm-handle"></div>
-    <div class="confirm-title">📍 GPS required before submit</div>
-    <div class="confirm-sub">Stand next to the vendo and get a fresh GPS reading. Your coin entries are kept.<br><span style="color:#92400e">Tindog tapad sa vendo ug kuhaa ang GPS una mo-submit.</span></div>
+    <div class="confirm-title" id="gps-req-title">📍 GPS required before submit</div>
+    <div class="confirm-sub" id="gps-req-sub">Stand next to the vendo and get a fresh GPS reading. Your coin entries are kept.<br><span style="color:#92400e">Tindog tapad sa vendo ug kuhaa ang GPS una mo-submit.</span></div>
     <div id="gps-req-status" style="background:#eef3fd;border:1.5px solid #c7d6f5;border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;color:#0B1E63;margin-bottom:10px;min-height:40px">No fresh GPS yet</div>
     <button class="btn" type="button" id="gps-req-get" style="width:100%;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:14px;margin-bottom:8px" onclick="gpsReqGet()">📍 Get GPS now — stand at the vendo</button>
     <button class="btn btn-gray" type="button" style="width:100%" onclick="gpsReqSkipReveal()">Cannot get GPS — skip with PIN…</button>
@@ -1487,7 +1491,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.17';
+const APP_BUILD = 'v14.18';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -4270,6 +4274,7 @@ function openItem(idx){
   document.getElementById('camera-open-btn').disabled=false;
   document.getElementById('camera-open-btn').textContent='📷 Open Camera & Capture GPS';
   document.getElementById('gps-actions').style.display='none';
+  try{ gpsReqRenderNote(); }catch(_){}   // v14.18: after the reset above, relabel the camera button when a picture is required
   agreementRefresh();   // v14.2: hidden unless harvest_agreement_photo is on
   ['coin-total-inp','coin-total','coin-free','coin-saloy','coin-freecoins','coin-old','bugi-amount','cash-amount'].forEach(id=>{const _e=document.getElementById(id); if(_e) _e.value='';});
   { const _e=document.getElementById('note-inp'); if(_e) _e.value=''; }
@@ -4522,6 +4527,8 @@ function snapPhoto(){
 
   // Best-of-3 GPS — re-stamp once GPS is known
   bestOfThreeGPS(lbl, (gps)=>{
+    if(gps && capturedGPS===gps) capturedGPS.viaPhoto=true;   // v14.18: this reading came with the picture
+    try{ gpsReqRenderNote(); }catch(_){}
     // Re-draw from clean frame + new overlay
     const ctx2=canvas.getContext('2d');
     const src=window._cleanPhotoCanvas||canvas;
@@ -4917,13 +4924,21 @@ function kasDoneClose(){ const o=document.getElementById('kas-done-overlay'); if
 // Wendell (2027-01-02): "GPS is required to submit a harvest; if not, add a reason or override with PIN like the agreement."
 // The v4 guard asks for GPS only when the vendo has none on file; this asks for a FRESH reading every time (15-minute freshness,
 // same verdict rules). Device GPS works without signal, so there is no offline exemption; offline only the PIN check is skipped.
+function _gpsReqTokens(){ const v=(typeof hvFlag==='function')?hvFlag('harvest_gps_required'):''; return String(v||'').toLowerCase().split(/[,\s]+/).filter(Boolean); }
 function _gpsReqMode(){
-  const v=(typeof hvFlag==='function')?hvFlag('harvest_gps_required'):'';
-  if(v==='on'||v==='shadow') return v;
+  const t=_gpsReqTokens();
+  if(t.indexOf('on')!==-1) return 'on';
+  if(t.indexOf('shadow')!==-1) return 'shadow';
   return _hvOnFor('harvest_gps_required') ? 'on' : 'off';
 }
+// v14.18: "photo" token — the reading must come with a picture of the vendo (camera snap samples the GPS)
+function _gpsPhotoRequired(){ return _gpsReqTokens().indexOf('photo')!==-1; }
 let _gpsReqOverride=null, _gpsReqTimer=null;
-function _gpsFresh(){ return !!(currentItem && capturedGPS && capturedGPS.itemId===currentItem.id && v4GpsVerdict(capturedGPS, currentItem, Date.now(), V4_GPS_WEAK_TRIES).ok); }
+function _gpsFresh(){
+  if(!(currentItem && capturedGPS && capturedGPS.itemId===currentItem.id && v4GpsVerdict(capturedGPS, currentItem, Date.now(), V4_GPS_WEAK_TRIES).ok)) return false;
+  if(_gpsPhotoRequired() && !(capturedGPS.viaPhoto && capturedPhotoBlob)) return false;   // v14.18: a bare Get GPS tap is not enough
+  return true;
+}
 function _gpsRequiredCheck(){
   const mode=_gpsReqMode(); if(mode==='off'||!currentItem) return false;
   if(_gpsFresh() || _gpsReqOverride===currentItem.vendo_id) return false;
@@ -4934,6 +4949,14 @@ function _gpsRequiredCheck(){
 }
 function gpsReqOpen(){
   const o=document.getElementById('gps-req-overlay'); if(!o) return false;
+  { // v14.18: photo mode wording
+    const ph=_gpsPhotoRequired(), t=document.getElementById('gps-req-title'), su=document.getElementById('gps-req-sub'), gb=document.getElementById('gps-req-get');
+    if(t) t.textContent = ph ? '📷 Picture of the vendo required' : '📍 GPS required before submit';
+    if(su) su.innerHTML = ph
+      ? 'Take a picture of the vendo with the camera — the GPS is captured with it. Your coin entries are kept.<br><span style="color:#92400e">Kuhai og litrato ang vendo — ang GPS makuha uban sa litrato. Dili mo-submit kung walay litrato.</span>'
+      : 'Stand next to the vendo and get a fresh GPS reading. Your coin entries are kept.<br><span style="color:#92400e">Tindog tapad sa vendo ug kuhaa ang GPS una mo-submit.</span>';
+    if(gb) gb.textContent = ph ? '📷 Open camera — take the vendo picture' : '📍 Get GPS now — stand at the vendo';
+  }
   document.getElementById('gps-req-skip-wrap').style.display='none';
   ['gps-req-reason','gps-req-note','gps-req-pin'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
   document.getElementById('gps-req-err').style.display='none';
@@ -4944,6 +4967,12 @@ function gpsReqOpen(){
 function _gpsReqStatus(t){ const e=document.getElementById('gps-req-status'); if(e) e.textContent=t; }
 function gpsReqClose(){ clearInterval(_gpsReqTimer); const o=document.getElementById('gps-req-overlay'); if(o) o.classList.remove('show'); }
 function gpsReqGet(){
+  if(_gpsPhotoRequired()){   // v14.18: close the sheet, open the camera on the vendo screen, keep the notes live
+    gpsReqClose();
+    try{ if(typeof closeCollectionSheet==='function') closeCollectionSheet(); }catch(_){}
+    _gpsOpenCameraScroll();
+    return;
+  }
   try{ v4GetGps(); }catch(_){}
   clearInterval(_gpsReqTimer); const t0=Date.now();
   _gpsReqTimer=setInterval(()=>{
@@ -4963,18 +4992,33 @@ function gpsReqRenderNote(){
   const mode=(typeof _gpsReqMode==='function' && currentItem)?_gpsReqMode():'off';
   const fresh=mode!=='off' && _gpsFresh();
   const body = mode==='off' || mode==='shadow' && !fresh ? '' :
-    fresh ? '<div style="background:#dcfce7;border:1.5px solid #86efac;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:800;color:#166534">✅ Fresh GPS captured today (±'+capturedGPS.acc+' m) — you can submit</div>' :
-    '<div style="background:#fff7ed;border:2px solid #fb923c;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:900;color:#9a3412">📍 GPS REQUIRED TODAY — tap Get GPS beside the vendo before you submit.'+
+    fresh ? '<div style="background:#dcfce7;border:1.5px solid #86efac;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:800;color:#166534">✅ '+(_gpsPhotoRequired()?'Vendo picture + GPS captured':'Fresh GPS captured today')+' (±'+capturedGPS.acc+' m) — you can submit</div>' :
+    _gpsPhotoRequired()
+    ? '<div style="background:#fff7ed;border:2px solid #fb923c;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:900;color:#9a3412">📷 PICTURE OF THE VENDO REQUIRED TODAY — open the camera and take it; the GPS is captured with the photo.'+
+      '<div style="font-size:11px;font-weight:600;margin-top:3px;color:#b45309">Kinahanglan og litrato sa vendo karon — ang GPS makuha uban sa litrato. Kung dili gyud makuha: rason + imong PIN.</div>'+
+      '<div class="gps-note-live" style="font-size:11px;font-weight:700;margin-top:4px;color:#0B1E63"></div></div>'
+    : '<div style="background:#fff7ed;border:2px solid #fb923c;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:900;color:#9a3412">📍 GPS REQUIRED TODAY — tap Get GPS beside the vendo before you submit.'+
       '<div style="font-size:11px;font-weight:600;margin-top:3px;color:#b45309">Kinahanglan ang GPS karon, bisan naa nay daan. Kung dili gyud makuha: rason + imong PIN.</div>'+
       '<div class="gps-note-live" style="font-size:11px;font-weight:700;margin-top:4px;color:#0B1E63"></div></div>';
   [['gps-req-note',false],['csheet-gps-note',true]].forEach(([id,inSheet])=>{
     const e=document.getElementById(id); if(!e) return;
     if(!body){ e.style.display='none'; e.innerHTML=''; return; }
-    e.innerHTML = body + (inSheet && !fresh ? '<button type="button" class="btn" style="width:100%;margin-top:6px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:12px" onclick="gpsReqGetFromSheet()">📍 Get GPS now — stand at the vendo</button>' : '');
+    e.innerHTML = body + (inSheet && !fresh ? '<button type="button" class="btn" style="width:100%;margin-top:6px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:12px" onclick="gpsReqGetFromSheet()">'+(_gpsPhotoRequired()?'📷 Open camera — take the vendo picture':'📍 Get GPS now — stand at the vendo')+'</button>' : '');
     e.style.display=''; e.style.marginTop=inSheet?'0':'8px'; e.style.marginBottom=inSheet?'14px':'0';
   });
+  // v14.18: the camera button itself says it is required (photo mode, no fresh picture yet)
+  try{ const cb=document.getElementById('camera-open-btn'); if(cb && mode!=='off' && _gpsPhotoRequired() && !fresh && cb.style.display!=='none'){ cb.textContent='📷 Take the vendo picture (required) — GPS comes with it'; cb.style.background='#c2410c'; } }catch(_){}
 }
-function gpsReqGetFromSheet(){ try{ v4GetGps(); }catch(_){} }
+function gpsReqGetFromSheet(){
+  if(_gpsPhotoRequired()){ try{ closeCollectionSheet(); }catch(_){} _gpsOpenCameraScroll(); return; }
+  try{ v4GetGps(); }catch(_){}
+}
+// v14.18: open the camera (photo + GPS) and bring it into view
+function _gpsOpenCameraScroll(){
+  try{ openCamera(); }catch(_){}
+  try{ _gpsNoteWatch(); }catch(_){}
+  setTimeout(()=>{ const w=document.getElementById('camera-wrap'); const b=document.getElementById('camera-open-btn'); const el=(w&&w.style.display!=='none')?w:b; if(el) try{ el.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){} },250);
+}
 function _gpsNoteWatch(){
   clearInterval(_gpsNoteTimer); const t0=Date.now();
   _gpsNoteTimer=setInterval(()=>{
@@ -4997,7 +5041,7 @@ async function gpsReqSubmit(){
   else { pinChecked=false; pinOk=true; }   // offline: the PIN cannot be checked — allowed, flagged pin_checked:false in the log
   if(!pinOk){ go.disabled=false; go.textContent='Submit harvest without GPS'; return fail('Wrong PIN. Try again, or get the GPS.'); }
   const vid=currentItem&&currentItem.vendo_id;
-  try{ pwLog('gps-override','harvest submitted without a fresh GPS: '+reason,{vendo_id:vid, item_id:currentItem&&currentItem.id, collector:selectedCollector||null, reason, details:note||null, pin_checked:pinChecked, gps_on_file:v4HasGpsOnFile(currentItem), app_build:APP_BUILD}); }catch(_){}
+  try{ pwLog('gps-override','harvest submitted without a fresh GPS: '+reason,{vendo_id:vid, item_id:currentItem&&currentItem.id, collector:selectedCollector||null, reason, details:note||null, pin_checked:pinChecked, gps_on_file:v4HasGpsOnFile(currentItem), photo_required:_gpsPhotoRequired(), app_build:APP_BUILD}); }catch(_){}
   _gpsReqOverride=vid;
   gpsReqClose();
   submitHarvest();
