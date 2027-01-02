@@ -23,6 +23,10 @@
                           button all say so; the override with reason + PIN stays.
      v14.19 (2027-01-02): Kasabutan save — the document, signature and ID uploads go up at the same time (they went one after
                           the other) and the button shows 1/3, 2/3 while they do. Wendell: "the saving of the agreement takes time".
+     v14.20 (2027-01-02): photo mode — EVERY Get GPS tap (vendo screen button, identity box, required sheet, coin-sheet note) opens
+                          the camera; the stamped picture (name, time, coordinates) IS the GPS. Wendell: "every time Get GPS is
+                          clicked the camera must open so they take a photo of the vendo". The stamp on the picture now follows the
+                          Conota layout he showed: name · address · phone · collector, dd.MM.yyyy HH:mm, coordinates, plus code + barangay.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -843,7 +847,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div id="v4-identity-box" class="v4-idbox" style="display:none"></div>
   <!-- V4: GPS lives outside the Edit panel so it is always reachable -->
   <div class="card v4-gpscard">
-    <button class="btn" id="v4-get-gps-btn" onclick="v4GetGps()" style="margin-bottom:8px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff">📍 Get GPS</button>
+    <button class="btn" id="v4-get-gps-btn" onclick="v4GetGps()" style="margin-bottom:8px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff">📍 Get GPS</button><!-- v14.20: photo mode relabels this to "Get GPS — take the vendo picture" -->
     <div id="gps-status-lbl" class="gps-status">No GPS yet — tap 📍 Get GPS</div>
     <!-- v14.17: the GPS-required rule, visible before submit (switch harvest_gps_required) -->
     <div id="gps-req-note" style="display:none"></div>
@@ -1493,7 +1497,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.19';
+const APP_BUILD = 'v14.20';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -1764,7 +1768,7 @@ async function v4RenderIdentityBox(){
   box.style.display = '';
   _v4BrgyRequired = false;   // barangay optional — no menu on the card
   { const gb = document.getElementById('v4-get-gps-btn');
-    if (gb) gb.textContent = v4HasGpsOnFile(currentItem) ? '📍 Update GPS (optional)' : '📍 Get GPS (required)'; }
+    if (gb) gb.textContent = (typeof _gpsPhotoRequired==='function' && _gpsPhotoRequired() && _gpsReqMode()!=='off') ? '📷 Get GPS — take the vendo picture' : v4HasGpsOnFile(currentItem) ? '📍 Update GPS (optional)' : '📍 Get GPS (required)'; }
   const missing = v4IdentityMissing(currentItem, { owner: '', contact: '', barangay: '' }, _v4BrgyRequired, null);
   box.textContent = '';
   if (!missing.length){
@@ -1909,6 +1913,8 @@ let currentItemIdx = null;
 let capturedGPS = null;
 const v4GpsWeakTries = {};   // item id → weak readings this visit (v4 GPS gate)
 function v4GetGps(){
+  // v14.20: photo mode — the camera is the GPS (stamped picture); no bare reading from this button
+  if(typeof _gpsPhotoRequired==='function' && _gpsPhotoRequired() && typeof _gpsReqMode==='function' && _gpsReqMode()!=='off'){ _gpsOpenCameraScroll(); return; }
   const lbl=document.getElementById('gps-status-lbl');
   lbl.style.display=''; lbl.className='gps-status'; lbl.style.background='';lbl.style.borderColor='';lbl.style.color='';
   lbl.textContent='📍 Getting GPS… hold still (up to 30 s)';
@@ -4436,6 +4442,17 @@ function closeCamera(){
   btn.style.display=''; btn.disabled=false; btn.textContent='📷 Open Camera & Capture GPS';
 }
 
+// v14.20: Open Location Code (plus code), 11 digits, shown short like Conota ("H9XC+MXG" = the code without its first 4 digits)
+const _OLC_ABC='23456789CFGHJMPQRVWX';
+function plusCode(lat,lng){
+  lat=Math.min(90,Math.max(-90,lat)); if(lat===90) lat=89.9999999; lng=((lng+180)%360+360)%360-180;
+  let latV=Math.floor(Math.round((lat+90)*25000000*1e6)/1e6), lngV=Math.floor(Math.round((lng+180)*8192000*1e6)/1e6);
+  let code='';
+  for(let i=0;i<5;i++){ code=_OLC_ABC[(latV%5)*4+(lngV%4)]+code; latV=Math.floor(latV/5); lngV=Math.floor(lngV/4); }
+  for(let i=0;i<5;i++){ code=_OLC_ABC[lngV%20]+code; code=_OLC_ABC[latV%20]+code; latV=Math.floor(latV/20); lngV=Math.floor(lngV/20); if(i===0) code='+'+code; }
+  return code.slice(0,12);   // 8 + '+' + 3
+}
+function plusCodeShort(lat,lng){ try{ return plusCode(lat,lng).slice(4); }catch(_){ return ''; } }
 function stampOverlay(canvas, gps){
   const ctx=canvas.getContext('2d');
   const w=canvas.width, h=canvas.height;
@@ -4448,15 +4465,18 @@ function stampOverlay(canvas, gps){
   const now=new Date();
   const dateStr=now.toLocaleDateString('en-PH',{year:'numeric',month:'2-digit',day:'2-digit'});
   const timeStr=now.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  const coordStr=gps?`${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)}`:'GPS pending…';
-
+  const coordStr=gps?`${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}`:'GPS pending…';
+  // v14.20: Conota layout — one info line, dd.MM.yyyy HH:mm, coordinates, plus code + place
+  const d2=n=>String(n).padStart(2,'0');
+  const contact=(currentItem&&currentItem.contact_number)?' '+currentItem.contact_number:'';
+  const place=[currentItem&&currentItem.barangay, currentItem&&currentItem.area?String(currentItem.area).replace(/\w\S*/g,t=>t[0].toUpperCase()+t.slice(1).toLowerCase()):null].filter(Boolean).join(', ');
   const lines=[
-    vendoName,
-    address,
-    vlan+' · '+collector,
-    dateStr+' '+timeStr,
+    vendoName+' '+address+contact+' · '+collector,
+    d2(now.getDate())+'.'+d2(now.getMonth()+1)+'.'+now.getFullYear()+' '+d2(now.getHours())+':'+d2(now.getMinutes()),
     coordStr,
+    (gps?plusCodeShort(gps.lat,gps.lng)+(place?', ':''):'')+place+(vlan?' · '+vlan:''),
   ];
+  void dateStr; void timeStr;
 
   // Bottom bar
   const fontSize=Math.max(16, Math.round(w/45));
@@ -4474,13 +4494,23 @@ function stampOverlay(canvas, gps){
   ctx.textBaseline='top';
   lines.forEach((line,i)=>{
     const y=barY + fontSize*0.4 + i*lineH;
+    // v14.20: shrink a long first line so nothing is cut off the right edge
+    let fs2=fontSize; ctx.font=`bold ${fs2}px -apple-system,Arial,sans-serif`;
+    while(fs2>11 && ctx.measureText(line).width > w-padX*2){ fs2-=1; ctx.font=`bold ${fs2}px -apple-system,Arial,sans-serif`; }
     // Shadow
     ctx.fillStyle='rgba(0,0,0,0.5)';
     ctx.fillText(line, padX+1, y+1);
-    // Main text — first line white+bold, rest light gray
-    ctx.fillStyle = i===0 ? '#ffffff' : i===4 ? '#4ade80' : '#e5e7eb';
+    // Main text — first line white, coordinates green, rest light gray
+    ctx.fillStyle = i===0 ? '#ffffff' : i===2 ? '#4ade80' : '#e5e7eb';
     ctx.fillText(line, padX, y);
   });
+  // v14.20: brand tag top-right (like "Captured with Conota")
+  try{
+    const tf=Math.max(12, Math.round(w/60)); ctx.font=`bold ${tf}px -apple-system,Arial,sans-serif`; ctx.textBaseline='top';
+    const tag='SPAWN HARVEST'; const tw=ctx.measureText(tag).width+tf*1.2, th=tf*1.9;
+    ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(w-tw-tf*0.6, tf*0.6, tw, th);
+    ctx.fillStyle='#ffffff'; ctx.fillText(tag, w-tw, tf*0.6+tf*0.45);
+  }catch(_){}
 
   // Spawn Internet watermark top-right
   const wmSize=Math.max(11, Math.round(w/80));
@@ -5008,6 +5038,8 @@ function gpsReqRenderNote(){
     e.innerHTML = body + (inSheet && !fresh ? '<button type="button" class="btn" style="width:100%;margin-top:6px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:12px" onclick="gpsReqGetFromSheet()">'+(_gpsPhotoRequired()?'📷 Open camera — take the vendo picture':'📍 Get GPS now — stand at the vendo')+'</button>' : '');
     e.style.display=''; e.style.marginTop=inSheet?'0':'8px'; e.style.marginBottom=inSheet?'14px':'0';
   });
+  // v14.20: the Get GPS button says what it does in photo mode
+  try{ const gb=document.getElementById('v4-get-gps-btn'); if(gb && mode!=='off' && _gpsPhotoRequired()) gb.textContent = fresh ? '📷 Retake the vendo picture' : '📷 Get GPS — take the vendo picture'; }catch(_){}
   // v14.18: the camera button itself says it is required (photo mode, no fresh picture yet)
   try{ const cb=document.getElementById('camera-open-btn'); if(cb && mode!=='off' && _gpsPhotoRequired() && !fresh && cb.style.display!=='none'){ cb.textContent='📷 Take the vendo picture (required) — GPS comes with it'; cb.style.background='#c2410c'; } }catch(_){}
 }
@@ -5017,6 +5049,7 @@ function gpsReqGetFromSheet(){
 }
 // v14.18: open the camera (photo + GPS) and bring it into view
 function _gpsOpenCameraScroll(){
+  try{ const w=document.getElementById('camera-wrap'); if(w && w.style.display!=='none'){ w.scrollIntoView({behavior:'smooth',block:'center'}); return; } }catch(_){}   // already open
   try{ openCamera(); }catch(_){}
   try{ _gpsNoteWatch(); }catch(_){}
   setTimeout(()=>{ const w=document.getElementById('camera-wrap'); const b=document.getElementById('camera-open-btn'); const el=(w&&w.style.display!=='none')?w:b; if(el) try{ el.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){} },250);
