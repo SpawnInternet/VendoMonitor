@@ -3,6 +3,7 @@
      v14.2 (2026-12-02): + Agreement photo (switch harvest_agreement_photo → private bucket vendo-agreements).
      v14.10 (2027-01-02): + Kasabutan signed on screen (switch harvest_agreement_esign, ?kas=1 on the test link).
      v14.11 (2027-01-02): agreement pill, slides, full-screen signature pad, collector instructions (Wendell's first test).
+     v14.12 (2027-01-02): start date automatic from Spawn's records (ask only when none; "can't recall" allowed), landscape signature pad.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1117,8 +1118,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   </div>
 </div>
 <!-- v14.11: full-screen signature pad (more room, landscape welcome, smoothed strokes, no doodle accepted) -->
-<div class="confirm-overlay" id="kas-sigpad" style="align-items:stretch;z-index:320">
-  <div style="background:#fff;width:100%;height:100%;display:flex;flex-direction:column">
+<div class="confirm-overlay" id="kas-sigpad" style="align-items:stretch;z-index:320;padding:0">
+  <div id="kas-sigpad-wrap" style="background:#fff;width:100%;height:100%;display:flex;flex-direction:column">
     <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid #e5e7eb;flex:0 0 auto">
       <button type="button" onclick="kasSigPadClose(false)" style="background:#f3f4f6;border:0;border-radius:8px;padding:6px 10px;font-weight:700;font-family:inherit">✕</button>
       <div id="kas-sigpad-hint" style="font-size:12.5px;font-weight:700;color:#374151;text-align:center;flex:1;padding:0 8px"></div>
@@ -1159,6 +1160,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 #kas-body .kas-sigprev{margin-top:8px;border:2px dashed #94a3b8;border-radius:12px;background:#fff;min-height:110px;display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:13px;overflow:hidden}
 #kas-body .kas-sigprev img{max-width:100%;max-height:150px}
 #kas-body input.kas-in{width:100%;padding:10px;border:1.5px solid #cbd5e1;border-radius:10px;font-size:15px;font-family:inherit;margin:2px 0 8px}
+#kas-sigpad-wrap.kas-land{position:absolute;top:0;left:0;transform-origin:top left}
 #kas-pill button{border:0;border-radius:999px;padding:7px 14px;font-weight:800;font-size:12.5px;font-family:inherit;color:#fff;cursor:pointer}
 </style>
 <!-- V4: floating vendo search — find any vendo and jump to its card -->
@@ -1394,7 +1396,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.11';
+const APP_BUILD = 'v14.12';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2225,7 +2227,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.11';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.12';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -4777,8 +4779,8 @@ function agrRemindSkip(){
 // passed), full-screen signature pad with smoothed strokes and a no-doodle check, collector instructions + valid-ID list.
 const KAS_VERSION = 'KAS-V1';
 const KAS_T = {
- ceb:{ pickNew:'Bag-o ang vendo (karon)', pickOld:'Daan na — sukad kanus-a?', startLbl:'Sukad kanus-a nabutang ang vendo? (bulan ug tuig)', ownerLbl:'Gibilinan (tibuok ngalan)', ownerPh:'Pangalan sa tag-iya sa balay', phoneLbl:'Cellphone sa Gibilinan (optional — para sa kopya)', phonePh:'09…',
-  collH:'Para sa collector (basaha una)', coll:['Ipabasa o ipasabot sa Gibilinan ang kasabutan. <b>Siya ang mopirma, dili ikaw.</b>','Kung daan na ang vendo, pangutan-a kanus-a gibutang (bulan ug tuig).','Human sa pirma: usa ka litrato — Gibilinan nga naggunit sa iyang ID sa dughan, klaro ang nawong ug ang ID, walay glare. Kung dili mosugot: ID lang, o walay litrato (balido gihapon).','Balido nga ID: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID nga naay litrato.'],
+ ceb:{ pickNew:'Bag-o ang vendo (karon)', pickOld:'Daan na — sukad kanus-a?', pickUnsure:'Daan na — dili makahinumdom', startLbl:'Sukad kanus-a nabutang ang vendo? (bulan ug tuig)', startAsk:'Kanus-a gibutang ang vendo? (wala sa record sa SPAWN)', startFix:'Sayop ang petsa? Usba', startKeep:'Sakto ra — balik sa record', srcRecord:'gikan sa record sa SPAWN', srcBook:'naa na sa libro sa SPAWN sukad labing menos', srcHarvest:'una nga harvest sa app', srcHost:'gisulti sa Gibilinan', srcUnknown:'wala ma-rekord — daan na nga vendo', srcNew:'karon', noteUnknown:'Daan na nga vendo, wala ma-rekord ang eksaktong petsa: ang 2 ka tuig ihapon gikan sa petsa sa pagbutang sumala sa record sa SPAWN; ang No. 11 dili magamit.', ownerLbl:'Gibilinan (tibuok ngalan)', ownerPh:'Pangalan sa tag-iya sa balay', phoneLbl:'Cellphone sa Gibilinan (optional — para sa kopya)', phonePh:'09…',
+  collH:'Para sa collector (basaha una)', coll:['Ipabasa o ipasabot sa Gibilinan ang kasabutan. <b>Siya ang mopirma, dili ikaw.</b>','Ang petsa sa pagsugod gikan sa record sa SPAWN. Pangutan-a lang ang Gibilinan kung wala sa record; kung dili siya makahinumdom, pilia "Dili makahinumdom".','Human sa pirma: usa ka litrato — Gibilinan nga naggunit sa iyang ID sa dughan, klaro ang nawong ug ang ID, walay glare. Kung dili mosugot: ID lang, o walay litrato (balido gihapon).','Balido nga ID: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID nga naay litrato.'],
   title:'KASABUTAN SA PAGBILIN SA VENDO MACHINE',
   sub:'Tali sa <b>SPAWN INTERNET</b> (Lalawan, Dicayas, Dipolog City · 0997 718 5230), girepresentahan sa iyang awtorisado nga empleyado, ug sa <b>GIBILINAN</b>.',
   fOwner:'Gibilinan', fVendo:'Vendo', fSplit:'Hatian sa kita', split:'75% SPAWN · 25% Gibilinan', fHarvest:'Harvest', harvest:'matag 30 ka adlaw', fStart:'Petsa sa pagsugod',
@@ -4807,8 +4809,8 @@ const KAS_T = {
   pTips:'<b>Unsaon:</b> ipagunit ang ID sa dughan, nawong ug ID klaro sa usa ka kuha, walay glare, ayaw putla ang ID. <b>Balido nga ID:</b> National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID nga naay litrato. <b>Opisina ra ang makakita</b> — ayaw i-share bisan asa.',
   pHolding:'🧑‍🦱🪪 Gibilinan nga naggunit sa ID', pId:'🪪 ID lang', pNone:'Walay litrato — i-save na',
   needOwner:'Isulat una ang tibuok ngalan sa Gibilinan', needStart:'Pilia kanus-a nabutang ang vendo', needSig:'Papirmaha una ang Gibilinan', saving:'📤 Gi-save…' },
- en:{ pickNew:'New vendo (today)', pickOld:'Existing — since when?', startLbl:'When was the vendo installed? (month and year)', ownerLbl:'Host (full name)', ownerPh:'Name of the house owner', phoneLbl:'Host\u2019s phone (optional — for the copy)', phonePh:'09…',
-  collH:'For the collector (read first)', coll:['Let the Host read, or explain, the agreement. <b>The Host signs, not you.</b>','If the vendo is old, ask when it was installed (month and year).','After signing: one photo — the Host holding the ID at chest level, face and ID clear, no glare. If declined: ID only, or no photo (still valid).','Valid IDs: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID with photo.'],
+ en:{ pickNew:'New vendo (today)', pickOld:'Existing — since when?', pickUnsure:'Existing — can\u2019t recall', startLbl:'When was the vendo installed? (month and year)', startAsk:'When was the vendo installed? (not in SPAWN\u2019s records)', startFix:'Wrong date? Change it', startKeep:'It\u2019s right — back to the record', srcRecord:'from SPAWN\u2019s records', srcBook:'in SPAWN\u2019s book since at least', srcHarvest:'first harvest in the app', srcHost:'as stated by the Host', srcUnknown:'not recorded — existing vendo', srcNew:'today', noteUnknown:'Existing vendo, exact date not recorded: the 2 years count from the installation date per SPAWN\u2019s records; No. 11 does not apply.', ownerLbl:'Host (full name)', ownerPh:'Name of the house owner', phoneLbl:'Host\u2019s phone (optional — for the copy)', phonePh:'09…',
+  collH:'For the collector (read first)', coll:['Let the Host read, or explain, the agreement. <b>The Host signs, not you.</b>','The start date comes from SPAWN\u2019s records. Ask the Host only when there is none; if they can\u2019t recall, pick "Can\u2019t recall".','After signing: one photo — the Host holding the ID at chest level, face and ID clear, no glare. If declined: ID only, or no photo (still valid).','Valid IDs: National ID, Driver\u2019s License, UMID, SSS, PhilHealth, Voter\u2019s ID, Passport, Postal ID, Senior/PWD ID, Barangay ID with photo.'],
   title:'VENDO MACHINE HOSTING AGREEMENT',
   sub:'Between <b>SPAWN INTERNET</b> (Lalawan, Dicayas, Dipolog City · 0997 718 5230), represented by its authorized employee, and the <b>HOST</b>.',
   fOwner:'Host', fVendo:'Vendo', fSplit:'Income split', split:'75% SPAWN · 25% Host', fHarvest:'Harvest', harvest:'every 30 days', fStart:'Start date',
@@ -4894,7 +4896,7 @@ function kasOpen(){
   if(_agrInFlight.has(vid)){ toast('⏳ Still sending the last one — wait for the ✅',2500); return; }
   const di = currentItem.date_installed || null;
   const oldByRecord = !!(di && (Date.now()-new Date(di).getTime()) > 90*86400000);
-  _kas = { vid, lang:'ceb', mode: oldByRecord?'old':'new', startYM: di ? String(di).slice(0,7) : '', owner: currentItem.owner_name||'', phone: currentItem.contact_number||'',
+  _kas = { vid, lang:'ceb', mode: oldByRecord?'old':'new', startYM: di ? String(di).slice(0,7) : '', startSrc: di ? 'record' : null, hint: di ? {date:String(di).slice(0,10), src:'record'} : null, editStart:false, owner: currentItem.owner_name||'', phone: currentItem.contact_number||'',
            label: currentItem.sheet_name||currentItem.tg_name||'vendo', addr: [currentItem.address, currentItem.barangay].filter(Boolean).join(', '),
            slide:0, seen:[true,false,false,false,false], sigBlob:null, sigUrl:null, sigLen:0, sigStrokes:0, step:1, photoMode:null, photoBlob:null, collOpen:true };
   document.getElementById('kas-step1').style.display='flex';
@@ -4903,24 +4905,44 @@ function kasOpen(){
   try{ const tt=document.getElementById('agreement-test-tag'); document.getElementById('kas-test-tag').style.display = (tt && tt.style.display!=='none') ? '' : 'none'; }catch(_){}
   kasRender();
   document.getElementById('kas-overlay').classList.add('show');
+  if(!di) _kasStartHint(vid).then(h=>{ if(!_kas || _kas.vid!==vid || !h || _kas.startSrc) return; _kas.hint=h; _kas.startYM=h.date.slice(0,7); _kas.startSrc=h.src; _kas.mode = (Date.now()-new Date(h.date).getTime() > 90*86400000) ? 'old' : 'new'; if(_kas.slide===0) kasRender(); });
 }
+// Start date from Spawn's own records, so the owner is asked only when Spawn knows nothing:
+//  1. vendos.date_installed (the SPAWN VENDO install posts, typed in by the office)          → 'record'
+//  2. RPC spawn_vendo_start_hint_v1 (office book + app harvests, read-only; Stage 1 paste)    → 'book' / 'first_harvest'
+//  3. first harvest saved in the app (gateway GET harvests)                                  → 'first_harvest'
+// 2 and 3 are lower bounds: the vendo was there before that date. Nothing found → ask, with "can't recall" allowed.
+async function _kasStartHint(vid){
+  try{
+    const r=await fetch(SB+'/rest/v1/rpc/spawn_vendo_start_hint_v1',{method:'POST',headers:{apikey:HV_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_vendo_id:vid}),signal:v4Deadline(4000)});
+    if(r.ok){ const j=await r.json(); const o=Array.isArray(j)?j[0]:j; if(o && o.start_date) return {date:String(o.start_date).slice(0,10), src:o.source||'book'}; }
+  }catch(_){}
+  try{
+    const r=await fetch(SB+'/rest/v1/harvests?select=harvested_at,harvest_date&vendo_id=eq.'+vid+'&is_test=is.false&order=harvested_at.asc&limit=1',{headers:HDR,signal:v4Deadline(4000)});
+    if(r.ok){ const j=await r.json(); const d=j&&j[0]&&(j[0].harvest_date||j[0].harvested_at); if(d) return {date:String(d).slice(0,10), src:'first_harvest'}; }
+  }catch(_){}
+  return null;
+}
+function kasStartEdit(on){ if(!_kas) return; kasReadInputs(); _kas.editStart=on; if(!on && _kas.hint){ _kas.startYM=_kas.hint.date.slice(0,7); _kas.startSrc=_kas.hint.src; _kas.mode=(Date.now()-new Date(_kas.hint.date).getTime() > 90*86400000)?'old':'new'; } kasRender(); }
+function kasUnsure(){ if(!_kas) return; kasReadInputs(); _kas.mode='old'; _kas.startYM=''; _kas.startSrc='unknown'; kasRender(); }
 function kasClose(){ document.getElementById('kas-overlay').classList.remove('show'); document.getElementById('kas-sigpad').classList.remove('show'); if(_kas&&_kas.sigUrl){ try{ URL.revokeObjectURL(_kas.sigUrl); }catch(_){} } _kas=null; }
 function kasLang(l){ if(!_kas) return; kasReadInputs(); _kas.lang=l; kasRender(); }
-function kasMode(m){ if(!_kas) return; kasReadInputs(); _kas.mode=m; kasRender(); }
+function kasMode(m){ if(!_kas) return; kasReadInputs(); _kas.mode=m; _kas.startSrc = m==='new' ? 'new' : (_kas.startYM ? 'host' : null); if(m==='old' && _kas.hint && !_kas.editStart){ _kas.startYM=_kas.hint.date.slice(0,7); _kas.startSrc=_kas.hint.src; } kasRender(); }
 function kasCollToggle(){ if(!_kas) return; kasReadInputs(); _kas.collOpen=!_kas.collOpen; kasRender(); }
 function kasReadInputs(){
   if(!_kas) return;
   const o=document.getElementById('kas-owner'), p=document.getElementById('kas-phone'), s=document.getElementById('kas-start');
-  if(o) _kas.owner=o.value.trim(); if(p) _kas.phone=p.value.trim(); if(s) _kas.startYM=s.value;
+  if(o) _kas.owner=o.value.trim(); if(p) _kas.phone=p.value.trim(); if(s && s.value!==_kas.startYM){ _kas.startYM=s.value; _kas.startSrc='host'; }
 }
-function kasStartLabel(){ const d=_kas; return d.mode==='old' ? (kasFmtMonth(d.startYM)||'—') : _agrFmt(Date.now()); }
+function kasStartLabel(){ const d=_kas; if(d.mode!=='old') return _agrFmt(Date.now()); if(d.startSrc==='unknown') return kasT().srcUnknown; if(d.startSrc==='record' && d.hint) return _agrFmt(new Date(d.hint.date+'T12:00:00').getTime()); return kasFmtMonth(d.startYM)||'—'; }
+function kasStartSrcLabel(){ const t=kasT(), d=_kas; const m={record:t.srcRecord, book:t.srcBook, first_harvest:t.srcHarvest, host:t.srcHost, unknown:'', new:t.srcNew}; return d.mode==='old' ? (m[d.startSrc]||'') : t.srcNew; }
 function kasFacts(){
   const t=kasT(), d=_kas, start=kasStartLabel();
   return '<div class="kas-facts"><div><span>'+t.fOwner+'</span><b>'+kasEsc(d.owner||'—')+(d.phone?' · '+kasEsc(d.phone):'')+'</b></div>'+
     '<div><span>'+t.fVendo+'</span><b>'+kasEsc(d.label)+(d.addr?' · '+kasEsc(d.addr):'')+'</b></div>'+
     '<div><span>'+t.fSplit+'</span><b>'+t.split+'</b></div><div><span>'+t.fHarvest+'</span><b>'+t.harvest+'</b></div>'+
-    '<div><span>'+t.fStart+'</span><b>'+kasEsc(start)+'</b></div>'+
-    '<span class="kas-note">'+(d.mode==='old' ? t.noteOld(kasEsc(start)) : t.noteNew)+'</span></div>';
+    '<div><span>'+t.fStart+'</span><b>'+kasEsc(start)+(kasStartSrcLabel()?' <small style="font-weight:400;color:#6b7280">('+kasEsc(kasStartSrcLabel())+')</small>':'')+'</b></div>'+
+    '<span class="kas-note">'+(d.mode!=='old' ? t.noteNew : d.startSrc==='unknown' ? t.noteUnknown : t.noteOld(kasEsc(start)))+'</span></div>';
 }
 function kasTermsHtml(from, to){
   const t=kasT(), d=_kas; let h='<ol start="'+(from+1)+'">';
@@ -4935,8 +4957,14 @@ function kasRender(){
   let h='';
   if(i===0){
     h += '<div class="kas-coll"><b style="cursor:pointer" onclick="kasCollToggle()">'+(d.collOpen?'▾ ':'▸ ')+t.collH+'</b>'+(d.collOpen?'<ul>'+t.coll.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'')+'</div>';
-    h += '<div style="display:flex;gap:6px;margin-bottom:8px"><button type="button" class="kas-pick'+(d.mode==='new'?' on':'')+'" onclick="kasMode(\'new\')">'+t.pickNew+'</button><button type="button" class="kas-pick'+(d.mode==='old'?' on':'')+'" onclick="kasMode(\'old\')">'+t.pickOld+'</button></div>';
-    if(d.mode==='old') h += '<div class="kas-h">'+t.startLbl+'</div><input type="month" id="kas-start" class="kas-in" value="'+kasEsc(d.startYM)+'">';
+    if(d.hint && !d.editStart){
+      h += '<div class="kas-h">'+t.fStart+'</div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:9px 10px;margin-bottom:8px;font-size:13px"><span>✅ <b>'+kasEsc(kasStartLabel())+'</b><br><small style="color:#166534">'+kasEsc(kasStartSrcLabel())+'</small></span><button type="button" onclick="kasStartEdit(true)" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;font-size:12px;font-family:inherit;white-space:nowrap">'+t.startFix+'</button></div>';
+    } else {
+      h += '<div class="kas-h">'+(d.hint?t.startLbl:t.startAsk)+'</div>';
+      h += '<div style="display:flex;gap:6px;margin-bottom:8px"><button type="button" class="kas-pick'+(d.mode==='new'?' on':'')+'" onclick="kasMode(\'new\')">'+t.pickNew+'</button><button type="button" class="kas-pick'+(d.mode==='old'&&d.startSrc!=='unknown'?' on':'')+'" onclick="kasMode(\'old\')">'+t.pickOld+'</button><button type="button" class="kas-pick'+(d.startSrc==='unknown'?' on':'')+'" onclick="kasUnsure()">'+t.pickUnsure+'</button></div>';
+      if(d.mode==='old' && d.startSrc!=='unknown') h += '<input type="month" id="kas-start" class="kas-in" value="'+kasEsc(d.startYM)+'">';
+      if(d.hint) h += '<div style="text-align:right;margin:-4px 0 8px"><button type="button" onclick="kasStartEdit(false)" style="border:0;background:transparent;color:#1d4ed8;font-weight:700;font-size:12px;font-family:inherit">'+t.startKeep+'</button></div>';
+    }
     h += '<div class="kas-h">'+t.ownerLbl+'</div><input id="kas-owner" class="kas-in" placeholder="'+t.ownerPh+'" value="'+kasEsc(d.owner)+'">';
     h += '<div class="kas-h">'+t.phoneLbl+'</div><input id="kas-phone" class="kas-in" inputmode="tel" placeholder="'+t.phonePh+'" value="'+kasEsc(d.phone)+'">';
     h += '<h3>'+t.title+'</h3><div class="kas-sub">'+t.sub+'</div>'+kasFacts();
@@ -4966,7 +4994,8 @@ function kasNav(dir){
   if(!_kas) return; const t=kasT(), d=_kas; kasReadInputs();
   if(dir>0 && d.slide===0){
     if(!d.owner){ toast(t.needOwner,2500); const o=document.getElementById('kas-owner'); if(o) o.focus(); return; }
-    if(d.mode==='old' && !d.startYM){ toast(t.needStart,2500); const s=document.getElementById('kas-start'); if(s) s.focus(); return; }
+    if(d.mode==='old' && !d.startYM && d.startSrc!=='unknown'){ toast(t.needStart,2500); const s=document.getElementById('kas-start'); if(s) s.focus(); return; }
+    if(!d.startSrc){ toast(t.startAsk,2500); return; }
   }
   if(dir>0 && d.slide===4){ kasAgree(); return; }
   d.slide=Math.max(0, Math.min(4, d.slide+dir)); d.seen[d.slide]=true; kasRender();
@@ -4979,22 +5008,29 @@ function kasAgree(){
   document.getElementById('kas-step2').style.display='';
 }
 // ── full-screen signature pad: smoothed strokes, coalesced pointer events, no dots/doodles accepted ──
-let _kasCtx=null, _kasDrawing=false, _kasPts=[];
+let _kasCtx=null, _kasDrawing=false, _kasPts=[], _kasRot=false;
 function kasSigPadOpen(){
   if(!_kas) return;
   const pad=document.getElementById('kas-sigpad'); pad.classList.add('show');
   document.getElementById('kas-sig-name').textContent=(_kas.owner||'')+' — '+kasT().host;
+  // Landscape always: when the phone is held upright, the pad is drawn rotated 90° so the signing strip is as wide as
+  // the screen is tall. Pointer positions are mapped back in kasSigSetup (pos()). A phone already in landscape is left as is.
+  const w=document.getElementById('kas-sigpad-wrap'); const W=window.innerWidth, Hh=window.innerHeight; const portrait = Hh > W;
+  w.classList.toggle('kas-land', portrait);
+  if(portrait){ w.style.width=Hh+'px'; w.style.height=W+'px'; w.style.transform='rotate(90deg) translateY(-'+W+'px)'; }
+  else { w.style.width=''; w.style.height=''; w.style.transform=''; }
+  _kasRot=portrait;
   requestAnimationFrame(()=>{ kasSigSetup(); kasSigClear(); });
 }
 function kasSigSetup(){
   const c=document.getElementById('kas-sig'); if(!c) return;
-  const dpr=Math.min(3, window.devicePixelRatio||1), r=c.getBoundingClientRect();
-  const W=Math.round(r.width*dpr), Hh=Math.round(r.height*dpr);
+  const dpr=Math.min(3, window.devicePixelRatio||1);
+  const W=Math.round(c.offsetWidth*dpr), Hh=Math.round(c.offsetHeight*dpr);   // layout size (before the rotation)
   if(c.width!==W || c.height!==Hh){ c.width=W; c.height=Hh; }
   _kasCtx=c.getContext('2d'); _kasCtx.setTransform(dpr,0,0,dpr,0,0); _kasCtx.lineWidth=3.2; _kasCtx.lineCap='round'; _kasCtx.lineJoin='round'; _kasCtx.strokeStyle='#111827';
   if(!c._kasBound){
     c._kasBound=true;
-    const pos=e=>{ const b=c.getBoundingClientRect(); return {x:e.clientX-b.left, y:e.clientY-b.top}; };
+    const pos=e=>{ const b=c.getBoundingClientRect(); return _kasRot ? {x:e.clientY-b.top, y:b.right-e.clientX} : {x:e.clientX-b.left, y:e.clientY-b.top}; };
     const seg=(p)=>{ // quadratic smoothing through mid-points
       _kasPts.push(p); const n=_kasPts.length; if(n<3){ return; }
       const a=_kasPts[n-3], b=_kasPts[n-2], m1={x:(a.x+b.x)/2,y:(a.y+b.y)/2}, m2={x:(b.x+p.x)/2,y:(b.y+p.y)/2};
@@ -5084,8 +5120,8 @@ async function kasSave(){
     const textPlain=KAS_T[d.lang].terms.map((s,i)=>((i===10&&d.mode==='old')?KAS_T[d.lang].na11:s)).join('\n');
     const sha=await kasSha256(KAS_VERSION+'|'+d.lang+'|'+textPlain);
     const tt=document.getElementById('agreement-test-tag'); const isTest=!!(tt && tt.style.display!=='none');
-    const meta={ version:KAS_VERSION, lang:d.lang, text_sha256:sha, mode:d.mode, start_date:d.mode==='old'?(d.startYM+'-01'):new Date(ts).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}),
-                 start_source:d.mode==='old'?'host':'new', start_label:kasStartLabel(), slides_seen:d.seen.every(Boolean),
+    const meta={ version:KAS_VERSION, lang:d.lang, text_sha256:sha, mode:d.mode, start_date:d.mode!=='old'?new Date(ts).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}):d.startSrc==='unknown'?null:(d.startSrc==='record'&&d.hint?d.hint.date:(d.startYM+'-01')),
+                 start_source:d.mode==='old'?(d.startSrc||'host'):'new', start_hint:d.hint||null, start_label:kasStartLabel(), slides_seen:d.seen.every(Boolean),
                  owner_name:d.owner, owner_phone:d.phone||null, vendo_label:d.label, vendo_addr:d.addr||null, id_mode:d.photoMode||'none', sig_len_px:Math.round(d.sigLen), sig_strokes:d.sigStrokes,
                  collector:selectedCollector||'collector', signed_at:new Date(ts).toISOString(), signed_label:_agrFmt(ts), gps, app_build:APP_BUILD, is_test:isTest,
                  device:(navigator.userAgent||'').slice(0,120) };
