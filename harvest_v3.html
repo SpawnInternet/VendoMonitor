@@ -5,6 +5,7 @@
      v14.11 (2027-01-02): agreement pill, slides, full-screen signature pad, collector instructions (Wendell's first test).
      v14.12 (2027-01-02): start date automatic from Spawn's records (ask only when none; "can't recall" allowed), landscape signature pad.
      v14.13 (2027-01-02): English first, Bisaya second (Wendell).
+     v14.14 (2027-01-02): document image bottom fixed — photo kept in proportion (cropped, not squashed), captions and footer no longer overlap.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1397,7 +1398,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.13';
+const APP_BUILD = 'v14.14';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -2228,7 +2229,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.13';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = 'v14.14';   // flag loader: 404 = all off (2026-11-18 review)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -5072,41 +5073,80 @@ async function kasPhotoPicked(inp){
 async function kasSha256(text){
   try{ const b=new TextEncoder().encode(text); const h=await crypto.subtle.digest('SHA-256',b); return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join(''); }catch(_){ return null; }
 }
-// One document image: what the owner saw + the signature + the photo. 1240×1754 (A4 at 150 dpi), JPEG.
+// One document image: what the owner saw + the signature + the photo. A4 at 150 dpi (1240×1754), JPEG — prints on one page.
+// v14.14: laid out as a printable legal document — number box, parties, facts table, full terms, two signature blocks with
+// printed names, ID annex kept in proportion, verification block (text version, SHA-256, GPS, device time), footer.
 async function kasBuildDoc(sigBlob, idBlob, meta){
-  const W=1240, H=1754, c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
+  const W=1240, H=1754, M=72, c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d');
   x.fillStyle='#fff'; x.fillRect(0,0,W,H);
-  const t=KAS_T[meta.lang];
+  const t=KAS_T[meta.lang], en=meta.lang==='en';
   const strip=s=>String(s).replace(/<[^>]+>/g,'');
   function wrap(text, x0, y0, maxW, lh, font, color){
     x.font=font; x.fillStyle=color||'#111'; const words=String(text).split(/\s+/); let line='', y=y0;
     for(const w of words){ const test=line?line+' '+w:w; if(x.measureText(test).width>maxW && line){ x.fillText(line,x0,y); y+=lh; line=w; } else line=test; }
     if(line){ x.fillText(line,x0,y); y+=lh; } return y;
   }
-  let y=70;
-  x.fillStyle='#0E47C4'; x.fillRect(0,0,W,14);
-  x.font='bold 30px sans-serif'; x.fillStyle='#111'; x.textAlign='center'; x.fillText(t.title, W/2, y); y+=34;
-  x.font='18px sans-serif'; x.fillStyle='#374151'; x.fillText('SPAWN INTERNET · Lalawan, Dicayas, Dipolog City · 0997 718 5230', W/2, y); y+=40; x.textAlign='left';
-  const facts=[[t.fOwner, meta.owner_name+(meta.owner_phone?' · '+meta.owner_phone:'')],[t.fVendo, meta.vendo_label+(meta.vendo_addr?' · '+meta.vendo_addr:'')],[t.fSplit,t.split],[t.fHarvest,t.harvest],[t.fStart, meta.start_label],
-               ['Kasabutan No.', meta.is_test?'TEST':'(gihatag sa sistema human ma-save / given by the system after save)'],[t.date, meta.signed_label],['GPS', meta.gps?(meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m'):'—'],
-               [t.forSpawn, meta.collector+' — '+t.rep],['Teksto / Text', KAS_VERSION+' ('+meta.lang+') · SHA-256 '+(meta.text_sha256||'').slice(0,16)+'… · slides 1-5 all shown']];
-  x.fillStyle='#f8fafc'; x.fillRect(60,y-26,W-120,facts.length*30+20); x.strokeStyle='#e5e7eb'; x.strokeRect(60,y-26,W-120,facts.length*30+20);
-  for(const [k,v] of facts){ x.font='bold 17px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, 80, y); x.font='17px sans-serif'; x.fillStyle='#111'; wrap(v, 330, y, W-410, 22, '17px sans-serif'); y+=30; }
-  y+=30;
-  x.font='bold 19px sans-serif'; x.fillStyle='#111'; x.fillText(t.head, 60, y); y+=26;
-  const terms=t.terms.map((s,i)=>(i===10&&meta.mode==='old')?t.na11:strip(s));
-  for(let i=0;i<terms.length;i++){ y=wrap((i+1)+'. '+terms[i], 60, y, W-120, 19, '14.5px sans-serif', (i===10&&meta.mode==='old')?'#6b7280':'#111')+6; if(y>H-420) break; }
-  const by=Math.max(y+20, H-400);
-  x.strokeStyle='#d1d5db'; x.beginPath(); x.moveTo(60,by); x.lineTo(W-60,by); x.stroke();
-  x.font='bold 16px sans-serif'; x.fillStyle='#111'; x.fillText(t.signH+' — '+strip(t.signP), 60, by+30);
-  x.font='15px sans-serif'; x.fillStyle='#374151'; x.fillText(t.host+': '+meta.owner_name, 60, by+60); x.fillText(t.forSpawn+': '+meta.collector+' ('+t.rep+')', 60, by+84);
-  x.fillText(t.date+': '+meta.signed_label+' · '+t.place+': '+(meta.vendo_addr||meta.vendo_label), 60, by+108);
-  try{ const sig=await createImageBitmap(sigBlob); const sw=520, sh=Math.min(220, Math.round(sw*sig.height/sig.width)); x.strokeStyle='#94a3b8'; x.strokeRect(60,by+130,sw+20,sh+20); x.drawImage(sig,70,by+140,sw,sh); }catch(_){}
-  x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText(t.host+' — '+strip(t.sigHint).split('.')[0], 60, by+130+240+16);
-  if(idBlob){ try{ const im=await createImageBitmap(idBlob); const bw=520, bh=Math.round(bw*im.height/im.width); const hh=Math.min(bh,260); x.drawImage(im, W-60-bw, by+130, bw, hh); x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText((meta.id_mode==='holding'?'Litrato: Gibilinan nga naggunit sa ID':'Litrato: ID')+' · office only', W-60-bw, by+130+hh+16); }catch(_){} }
-  else { x.font='13px sans-serif'; x.fillStyle='#6b7280'; x.fillText('Walay litrato / no photo (owner declined)', W-60-520, by+150); }
-  x.font='12px sans-serif'; x.fillStyle='#9ca3af'; x.fillText('Spawn Harvest '+APP_BUILD+' · signed on phone · '+meta.signed_at, 60, H-30);
-  return await new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',0.85));
+  function measure(text, maxW, lh, font){ x.font=font; const words=String(text).split(/\s+/); let line='', n=0; for(const w of words){ const test=line?line+' '+w:w; if(x.measureText(test).width>maxW && line){ n++; line=w; } else line=test; } return (n+(line?1:0))*lh; }
+  const L={ no: en?'Agreement No.':'Kasabutan No.', noPending: en?'assigned by the office system on save':'ihatag sa sistema sa opisina human ma-save', parties: en?'This agreement is between SPAWN INTERNET (Lalawan, Dicayas, Dipolog City · 0997 718 5230), represented by its authorized employee named below, and the HOST named below, for the vendo machine named below.':'Kini nga kasabutan tali sa SPAWN INTERNET (Lalawan, Dicayas, Dipolog City · 0997 718 5230), girepresentahan sa iyang awtorisado nga empleyado sa ubos, ug sa GIBILINAN sa ubos, alang sa vendo machine sa ubos.',
+    sigHost: en?'Signature of the Host (drawn on the SPAWN phone screen)':'Pirma sa Gibilinan (gihimo sa screen sa cellphone sa SPAWN)', sigSpawn: en?'For SPAWN INTERNET':'Para sa SPAWN INTERNET', byLogin: en?'Present and recorded through the Spawn Harvest app, login':'Presente ug narekord pinaagi sa Spawn Harvest app, login', namePerOffice: en?'full name per office record':'tibuok ngalan sumala sa record sa opisina',
+    annex: en?'ANNEX — identification photo (office copy only, R.A. 10173)':'ANNEX — litrato sa pag-ila (kopya sa opisina lamang, R.A. 10173)', annexNone: en?'No photo — the Host declined. The signature above stands on its own (R.A. 8792).':'Walay litrato — wala mosugot ang Gibilinan. Ang pirma sa ibabaw balido gihapon (R.A. 8792).',
+    verify: en?'VERIFICATION':'PAMATUOD', vText: en?'Text shown':'Teksto nga gipakita', vHash:'SHA-256', vSlides: en?'All 5 screens shown before signing':'Tanang 5 ka screen gipakita una mopirma', vGps:'GPS', vTime: en?'Signed (phone time)':'Gipirmahan (oras sa phone)', vApp:'App', vDev: en?'Device':'Device',
+    foot: en?'Generated on the phone at signing. The original record (this page, the signature file and the photo) is kept by Spawn Internet; the Host may ask the office for a copy at any time. Page 1 of 1.':'Gihimo sa phone sa pagpirma. Ang orihinal nga record (kini nga pahina, ang pirma ug ang litrato) gitipigan sa Spawn Internet; ang Gibilinan mahimong mangayo og kopya sa opisina bisan kanus-a. Pahina 1 sa 1.' };
+  // ── header ──
+  x.fillStyle='#0E47C4'; x.fillRect(0,0,W,10);
+  let y=M+26;
+  x.font='bold 30px sans-serif'; x.fillStyle='#111'; x.textAlign='left'; x.fillText(t.title, M, y);
+  x.font='16px sans-serif'; x.fillStyle='#374151'; x.fillText('SPAWN INTERNET · Lalawan, Dicayas, Dipolog City · 0997 718 5230', M, y+26);
+  // number box, top right
+  const nbW=300, nbX=W-M-nbW; x.strokeStyle='#111'; x.lineWidth=1.2; x.strokeRect(nbX, M-8, nbW, 74);
+  x.font='bold 12px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.no.toUpperCase(), nbX+12, M+12);
+  x.font='bold 22px sans-serif'; x.fillStyle='#111'; x.fillText(meta.is_test?'TEST':'— — —', nbX+12, M+40);
+  x.font='11px sans-serif'; x.fillStyle='#6b7280'; x.fillText(meta.is_test?'test signing — not a real agreement':L.noPending, nbX+12, M+58);
+  y+=62;
+  y=wrap(L.parties, M, y, W-2*M, 20, '14.5px sans-serif', '#111')+8;
+  // ── facts table ──
+  const facts=[[t.fOwner, meta.owner_name+(meta.owner_phone?' · '+meta.owner_phone:'')],[t.fVendo, meta.vendo_label+(meta.vendo_addr?' · '+meta.vendo_addr:'')],[t.fSplit,t.split],[t.fHarvest,t.harvest],[t.fStart, meta.start_label+(meta.start_source&&meta.start_source!=='new'&&meta.start_source!=='host'&&meta.start_source!=='unknown'?'  ('+(KAS_T[meta.lang][{record:'srcRecord',book:'srcBook',first_harvest:'srcHarvest',unknown:'srcUnknown'}[meta.start_source]]||meta.start_source)+')':'')],[t.date, meta.signed_label+' · '+t.place+': '+(meta.vendo_addr||meta.vendo_label)],[t.forSpawn, meta.collector+' — '+t.rep]];
+  const rowH=27, tblH=facts.length*rowH+12;
+  x.fillStyle='#f8fafc'; x.fillRect(M, y, W-2*M, tblH); x.strokeStyle='#d1d5db'; x.strokeRect(M, y, W-2*M, tblH);
+  let fy=y+24; for(const [k,v] of facts){ x.font='bold 14px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, M+14, fy); wrap(v, M+260, fy, W-2*M-280, 18, '14.5px sans-serif', '#111'); fy+=rowH; }
+  y+=tblH+26;
+  // ── terms: fill the page down to the signing area; shrink the font if the text runs long ──
+  const SIGN_H=560; const limit=H-M-SIGN_H;
+  const terms=t.terms.map((s,i)=>(i+1)+'. '+((i===10&&meta.mode==='old')?t.na11:strip(s)));
+  let font=16, lh=21;
+  for(;;){ let need=0; for(const tm of terms) need+=measure(tm, W-2*M, lh, font+'px sans-serif')+5; if(y+30+need<=limit || font<=12) break; font-=1; lh-=1; }
+  x.font='bold 15px sans-serif'; x.fillStyle='#111'; x.fillText(t.head, M, y); y+=24;
+  for(let i=0;i<terms.length;i++){ y=wrap(terms[i], M, y, W-2*M, lh, font+'px sans-serif', (i===10&&meta.mode==='old')?'#6b7280':'#111')+5; }
+  // ── signing area ──
+  let sy=Math.max(y+14, limit+10);
+  x.strokeStyle='#9ca3af'; x.lineWidth=1; x.beginPath(); x.moveTo(M,sy); x.lineTo(W-M,sy); x.stroke(); sy+=26;
+  sy=wrap(t.signH+' — '+strip(t.signP), M, sy, W-2*M, 19, 'bold 14px sans-serif', '#111')+8;
+  const colW=(W-2*M-40)/2, boxH=150, lx=M, rx=M+colW+40;
+  // left: host signature
+  x.strokeStyle='#94a3b8'; x.strokeRect(lx, sy, colW, boxH);
+  try{ const sig=await createImageBitmap(sigBlob); const k=Math.min((colW-20)/sig.width, (boxH-16)/sig.height); const dw=Math.round(sig.width*k), dh=Math.round(sig.height*k); x.drawImage(sig, lx+Math.round((colW-dw)/2), sy+Math.round((boxH-dh)/2), dw, dh); }catch(_){}
+  x.strokeStyle='#111'; x.beginPath(); x.moveTo(lx, sy+boxH+34); x.lineTo(lx+colW, sy+boxH+34); x.stroke();
+  x.font='bold 15px sans-serif'; x.fillStyle='#111'; x.fillText(meta.owner_name, lx, sy+boxH+28);
+  x.font='12px sans-serif'; x.fillStyle='#374151'; x.fillText(t.host+' · '+L.sigHost, lx, sy+boxH+52);
+  x.fillText(t.date+': '+meta.signed_label, lx, sy+boxH+70);
+  // right: Spawn's representative
+  x.strokeStyle='#e5e7eb'; x.strokeRect(rx, sy, colW, boxH);
+  x.font='12px sans-serif'; x.fillStyle='#6b7280'; wrap(L.byLogin+' "'+meta.collector+'", '+t.rep+'. '+(meta.gps?('GPS '+meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m.'):''), rx+12, sy+26, colW-24, 17, '12.5px sans-serif', '#374151');
+  x.strokeStyle='#111'; x.beginPath(); x.moveTo(rx, sy+boxH+34); x.lineTo(rx+colW, sy+boxH+34); x.stroke();
+  x.font='bold 15px sans-serif'; x.fillStyle='#111'; x.fillText(meta.collector, rx, sy+boxH+28);
+  x.font='12px sans-serif'; x.fillStyle='#374151'; x.fillText(L.sigSpawn+' · '+t.rep+' ('+L.namePerOffice+')', rx, sy+boxH+52);
+  sy+=boxH+92;
+  // annex (ID photo, kept in proportion) + verification block
+  const axH=H-M-sy-34, axW=colW;
+  x.font='bold 12px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.annex, lx, sy); 
+  if(idBlob){ try{ const im=await createImageBitmap(idBlob); const k=Math.min(axW/im.width, (axH-16)/im.height); const dw=Math.round(im.width*k), dh=Math.round(im.height*k); x.drawImage(im, lx, sy+10, dw, dh); x.strokeStyle='#94a3b8'; x.strokeRect(lx, sy+10, dw, dh); x.font='11px sans-serif'; x.fillStyle='#6b7280'; x.fillText(meta.id_mode==='holding'?(en?'Host holding the ID':'Gibilinan nga naggunit sa ID'):(en?'ID only':'ID lang'), lx+dw+10, sy+24); }catch(_){} }
+  else { x.strokeStyle='#e5e7eb'; x.strokeRect(lx, sy+10, axW, Math.min(axH-16,120)); wrap(L.annexNone, lx+12, sy+40, axW-24, 17, '12.5px sans-serif', '#6b7280'); }
+  x.font='bold 12px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.verify, rx, sy);
+  let vy=sy+22; const vrow=(k,v)=>{ x.font='bold 11.5px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, rx, vy); vy=wrap(v, rx+215, vy, colW-215, 15, '11.5px monospace', '#111'); vy+=4; };
+  vrow(L.vText, KAS_VERSION+' ('+meta.lang+')'); vrow(L.vHash, meta.text_sha256||'—'); vrow(L.vSlides, meta.slides_seen===false?'no':'yes'); vrow(L.vGps, meta.gps?(meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m'):'—'); vrow(L.vTime, meta.signed_at); vrow(L.vApp, 'Spawn Harvest '+APP_BUILD); vrow(L.vDev, (meta.device||'').slice(0,60));
+  // footer
+  x.font='10.5px sans-serif'; x.fillStyle='#9ca3af'; wrap(L.foot, M, H-M+14, W-2*M, 13, '10.5px sans-serif', '#9ca3af');
+  return await new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',0.86));
 }
 async function kasSave(){
   if(!_kas) return; const d=_kas, t=kasT(), vid=d.vid;
