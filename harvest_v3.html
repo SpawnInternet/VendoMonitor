@@ -38,6 +38,12 @@
                           filled in on the card when it lands. Nothing waits on the network any more.
      v14.23 (2027-01-02): the saved card after signing is English with a "Bisaya" button that flips it (and back) — Wendell.
      v14.24 (2027-01-02): English card says "Agreement saved", not "Kasabutan saved" (Wendell).
+     v14.25 (2027-01-02): FULL-SCREEN camera like Conota (Wendell: "I clicked the button, no camera popped up — build it like
+                          Conota, full screen if needed"). In photo mode every Get GPS entry (vendo-screen button, identity
+                          box, submit blocker, coin-sheet note, inline camera button) opens #cam-full: live camera filling the
+                          screen, vendo name on top, live coordinates + accuracy + clock at the bottom, big shutter; after the
+                          shot a stamped preview with "Use this picture" (enabled once the GPS lands) / "Retake". A camera that
+                          cannot open shows the reason full screen and logs it (pwa_logs 'error'), not a 4-second toast.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -955,7 +961,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <div id="photo-gps-badge" style="position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600"></div>
       </div>
       <!-- Open camera button -->
-      <button class="btn btn-teal" id="camera-open-btn" onclick="openCamera()" style="margin-bottom:8px">📷 Open Camera (optional)</button>
+      <button class="btn btn-teal" id="camera-open-btn" onclick="(typeof _gpsPhotoRequired==='function'&&_gpsPhotoRequired()&&_gpsReqMode()!=='off')?camFullOpen():openCamera()" style="margin-bottom:8px">📷 Open Camera (optional)</button>
       <!-- GPS action buttons (copy + maps) -->
       <div id="gps-actions" style="display:none;margin-top:6px;gap:8px;flex-wrap:wrap">
         <button onclick="copyGPS()" style="flex:1;padding:8px 10px;background:#f0f9ff;border:1.5px solid #bae6fd;border-radius:8px;font-size:12px;font-weight:700;color:#0369a1;cursor:pointer;font-family:inherit">📋 Copy coords</button>
@@ -1154,6 +1160,31 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 </div>
 <!-- v14.16: GPS REQUIRED before submit (switch harvest_gps_required: off | shadow | on | names). A fresh reading at the vendo, even when
      GPS is already on file; or skip with a reason + the collector's own PIN (logged). Wendell 2027-01-02. -->
+<!-- v14.25: full-screen camera (photo mode) — the picture IS the GPS -->
+<div id="cam-full" style="display:none;position:fixed;inset:0;background:#000;z-index:10050;flex-direction:column;color:#fff">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(0,0,0,.6)">
+    <div id="cam-full-name" style="font-weight:800;font-size:15px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Vendo</div>
+    <button type="button" onclick="camFullClose()" style="background:none;border:0;color:#fff;font-size:26px;line-height:1;padding:0 4px">✕</button>
+  </div>
+  <div style="flex:1;position:relative;min-height:0">
+    <video id="cam-full-video" autoplay playsinline muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000"></video>
+    <img id="cam-full-preview" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000">
+    <div id="cam-full-msg" style="display:none;position:absolute;inset:0;padding:40px 22px;text-align:center;font-size:16px;line-height:1.5;white-space:pre-line"></div>
+  </div>
+  <div style="background:rgba(0,0,0,.78);padding:10px 14px 18px">
+    <div id="cam-full-l1" style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">—</div>
+    <div id="cam-full-l2" style="font-size:13px;color:#d1d5db">—</div>
+    <div id="cam-full-l3" style="font-size:16px;font-weight:800;color:#4ade80">Searching satellites…</div>
+    <div id="cam-full-l4" style="font-size:12px;color:#fbbf24;margin-bottom:12px">—</div>
+    <div id="cam-full-live" style="display:flex;justify-content:center">
+      <button type="button" id="cam-full-shutter" onclick="camFullSnap()" aria-label="Take the picture" style="width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:#e11d48;box-shadow:0 0 0 4px rgba(255,255,255,.25)"></button>
+    </div>
+    <div id="cam-full-after" style="display:none;gap:10px">
+      <button class="btn" type="button" onclick="camFullRetake()" style="flex:1;background:#374151;color:#fff;font-weight:700;padding:14px;margin:0">↻ Retake</button>
+      <button class="btn" type="button" id="cam-full-use" onclick="camFullUse()" style="flex:2;background:#16a34a;color:#fff;font-weight:800;padding:14px;margin:0">✅ Use this picture</button>
+    </div>
+  </div>
+</div>
 <div class="confirm-overlay" id="gps-req-overlay">
   <div class="confirm-sheet">
     <div class="confirm-handle"></div>
@@ -1509,7 +1540,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.24';
+const APP_BUILD = 'v14.25';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -4536,8 +4567,8 @@ function stampOverlay(canvas, gps){
   ctx.textAlign='left';
 }
 
-function snapPhoto(){
-  const video=document.getElementById('camera-video');
+function snapPhoto(srcVideo){
+  const video=srcVideo||document.getElementById('camera-video');   // v14.25: full-screen camera passes its own video
   const canvas=document.getElementById('camera-canvas');
   const MAX_W=960;
   const rawW=video.videoWidth||1280, rawH=video.videoHeight||720;
@@ -4568,7 +4599,7 @@ function snapPhoto(){
     document.getElementById('photo-gps-badge').textContent='Getting GPS…';
     const dl=document.getElementById('photo-download-btn');
     if(dl){dl.href=url;dl.download=_photoFilename();}
-    closeCamera();
+    if(srcVideo){ try{ camFullAfterSnap(canvas); }catch(_){} } else closeCamera();   // v14.25
   },'image/jpeg',0.85);
 
   // Best-of-3 GPS — re-stamp once GPS is known
@@ -4580,6 +4611,7 @@ function snapPhoto(){
     const src=window._cleanPhotoCanvas||canvas;
     ctx2.drawImage(src,0,0,canvas.width,canvas.height);
     stampOverlay(canvas, gps);
+    try{ camFullPreviewUpdate(canvas, gps); }catch(_){}   // v14.25
     canvas.toBlob(blob=>{
       capturedPhotoBlob=blob;
       const url=URL.createObjectURL(blob);
@@ -4604,8 +4636,8 @@ function _photoFilename(){
 // keep the last minute of readings, and seed the real capture with them. Offline makes no difference: the chip needs no signal.
 let _gpsWarmId=null, _gpsWarmT=null; const _gpsWarmBuf=[];
 function _gpsWarmOn(){ try{ return typeof _gpsReqMode==='function' && _gpsReqMode()!=='off'; }catch(_){ return false; } }
-function _gpsWarmStart(){
-  if(!_gpsWarmOn() || !navigator.geolocation || _gpsWarmId!==null) return;
+function _gpsWarmStart(force){
+  if((!force && !_gpsWarmOn()) || !navigator.geolocation || _gpsWarmId!==null) return;
   try{
     _gpsWarmId=navigator.geolocation.watchPosition(pos=>{
       _gpsWarmBuf.push({lat:pos.coords.latitude,lng:pos.coords.longitude,acc:pos.coords.accuracy,t:Date.now()});
@@ -5116,12 +5148,81 @@ function gpsReqGetFromSheet(){
   try{ v4GetGps(); }catch(_){}
 }
 // v14.18: open the camera (photo + GPS) and bring it into view
-function _gpsOpenCameraScroll(){
-  try{ const w=document.getElementById('camera-wrap'); if(w && w.style.display!=='none'){ w.scrollIntoView({behavior:'smooth',block:'center'}); return; } }catch(_){}   // already open
-  try{ openCamera(); }catch(_){}
-  try{ _gpsNoteWatch(); }catch(_){}
-  setTimeout(()=>{ const w=document.getElementById('camera-wrap'); const b=document.getElementById('camera-open-btn'); const el=(w&&w.style.display!=='none')?w:b; if(el) try{ el.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){} },250);
+function _gpsOpenCameraScroll(){ camFullOpen(); try{ _gpsNoteWatch(); }catch(_){} }   // v14.25: full screen, always
+
+// ── FULL-SCREEN CAMERA (v14.25) ─────────────────────────────────────────────
+let _camFullStream=null, _camFullTimer=null, _camFullMode='live';
+function camFullOpen(){
+  const o=document.getElementById('cam-full'); if(!o){ openCamera(); return; }
+  if(!currentItem){ toast('Open a vendo first'); return; }
+  _camFullMode='live'; o.style.display='flex';
+  document.getElementById('cam-full-name').textContent=currentItem.sheet_name||currentItem.tg_name||'Vendo';
+  document.getElementById('cam-full-preview').style.display='none'; document.getElementById('cam-full-video').style.display='';
+  document.getElementById('cam-full-live').style.display='flex'; document.getElementById('cam-full-after').style.display='none';
+  document.getElementById('cam-full-msg').style.display='none';
+  clearInterval(_camFullTimer); _camFullTimer=setInterval(camFullTick,500); camFullTick();
+  try{ _gpsWarmStart(true); }catch(_){}
+  try{ pwLog('gps-camera','full-screen camera opened',{vendo_id:currentItem.vendo_id,item_id:currentItem.id,collector:selectedCollector||null,app_build:APP_BUILD}); }catch(_){}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ camFullMsg('❌ This browser cannot open the camera.\nOpen the app in Chrome.'); return; }
+  camFullStopStream();
+  navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}},audio:false})
+    .then(st=>{ _camFullStream=st; const v=document.getElementById('cam-full-video'); v.srcObject=st; try{ v.play(); }catch(_){} })
+    .catch(err=>{
+      camFullMsg('❌ Camera could not open ('+((err&&err.name)||'error')+').\n\nChrome → ⋮ → Settings → Site settings → Camera → Allow, then tap Get GPS again.');
+      try{ pwLog('error','full-screen camera failed',{name:err&&err.name,msg:err&&err.message,vendo_id:currentItem&&currentItem.vendo_id,app_build:APP_BUILD}); }catch(_){}
+    });
 }
+function camFullMsg(t){ const m=document.getElementById('cam-full-msg'); if(m){ m.textContent=t; m.style.display='block'; } const l=document.getElementById('cam-full-live'); if(l) l.style.display='none'; }
+function camFullTick(){
+  if(!currentItem) return;
+  const d2=n=>String(n).padStart(2,'0'), now=new Date();
+  document.getElementById('cam-full-l1').textContent=(currentItem.sheet_name||currentItem.tg_name||'Vendo')+' · '+(currentItem.address||currentItem.barangay||'')+(currentItem.contact_number?' · '+currentItem.contact_number:'');
+  document.getElementById('cam-full-l2').textContent=d2(now.getDate())+'.'+d2(now.getMonth()+1)+'.'+now.getFullYear()+' '+d2(now.getHours())+':'+d2(now.getMinutes())+':'+d2(now.getSeconds())+(selectedCollector?' · '+selectedCollector:'');
+  const l3=document.getElementById('cam-full-l3'), l4=document.getElementById('cam-full-l4');
+  if(_camFullMode==='live'){
+    const r=_gpsWarmBuf.length?_gpsWarmBuf[_gpsWarmBuf.length-1]:null;
+    if(r && Date.now()-r.t<30000){ l3.textContent=r.lat.toFixed(5)+', '+r.lng.toFixed(5)+'   ±'+Math.round(r.acc)+' m'; l4.textContent = r.acc<=20 ? '✅ GPS ready — take the picture of the vendo' : '📡 GPS still sharpening (±'+Math.round(r.acc)+' m) — you can shoot now, it keeps improving'; }
+    else { l3.textContent='Searching satellites…'; l4.textContent='📡 Stand in the open. The GPS is being found while the camera is open.'; }
+  } else {
+    const lbl=document.getElementById('gps-status-lbl'); l4.textContent=lbl?lbl.textContent:'';
+    if(capturedGPS&&capturedGPS.viaPhoto) l3.textContent=capturedGPS.lat.toFixed(5)+', '+capturedGPS.lng.toFixed(5)+'   ±'+capturedGPS.acc+' m';
+  }
+}
+function camFullSnap(){
+  const v=document.getElementById('cam-full-video'); if(!v||!v.videoWidth){ toast('Camera still opening…',1500); return; }
+  _camFullMode='preview';
+  snapPhoto(v);
+}
+function camFullAfterSnap(canvas){   // first stamp drawn (GPS pending) → show the preview
+  camFullStopStream();
+  const img=document.getElementById('cam-full-preview'); img.src=canvas.toDataURL('image/jpeg',0.8); img.style.display='';
+  document.getElementById('cam-full-video').style.display='none';
+  document.getElementById('cam-full-live').style.display='none'; document.getElementById('cam-full-after').style.display='flex';
+  const use=document.getElementById('cam-full-use');
+  if(capturedGPS&&capturedGPS.viaPhoto&&capturedPhotoBlob){ use.disabled=false; use.textContent='✅ Use this picture'; }
+  else { use.disabled=true; use.textContent='⏳ Getting GPS…'; }
+}
+function camFullPreviewUpdate(canvas, gps){   // GPS landed → re-stamped picture
+  const o=document.getElementById('cam-full'); if(!o||o.style.display==='none'||_camFullMode!=='preview') return;
+  document.getElementById('cam-full-preview').src=canvas.toDataURL('image/jpeg',0.8);
+  const use=document.getElementById('cam-full-use');
+  if(gps){ use.disabled=false; use.textContent='✅ Use this picture'; } else { use.disabled=true; use.textContent='❌ No GPS — retake in the open'; }
+}
+function camFullRetake(){
+  capturedPhotoBlob=null; capturedGPS=null;
+  try{ document.getElementById('photo-thumb-wrap').style.display='none'; const l=document.getElementById('gps-status-lbl'); l.className='gps-status'; l.textContent='No GPS yet — tap 📍 Get GPS'; document.getElementById('gps-actions').style.display='none'; }catch(_){}
+  try{ gpsReqRenderNote(); }catch(_){}
+  camFullOpen();
+}
+function camFullUse(){
+  camFullClose();
+  try{ gpsReqRenderNote(); }catch(_){}
+  try{ const w=document.getElementById('photo-thumb-wrap'); if(w) w.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){}
+  toast('✅ Picture + GPS kept for this harvest',2500);
+}
+function camFullStopStream(){ if(_camFullStream){ try{ _camFullStream.getTracks().forEach(t=>t.stop()); }catch(_){} _camFullStream=null; } }
+function camFullClose(){ camFullStopStream(); clearInterval(_camFullTimer); const o=document.getElementById('cam-full'); if(o) o.style.display='none'; }
+
 function _gpsNoteWatch(){
   clearInterval(_gpsNoteTimer); const t0=Date.now();
   _gpsNoteTimer=setInterval(()=>{
