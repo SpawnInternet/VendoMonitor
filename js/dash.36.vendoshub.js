@@ -27,7 +27,7 @@
   const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {} };
+                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {} };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nophone = s => String(s == null ? '' : s).replace(/\+?\d[\d\s-]{8,}\d/g, m => m.replace(/\D/g, '').length >= 9 ? '' : m).replace(/\s+-\s+-/g, ' -').trim();
@@ -201,7 +201,7 @@
     const replying = st.reply === b.id;
     return '<div class="vh-slide" data-open="' + b.id + '">'
       + '<div class="vh-who">' + icon(b.employee_id) + ' <b>' + esc(b.employee || b.employee_id) + '</b><span class="vh-mu"> · ' + (b.kind === 'report' ? 'report · ' : 'question · ') + esc(ago(b.at)) + ' ago</span></div>'
-      + body(b)
+      + '<div class="vh-sbody">' + body(b) + '</div>'
       + '<div class="vh-row">' + actions(b, opts)
       + '<button class="vh-btn" data-reply="' + b.id + '">💬 Reply</button><a href="#" class="vh-link" data-open="' + b.id + '">Open in Agents ›</a></div>'
       + (replying ? '<div class="vh-row"><input class="vh-in" data-rtext="' + b.id + '" placeholder="Your reply…"><button class="vh-btn vh-pri" data-send="' + b.id + '">Send</button><button class="vh-btn" data-rcancel="1">Cancel</button></div>' : '')
@@ -234,11 +234,62 @@
     const p = String(text || '').match(/^SPAWN VENDO post by (.+?) \((.+?)\)/); if (p) { f.poster = p[1]; f.posted = p[2]; }
     return f;
   }
+  // A report read into blocks: a line that ends with ":" followed by "• …" lines is a section (its count from "(N"); every other
+  // line is a paragraph. A row's name = the part before " (" / " - " / ": " / " ₱", or the bracket content for "Router VLAN n (Name - …)".
+  function parseReport(text) {
+    const L = String(text || '').split('\n'), out = []; let sec = null;
+    L.forEach(ln => {
+      const t = ln.trim();
+      if (!t) { sec = null; return; }
+      if (/^[•\-]\s/.test(t) || t === '(none)') {
+        if (!sec) { sec = { type: 'sec', title: '', count: null, items: [] }; out.push(sec); }
+        if (t !== '(none)') sec.items.push(rowOf(t.replace(/^[•\-]\s*/, '')));
+        return;
+      }
+      if (/:$/.test(t)) { sec = { type: 'sec', title: t.replace(/:$/, ''), count: (t.match(/\((\d+)/) || [])[1] || null, items: [] }; out.push(sec); return; }
+      sec = null; out.push({ type: 'p', text: t });
+    });
+    return out.filter(b => b.type === 'p' || b.items.length || b.title);
+  }
+  function rowOf(raw) {
+    let name = raw, lane = raw.match(/^(Spawnfi-\S+|SpawnFi-\S+)\s+VLAN\s+(\d+)\s*\((.+)\)\s*$/i);
+    if (lane) name = lane[3];
+    if (/^#\d+/.test(name)) return { raw, name: '', meta: raw };
+    name = name.split(/\s+\(|\s+-\s+|:\s|\s+—\s+|\s+₱|\s+·\s/)[0].trim();
+    const meta = raw.slice(raw.indexOf(name) + name.length).replace(/^[\s:—·-]+/, '').trim();
+    return { raw, name: name.length >= 3 ? name : '', meta: lane ? (lane[1].replace(/^spawnfi-/i, '') + ' VLAN ' + lane[2] + ' · ' + meta) : meta };
+  }
+  const tone = t => /^(🔴|⛔)/.test(t) ? 'red' : /^(⚠|🟠|📡|🕒)/.test(t) ? 'amb' : /^✅/.test(t) ? 'ok' : /^ℹ/.test(t) ? 'inf' : /^[A-Z][A-Z ]+(\(\d+\))?$/.test(t) ? 'head' : '';
+  function reportHtml(b) {
+    const blocks = parseReport(nophone(b.text)); if (!blocks.length) return '';
+    const recon = /income|short|harvest/i.test(b.employee_id || '');
+    return '<div class="vh-rep-body vh-noopen">' + blocks.map((k, bi) => {
+      if (k.type === 'p') return '<div class="vh-p vh-p-' + tone(k.text) + '">' + esc(k.text) + '</div>';
+      const key = b.id + ':' + bi, open = !!st.secOpen[key], rows = open ? k.items : k.items.slice(0, 5), hid = k.items.length - rows.length;
+      return '<div class="vh-sec">' + (k.title ? '<div class="vh-sec-h"><span>' + esc(k.title.replace(/\s*\(\d+[^)]*\)/, '')) + '</span>' + (k.count ? '<span class="vh-cnt">' + esc(k.count) + '</span>' : '') + '</div>' : '')
+        + (k.items.length ? rows.map(r => '<div class="vh-it' + (r.name ? '' : ' vh-it-plain') + '">' + (r.name ? '<span class="vh-it-n">' + esc(r.name) + '</span><span class="vh-it-m">' + esc(r.meta) + '</span><button class="vh-it-go" data-find="' + esc(r.name) + '" data-recon="' + (recon ? 1 : 0) + '" title="Open the vendo card">Open ›</button>' : '<span class="vh-it-m">' + esc(r.raw) + '</span>') + '</div>').join('') : '<div class="vh-mu">none</div>')
+        + (hid > 0 ? '<a href="#" class="vh-more" data-sec="' + esc(key) + '">+' + hid + ' more</a>' : open && k.items.length > 5 ? '<a href="#" class="vh-more" data-sec="' + esc(key) + '">show less</a>' : '')
+        + '</div>';
+    }).join('') + '</div>' + chartHtml(chartOf(b.text));
+  }
+  // Open ›: one matching vendo → its card straight away (Recon tab for money reports); several or none → the hub search with the name
+  async function findVendo(name, recon, btn) {
+    btn.disabled = true; btn.textContent = '…';
+    try {
+      const like = encodeURIComponent('*' + name.replace(/[%_,()*]/g, ' ') + '*');
+      const v = await get('vendos?status=neq.merged&or=(sheet_name.ilike.' + like + ',tg_name.ilike.' + like + ',owner_name.ilike.' + like + ')&select=id,sheet_name,tg_name,area&limit=3');
+      if (v && v.length === 1) { openCard(v[0].id, v[0].sheet_name || v[0].tg_name, v[0].area, recon); return; }
+      const q = document.getElementById('vh-q'); if (q) { q.value = name; q.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      search(name);
+    } catch (e) { toast('Search failed: ' + e.message); }
+    finally { btn.disabled = false; btn.textContent = 'Open ›'; }
+  }
   const short = s => String(s || '').replace(/\s*piso\s*wifi\s*$/i, '').trim() || s;
   function plainText(b) {
     const t = nophone(b.text), long = t.length > 380 && st.expand !== b.id, shown = long ? t.slice(0, 380).replace(/\s+\S*$/, '') + '…' : t;
     return '<div class="vh-stext' + (b.kind === 'report' || t.length > 140 ? ' vh-rep' : '') + '">' + esc(shown) + (long ? ' <a href="#" class="vh-more" data-expand="' + b.id + '">more</a>' : '') + '</div>' + (b.kind === 'report' ? chartHtml(chartOf(t)) : '');
   }
+  function reportOrText(b) { if (b.kind !== 'report') return plainText(b); const h = reportHtml(b); return h || plainText(b); }
   function body(b) {
     if (b.kind === 'question' && b.topic === 'spawnfi_link') {
       const p = parseLink(b.text); if (!p.best) return plainText(b);
@@ -260,7 +311,7 @@
         + (p.read_as ? '<div class="vh-why">Read as: ' + esc(nophone(p.read_as)) + (p.lines.length ? ' · ' + esc(p.lines.join(' ')) : '') + '</div>' : '')
         + '</div>';
     }
-    return plainText(b);
+    return reportOrText(b);
   }
   // buttons per kind; the decide function each one reaches is chosen in tap()
   const LBL = { create: 'Create vendo', merge: 'Same vendo', ignore: 'Ignore', flag: 'Flag for pull-out', active: "It's still there", apply: 'Yes', no: 'No' };
@@ -399,6 +450,8 @@
     host.querySelectorAll('[data-fcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.field = null; draw(); });
     host.querySelectorAll('[data-fsend]').forEach(b => b.onclick = e => { e.stopPropagation(); const i = host.querySelector('[data-ftext="' + b.dataset.fsend + '"]'); sendField(st.bubbles.find(x => String(x.id) === b.dataset.fsend), i ? i.value : '', b); });
     host.querySelectorAll('[data-ftext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-fsend="' + i.dataset.ftext + '"]').click(); }; });
+    host.querySelectorAll('[data-find]').forEach(b => b.onclick = e => { e.stopPropagation(); findVendo(b.dataset.find, b.dataset.recon === '1', b); });
+    host.querySelectorAll('[data-sec]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.secOpen[a.dataset.sec] = !st.secOpen[a.dataset.sec]; clearTimeout(st.slideTimer); draw(); });
     host.querySelectorAll('.vh-cands summary').forEach(sm => sm.onclick = e => { e.stopPropagation(); clearTimeout(st.slideTimer); });
     host.querySelectorAll('[data-rtext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-send="' + i.dataset.rtext + '"]').click(); }; });
   }
@@ -497,7 +550,20 @@
 .vh-show:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:linear-gradient(90deg,#f5c400,#22c55e,#14b8a6,#1B6BE0,#a0197a)}
 .vh-show-h{display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:10px}.vh-show-h .vh-link{margin-left:auto}
 .vh-empty{flex:1;display:flex;align-items:center;justify-content:center;color:#475569;font-size:15px;text-align:center;padding:20px}
-.vh-slide{flex:1;display:flex;flex-direction:column;gap:10px;cursor:pointer}
+.vh-slide{flex:1;display:flex;flex-direction:column;gap:10px;cursor:pointer;min-height:0}
+.vh-sbody{max-height:min(56vh,600px);overflow:auto;padding-right:4px;scrollbar-width:thin}
+.vh-rep-body{display:flex;flex-direction:column;gap:8px;font-size:13.5px;color:#1e293b}
+.vh-p{padding:6px 10px;border-radius:10px;background:#f6f8fe;line-height:1.4}
+.vh-p-red{background:#fdecec;border-left:3px solid #dc2626}.vh-p-amb{background:#fff7e6;border-left:3px solid #f59e0b}.vh-p-ok{background:#eafaf0;border-left:3px solid #16a34a}.vh-p-inf{background:#eef4ff;border-left:3px solid #1B6BE0}
+.vh-p-head{background:transparent;padding:2px 0;font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#64708c}
+.vh-sec{background:#fff;border:1px solid #e3e8f4;border-radius:14px;padding:8px 10px}
+.vh-sec-h{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#334155;margin-bottom:4px}
+.vh-cnt{background:#0b1a4f;color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:800}
+.vh-it{display:grid;grid-template-columns:minmax(120px,38%) 1fr auto;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #f0f3fa}.vh-it:first-of-type{border-top:none}
+.vh-it-plain{grid-template-columns:1fr}
+.vh-it-n{font-weight:800;color:#0b1a4f;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vh-it-m{color:#64708c;font-size:12.5px;line-height:1.3}
+.vh-it-go{border:1px solid #c9d4ea;background:#fff;color:#1B6BE0;border-radius:999px;padding:4px 10px;font-family:inherit;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap}.vh-it-go:hover{background:#eaf0ff}
 .vh-who{font-size:13px;color:#5b21b6}.vh-who b{font-weight:800}
 .vh-stext.vh-rep{font-size:clamp(14px,1.15vw,16.5px);font-weight:500;line-height:1.5;color:#1e293b}
 .vh-more{color:#1B6BE0;font-weight:700;text-decoration:none;font-size:13px}
@@ -566,6 +632,6 @@ body.vh-on .vg-card-row{border-top:1px dashed rgba(2,90,198,.15);padding-top:8px
     document.head.appendChild(c);
   }
 
-  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost };
+  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost, parseReport };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(start, 1200)); else setTimeout(start, 1200);
 })();
