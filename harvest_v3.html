@@ -6,6 +6,9 @@
      v14.12 (2027-01-02): start date automatic from Spawn's records (ask only when none; "can't recall" allowed), landscape signature pad.
      v14.13 (2027-01-02): English first, Bisaya second (Wendell).
      v14.14 (2027-01-02): document image bottom fixed — photo kept in proportion (cropped, not squashed), captions and footer no longer overlap.
+     v14.15 (2027-01-02): saved confirmation sheet after signing (online + offline); Kasabutan required before submit with PIN override
+                          (switch harvest_agreement_required off | shadow | on | names); skip reason pick list with the amount inside
+                          (switch harvest_skip_reasons) and the last skip shown on the card next round; prettier signed document.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1002,7 +1005,19 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
   <div id="skip-form" style="display:none" class="pending-wrap">
     <div class="pending-title">⏸ Skip reason</div>
-    <textarea id="skip-note" aria-label="Skip reason" aria-label="Skip reason" rows="3" placeholder="e.g. No one home, stall locked, coin slot broken…" style="width:100%;padding:9px;border:1.5px solid #fca5a5;border-radius:7px;font-size:13px;font-family:inherit;resize:none;outline:none;color:var(--text);background:#fff"></textarea>
+    <!-- v14.15 (switch harvest_skip_reasons): pick the reason; "small amount" asks how much was inside, so the next round and the office know. -->
+    <div id="skip-pick" style="display:none">
+      <select id="skip-reason-sel" aria-label="Skip reason" onchange="skipReasonChanged()" style="width:100%;padding:10px;border:1.5px solid #fca5a5;border-radius:7px;font-size:14px;font-family:inherit;color:var(--text);background:#fff;margin-bottom:8px">
+        <option value="">— why is this vendo skipped? —</option>
+        <option value="small">💰 Gamay ra sulod — small amount, harvest next round</option>
+        <option value="nobody">🚪 Walay tawo / sirado — no one home, locked</option>
+        <option value="broken">🔧 Guba — coin slot or vendo broken</option>
+        <option value="notfound">❓ Wala nakit-an — vendo not found</option>
+        <option value="other">✏️ Uban — other (write below)</option>
+      </select>
+      <input id="skip-amt" type="number" inputmode="numeric" min="0" step="1" placeholder="₱ how much is inside? (board / TG)" style="display:none;width:100%;padding:10px;border:1.5px solid #fbbf24;border-radius:7px;font-size:15px;font-weight:700;font-family:inherit;color:var(--text);background:#fffbeb;margin-bottom:8px">
+    </div>
+    <textarea id="skip-note" aria-label="Skip details" rows="3" placeholder="e.g. No one home, stall locked, coin slot broken…" style="width:100%;padding:9px;border:1.5px solid #fca5a5;border-radius:7px;font-size:13px;font-family:inherit;resize:none;outline:none;color:var(--text);background:#fff"></textarea>
     <div style="height:8px"></div>
     <button class="btn btn-outline" style="border-color:#fca5a5;color:var(--red)" onclick="submitSkip()">Save as skipped</button>
   </div>
@@ -1065,6 +1080,43 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <div style="display:flex;gap:10px;margin-top:6px">
       <button class="btn btn-gray" style="flex:1" onclick="v4IdSheetClose()">Back</button>
       <button class="btn" id="v4-idsheet-go" style="flex:2;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff" onclick="v4IdSheetGo()">Save &amp; submit harvest</button>
+    </div>
+  </div>
+</div>
+<!-- v14.15: "saved" confirmation after a Kasabutan signing — the collector sees that it is done (sent) or kept on the phone (no signal). -->
+<div class="confirm-overlay" id="kas-done-overlay" style="align-items:center;padding:16px">
+  <div class="confirm-sheet" id="kas-done-sheet" style="border-radius:20px;text-align:center;padding:28px 22px 24px">
+    <div id="kas-done-icon" style="font-size:54px;line-height:1">✅</div>
+    <div class="confirm-title" id="kas-done-title" style="font-size:20px;margin-top:10px">Saved</div>
+    <div class="confirm-sub" id="kas-done-sub" style="font-size:14px;margin-bottom:10px"></div>
+    <div id="kas-done-no" style="display:none;background:#f1f5f9;border-radius:10px;padding:10px 12px;font-weight:800;font-size:16px;color:#0E47C4;margin-bottom:12px"></div>
+    <div id="kas-done-gps" style="display:none;font-size:12px;color:#b45309;margin-bottom:10px"></div>
+    <button class="btn" type="button" id="kas-done-ok" style="width:100%;background:#16a34a;color:#fff;font-weight:800;padding:14px;font-size:16px" onclick="kasDoneClose()">OK</button>
+  </div>
+</div>
+<!-- v14.15: Kasabutan REQUIRED before submit (switch harvest_agreement_required: off | shadow | on | names). The collector signs now,
+     or skips with a reason + their own 4-digit PIN; every skip is logged for the office. A dead signal never blocks a harvest. -->
+<div class="confirm-overlay" id="agr-req-overlay">
+  <div class="confirm-sheet">
+    <div class="confirm-handle"></div>
+    <div class="confirm-title">📄 Kasabutan required before submit</div>
+    <div class="confirm-sub">This vendo has <b>no signed Kasabutan</b> on file. Sign it now — your coin entries are kept, then tap Submit again.<br><span style="color:#92400e">Wala pay pirmadong Kasabutan kini nga vendo. Pirmaha una.</span></div>
+    <button class="btn" type="button" id="agr-req-sign-btn" style="width:100%;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:14px;margin-bottom:8px" onclick="agrReqSign()">✍ Sign the Kasabutan now</button>
+    <button class="btn btn-gray" type="button" id="agr-req-skip-btn" style="width:100%" onclick="agrReqSkipReveal()">Cannot sign now — skip with PIN…</button>
+    <div id="agr-req-skip-wrap" style="display:none;margin-top:12px;background:#fff7ed;border:1.5px dashed #fb923c;border-radius:12px;padding:12px">
+      <div style="font-size:12px;font-weight:700;color:#9a3412;margin-bottom:6px">Why no Kasabutan today? The office sees this.</div>
+      <select id="agr-req-reason" class="text-input" style="width:100%;margin-bottom:8px">
+        <option value="">— pick a reason —</option>
+        <option value="host_refused">Host refused to sign</option>
+        <option value="host_absent">Host not present — only a household member</option>
+        <option value="host_later">Host wants to read it first / sign next round</option>
+        <option value="owner_unknown">Owner unknown / place changed</option>
+        <option value="other">Other (write below)</option>
+      </select>
+      <input id="agr-req-note" class="text-input" type="text" placeholder="details (required for Other)" autocomplete="off" style="width:100%;margin-bottom:8px">
+      <input id="agr-req-pin" class="text-input" type="password" inputmode="numeric" maxlength="4" placeholder="Your 4-digit PIN" autocomplete="off" style="width:100%;margin-bottom:8px;letter-spacing:.3em;text-align:center">
+      <div id="agr-req-err" style="display:none;color:#b91c1c;font-size:12px;font-weight:700;margin-bottom:8px"></div>
+      <button class="btn" type="button" id="agr-req-go" style="width:100%;background:#fff;border:1.5px solid #fca5a5;color:#b91c1c;font-weight:800" onclick="agrReqSubmit()">Submit harvest without Kasabutan</button>
     </div>
   </div>
 </div>
@@ -1398,7 +1450,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.14';
+const APP_BUILD = 'v14.15';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -3091,7 +3143,8 @@ async function prewarmGroups(groupDefs){
             if(_m.includes(' — ')){ const p=_m.split(' — '); _r=p.shift().trim(); _d=p.join(' — ').trim(); } else { _r=_m.trim(); }
             return {...base, status:'pulled_out', _pulloutReason:_r, _pulloutDetails:_d, _pulloutAt:item.harvested_at||null};
           }
-          return {...base, status:'pending', coins_total:null,coins_free_time:null,coins_free_coins:null,coins_old:null,coins_saloy:null,net_collectible:null,harvested_at:null,collector_note:null};
+          return {...base, status:'pending', coins_total:null,coins_free_time:null,coins_free_coins:null,coins_old:null,coins_saloy:null,net_collectible:null,harvested_at:null,collector_note:null,
+                  _prevSkip:(item.status==='skipped'&&item.collector_note)?String(item.collector_note):null};
         });
         localStorage.setItem('grp_cache_'+g.id, JSON.stringify({g, items}));
         localStorage.setItem('grp_cache_ts_'+g.id, Date.now().toString());
@@ -3304,7 +3357,8 @@ async function startGroup(groupId){
             date_installed: item.date_installed || (cached && cached.date_installed) || null,
         owner_name: item.owner_name || (cached && cached.owner_name) || '',
         contact_number: item.contact_number || (cached && cached.contact_number) || '',
-        coins_total:null,coins_free_time:null,coins_free_coins:null,coins_old:null,coins_saloy:null,net_collectible:null,harvested_at:null,collector_note:null
+        coins_total:null,coins_free_time:null,coins_free_coins:null,coins_old:null,coins_saloy:null,net_collectible:null,harvested_at:null,collector_note:null,
+        _prevSkip:(item.status==='skipped'&&item.collector_note)?String(item.collector_note):null   // v14.15: shown on the card as "Last round"
       };
     });
 
@@ -3742,6 +3796,8 @@ function renderVendoList(){
     const contactBadge=item.contact_number?'':'<span class="pill pill-amber" style="font-size:8px">No contact</span>';
     const netLine=item.status==='harvested'?`<div style="font-size:10px;color:#16a34a;margin-top:2px">Net: ₱${fmt(item.net_collectible)}</div>`:'';
     const noteLine=item.collector_note&&item.status!=='harvested'?`<div style="font-size:10px;color:#92400e;margin-top:2px;background:#fef3c7;padding:2px 6px;border-radius:4px">📝 ${item.collector_note}</div>`:'';
+    // v14.15: what happened last round when this vendo was skipped ("SKIP: Small amount ₱100 — … (2026-12-20)")
+    const prevLine=item._prevSkip&&item.status==='pending'?`<div style="font-size:10px;color:#475569;margin-top:2px;background:#f1f5f9;border-left:3px solid #94a3b8;padding:2px 6px;border-radius:4px">↩ Last round: ${String(item._prevSkip).replace(/^SKIP:\s*/i,'')}</div>`:'';
     const vcodeHtml = item.vendo_code
       ? `<div style="display:inline-block;background:#025AC6;color:#fff;font-size:13px;font-weight:900;padding:3px 10px;border-radius:6px;letter-spacing:.08em;margin-bottom:4px">${item.vendo_code.toUpperCase()}</div>`
       : '';
@@ -3755,7 +3811,7 @@ function renderVendoList(){
         ${distBadge}
         ${lastLine}
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${contactBadge}</div>
-        ${netLine}${noteLine}${gpsBtn}
+        ${netLine}${noteLine}${prevLine}${gpsBtn}
       </div>
       <div style="flex-shrink:0;margin-left:8px">${pill}</div>
       <div style="color:var(--muted);font-size:16px;margin-left:4px">›</div>
@@ -4767,6 +4823,95 @@ function agrRemindSkip(){
   agrRemindClose();
   submitHarvest();
 }
+// v14.15: a switch that is 'on' for everyone, or a names list (canary) that includes this login.
+function _hvOnFor(key){
+  const v=(typeof hvFlag==='function')?hvFlag(key):'';
+  if(v==='on') return true;
+  if(!v||v==='off'||v==='shadow') return false;
+  const me=String(selectedCollector||'').toLowerCase().replace(/^(collect|jobs):/,'');
+  return !!me && String(v).toLowerCase().split(/[,\s]+/).filter(Boolean).indexOf(me)!==-1;
+}
+// ── SAVED SHEET after a Kasabutan signing (v14.15) ──
+// Wendell (2027-01-02): "have a pop up that says it is saved, so the collector can confirm it is done — make sure it works offline too."
+const KAS_DONE_T={
+  en:{ sentT:'Kasabutan saved', sentS:'Signed and sent to the office. This vendo now has an agreement on file.', noL:'Agreement No.', noWait:'The agreement number follows from the office system.', gpsNo:'No GPS fix was captured — the office will see this.',
+       qT:'Saved on this phone', qS:'No signal right now. The signed Kasabutan is kept on this phone and uploads by itself when there is signal. Do not clear the app data.', ok:'OK, done' },
+  ceb:{ sentT:'Na-save ang Kasabutan', sentS:'Gipirmahan ug gipadala na sa opisina. Naa nay kasabutan kini nga vendo.', noL:'Kasabutan No.', noWait:'Mosunod ang numero gikan sa sistema sa opisina.', gpsNo:'Walay GPS nga nakuha — makita kini sa opisina.',
+       qT:'Na-save sa phone', qS:'Walay signal karon. Gitipigan sa phone ang pinirmahang Kasabutan ug mo-upload kini kung naa nay signal. Ayaw i-clear ang app data.', ok:'OK, human na' } };
+function kasDoneShow(kind, info){
+  const o=document.getElementById('kas-done-overlay'); if(!o){ toast(kind==='sent'?'✅ Kasabutan saved':'⚡ Kasabutan saved on phone',3000); return; }
+  const t=KAS_DONE_T[(info&&info.lang)||'en']||KAS_DONE_T.en, sent=kind==='sent';
+  document.getElementById('kas-done-icon').textContent = sent?'✅':'⚡';
+  document.getElementById('kas-done-title').textContent = t[sent?'sentT':'qT'];
+  document.getElementById('kas-done-sub').textContent = t[sent?'sentS':'qS'];
+  const no=document.getElementById('kas-done-no');
+  if(sent){ no.style.display=''; no.textContent = (info&&info.no) ? (t.noL+' '+info.no) : t.noWait; } else no.style.display='none';
+  const g=document.getElementById('kas-done-gps'); g.style.display = (sent && info && info.gps===false) ? '' : 'none'; g.textContent = t.gpsNo;
+  const ok=document.getElementById('kas-done-ok'); ok.textContent=t.ok; ok.style.background = sent?'#16a34a':'#d97706';
+  document.getElementById('kas-done-sheet').style.borderTop = '6px solid '+(sent?'#16a34a':'#d97706');
+  o.classList.add('show');
+  try{ if(navigator.vibrate) navigator.vibrate(sent?[40,40,40]:[80]); }catch(_){}
+}
+function kasDoneClose(){ const o=document.getElementById('kas-done-overlay'); if(o) o.classList.remove('show'); }
+// ── KASABUTAN REQUIRED before submit (v14.15, switch harvest_agreement_required: off | shadow | on | names) ──
+// Wendell (2027-01-02): "the agreement and the GPS should be mandatory to complete the harvest; override only with a PIN."
+// GPS is already required by harvest_v4_guard = on (no override, by decision). This adds the Kasabutan:
+//   shadow → log "would require", save as before.   on → the sheet; sign now, or skip with a reason + the collector's own PIN (logged).
+// A dead signal never blocks a harvest: when the office copy could not be checked this open, the harvest goes through and is logged.
+function _agrReqMode(){
+  const v=(typeof hvFlag==='function')?hvFlag('harvest_agreement_required'):'';
+  if(v==='on'||v==='shadow') return v;
+  return _hvOnFor('harvest_agreement_required') ? 'on' : 'off';
+}
+let _agrReqOverride=null;   // vendo_id the collector skipped with a PIN, this open only
+function _agrReqNeeded(){
+  const mode=_agrReqMode(); if(mode==='off'||!_agrOn()||!currentItem||!currentItem.vendo_id) return null;
+  const vid=currentItem.vendo_id;
+  if(_agrReqOverride===vid) return null;
+  if(currentItem._agreementAt||currentItem._agreementSent) return null;
+  if((offlineQueue||[]).some(q=>(q.type==='agreement'||q.type==='agreement_sign') && q.vendoId===vid)) return null;
+  if(_agrInFlight.has(vid)) return 'wait';
+  if(currentItem._agreementChecked!==true){ if(typeof _agrOnFileKnown==='function' && _agrOnFileKnown(vid)) return null; return 'unchecked'; }
+  return mode;
+}
+function _agrRequiredCheck(){
+  const r=_agrReqNeeded(); if(!r) return false;
+  const base={vendo_id:currentItem.vendo_id, item_id:currentItem.id, collector:selectedCollector||null, app_build:APP_BUILD, mode:_agrReqMode()};
+  if(r==='wait'){ toast('⏳ Kasabutan still sending — wait for the ✅, then Submit',3000); return 'block'; }
+  if(r==='unchecked'){ try{ pwLog('agreement-required','no signal — agreement not checked, harvest allowed',base); }catch(_){} return false; }
+  if(r==='shadow'){ try{ pwLog('agreement-required-shadow','would require Kasabutan before submit',base); }catch(_){} return false; }
+  try{ pwLog('agreement-required','asked for Kasabutan before submit',base); }catch(_){}
+  return agrReqOpen() ? 'block' : false;
+}
+function agrReqOpen(){
+  const o=document.getElementById('agr-req-overlay'); if(!o) return false;
+  document.getElementById('agr-req-skip-wrap').style.display='none';
+  ['agr-req-reason','agr-req-note','agr-req-pin'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  const err=document.getElementById('agr-req-err'); err.style.display='none';
+  const b=document.getElementById('agr-req-sign-btn'); b.textContent = (typeof _kasOn==='function' && _kasOn()) ? '✍ Sign the Kasabutan now' : '📷 Photo of the signed paper now';
+  const go=document.getElementById('agr-req-go'); go.disabled=false; go.textContent='Submit harvest without Kasabutan';
+  o.classList.add('show'); return true;
+}
+function agrReqClose(){ const o=document.getElementById('agr-req-overlay'); if(o) o.classList.remove('show'); }
+function agrReqSign(){ agrReqClose(); if(typeof _kasOn==='function' && _kasOn()){ kasOpen(); return; } const i=document.getElementById('agreement-file'); if(i) i.click(); }
+function agrReqSkipReveal(){ const w=document.getElementById('agr-req-skip-wrap'); w.style.display=''; setTimeout(()=>{ const s=document.getElementById('agr-req-reason'); if(s) s.focus(); },60); }
+async function agrReqSubmit(){
+  const reason=(document.getElementById('agr-req-reason').value||'').trim(), note=(document.getElementById('agr-req-note').value||'').trim(), pin=(document.getElementById('agr-req-pin').value||'').trim();
+  const err=document.getElementById('agr-req-err'); const fail=m=>{ err.textContent=m; err.style.display=''; };
+  if(!reason) return fail('Pick a reason first.');
+  if(reason==='other' && !note) return fail('Write the reason.');
+  if(!/^\d{4}$/.test(pin)) return fail('Enter your 4-digit PIN.');
+  const go=document.getElementById('agr-req-go'); go.disabled=true; go.textContent='Checking PIN…';
+  let pinOk=false, pinChecked=true;
+  if(navigator.onLine){ try{ pinOk=await pulloutValidatePin(pin); }catch(_){ pinOk=false; } }
+  else { pinChecked=false; pinOk=true; }   // offline: the PIN cannot be checked — allowed, flagged pin_checked:false in the log
+  if(!pinOk){ go.disabled=false; go.textContent='Submit harvest without Kasabutan'; return fail('Wrong PIN. Try again, or sign the Kasabutan.'); }
+  const vid=currentItem&&currentItem.vendo_id;
+  try{ pwLog('agreement-override','harvest submitted without Kasabutan: '+reason,{vendo_id:vid, item_id:currentItem&&currentItem.id, collector:selectedCollector||null, reason, details:note||null, pin_checked:pinChecked, app_build:APP_BUILD}); }catch(_){}
+  _agrReqOverride=vid;
+  agrReqClose();
+  submitHarvest();
+}
 // ── KASABUTAN E-SIGN (v14.10/v14.11, switch harvest_agreement_esign, default off; ?kas=1 forces it on the test link) ──
 // Wendell (2027-01-02): collectors skip the paper-photo step (334 reminders / 318 "continue without" in 30 days). New step:
 // the owner reads the Kasabutan on the phone (Bisaya | English) as slides, signs with a finger on a full-screen pad, one
@@ -5090,25 +5235,32 @@ async function kasBuildDoc(sigBlob, idBlob, meta){
   const L={ no: en?'Agreement No.':'Kasabutan No.', noPending: en?'assigned by the office system on save':'ihatag sa sistema sa opisina human ma-save', parties: en?'This agreement is between SPAWN INTERNET (Lalawan, Dicayas, Dipolog City · 0997 718 5230), represented by its authorized employee named below, and the HOST named below, for the vendo machine named below.':'Kini nga kasabutan tali sa SPAWN INTERNET (Lalawan, Dicayas, Dipolog City · 0997 718 5230), girepresentahan sa iyang awtorisado nga empleyado sa ubos, ug sa GIBILINAN sa ubos, alang sa vendo machine sa ubos.',
     sigHost: en?'Signature of the Host (drawn on the SPAWN phone screen)':'Pirma sa Gibilinan (gihimo sa screen sa cellphone sa SPAWN)', sigSpawn: en?'For SPAWN INTERNET':'Para sa SPAWN INTERNET', byLogin: en?'Present and recorded through the Spawn Harvest app, login':'Presente ug narekord pinaagi sa Spawn Harvest app, login', namePerOffice: en?'full name per office record':'tibuok ngalan sumala sa record sa opisina',
     annex: en?'ANNEX — identification photo (office copy only, R.A. 10173)':'ANNEX — litrato sa pag-ila (kopya sa opisina lamang, R.A. 10173)', annexNone: en?'No photo — the Host declined. The signature above stands on its own (R.A. 8792).':'Walay litrato — wala mosugot ang Gibilinan. Ang pirma sa ibabaw balido gihapon (R.A. 8792).',
-    verify: en?'VERIFICATION':'PAMATUOD', vText: en?'Text shown':'Teksto nga gipakita', vHash:'SHA-256', vSlides: en?'All 5 screens shown before signing':'Tanang 5 ka screen gipakita una mopirma', vGps:'GPS', vTime: en?'Signed (phone time)':'Gipirmahan (oras sa phone)', vApp:'App', vDev: en?'Device':'Device',
+    verify: en?'VERIFICATION':'PAMATUOD', vText: en?'Text shown':'Teksto nga gipakita', vHash:'SHA-256', vSlides: en?'All 5 screens shown before signing':'5 ka screen gipakita una', vGps:'GPS', vTime: en?'Signed (phone time)':'Gipirmahan (oras sa phone)', vApp:'App', vDev: en?'Device':'Device',
     foot: en?'Generated on the phone at signing. The original record (this page, the signature file and the photo) is kept by Spawn Internet; the Host may ask the office for a copy at any time. Page 1 of 1.':'Gihimo sa phone sa pagpirma. Ang orihinal nga record (kini nga pahina, ang pirma ug ang litrato) gitipigan sa Spawn Internet; ang Gibilinan mahimong mangayo og kopya sa opisina bisan kanus-a. Pahina 1 sa 1.' };
-  // ── header ──
-  x.fillStyle='#0E47C4'; x.fillRect(0,0,W,10);
-  let y=M+26;
-  x.font='bold 30px sans-serif'; x.fillStyle='#111'; x.textAlign='left'; x.fillText(t.title, M, y);
-  x.font='16px sans-serif'; x.fillStyle='#374151'; x.fillText('SPAWN INTERNET · Lalawan, Dicayas, Dipolog City · 0997 718 5230', M, y+26);
-  // number box, top right
-  const nbW=300, nbX=W-M-nbW; x.strokeStyle='#111'; x.lineWidth=1.2; x.strokeRect(nbX, M-8, nbW, 74);
-  x.font='bold 12px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.no.toUpperCase(), nbX+12, M+12);
-  x.font='bold 22px sans-serif'; x.fillStyle='#111'; x.fillText(meta.is_test?'TEST':'— — —', nbX+12, M+40);
-  x.font='11px sans-serif'; x.fillStyle='#6b7280'; x.fillText(meta.is_test?'test signing — not a real agreement':L.noPending, nbX+12, M+58);
-  y+=62;
+  // ── header band (v14.15: brand blue band, gold rule, white number card) ──
+  const rr=(px,py,w,h,r)=>{ x.beginPath(); x.moveTo(px+r,py); x.arcTo(px+w,py,px+w,py+h,r); x.arcTo(px+w,py+h,px,py+h,r); x.arcTo(px,py+h,px,py,r); x.arcTo(px,py,px+w,py,r); x.closePath(); };
+  x.fillStyle='#0E47C4'; x.fillRect(0,0,W,118);
+  x.fillStyle='#FFB725'; x.fillRect(0,118,W,6);
+  x.textAlign='left';
+  x.font='bold 29px sans-serif'; x.fillStyle='#fff'; x.fillText(t.title, M, 62);
+  x.font='15px sans-serif'; x.fillStyle='#dbe4ff'; x.fillText('SPAWN INTERNET · Lalawan, Dicayas, Dipolog City · 0997 718 5230', M, 92);
+  const nbW=300, nbX=W-M-nbW; rr(nbX, 26, nbW, 72, 10); x.fillStyle='#fff'; x.fill();
+  x.font='bold 11px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.no.toUpperCase(), nbX+14, 48);
+  x.font='bold 22px sans-serif'; x.fillStyle=meta.is_test?'#b91c1c':'#0E47C4'; x.fillText(meta.is_test?'TEST':'— — —', nbX+14, 75);
+  x.font='10.5px sans-serif'; x.fillStyle='#6b7280'; x.fillText(meta.is_test?'test signing — not a real agreement':L.noPending, nbX+14, 91);
+  if(meta.is_test){ x.save(); x.translate(W/2,H/2); x.rotate(-Math.PI/5); x.font='bold 240px sans-serif'; x.fillStyle='rgba(220,38,38,0.07)'; x.textAlign='center'; x.fillText('TEST',0,90); x.restore(); x.textAlign='left'; }
+  x.fillStyle='#0E47C4'; x.fillRect(0,H-8,W,8);
+  let y=124+M-22;
   y=wrap(L.parties, M, y, W-2*M, 20, '14.5px sans-serif', '#111')+8;
   // ── facts table ──
   const facts=[[t.fOwner, meta.owner_name+(meta.owner_phone?' · '+meta.owner_phone:'')],[t.fVendo, meta.vendo_label+(meta.vendo_addr?' · '+meta.vendo_addr:'')],[t.fSplit,t.split],[t.fHarvest,t.harvest],[t.fStart, meta.start_label+(meta.start_source&&meta.start_source!=='new'&&meta.start_source!=='host'&&meta.start_source!=='unknown'?'  ('+(KAS_T[meta.lang][{record:'srcRecord',book:'srcBook',first_harvest:'srcHarvest',unknown:'srcUnknown'}[meta.start_source]]||meta.start_source)+')':'')],[t.date, meta.signed_label+' · '+t.place+': '+(meta.vendo_addr||meta.vendo_label)],[t.forSpawn, meta.collector+' — '+t.rep]];
   const rowH=27, tblH=facts.length*rowH+12;
-  x.fillStyle='#f8fafc'; x.fillRect(M, y, W-2*M, tblH); x.strokeStyle='#d1d5db'; x.strokeRect(M, y, W-2*M, tblH);
-  let fy=y+24; for(const [k,v] of facts){ x.font='bold 14px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, M+14, fy); wrap(v, M+260, fy, W-2*M-280, 18, '14.5px sans-serif', '#111'); fy+=rowH; }
+  // zebra rows, tinted label column
+  x.fillStyle='#fff'; x.fillRect(M, y, W-2*M, tblH);
+  for(let i=0;i<facts.length;i++){ x.fillStyle = i%2 ? '#f8fafc' : '#fff'; x.fillRect(M, y+6+i*rowH, W-2*M, rowH); }
+  x.fillStyle='#eef3fd'; x.fillRect(M, y, 246, tblH);
+  x.strokeStyle='#c7d2fe'; x.lineWidth=1; x.strokeRect(M, y, W-2*M, tblH);
+  let fy=y+24; for(const [k,v] of facts){ x.font='bold 13.5px sans-serif'; x.fillStyle='#1e3a8a'; x.fillText(k.toUpperCase(), M+14, fy); wrap(v, M+260, fy, W-2*M-280, 18, '14.5px sans-serif', '#111'); fy+=rowH; }
   y+=tblH+26;
   // ── terms: fill the page down to the signing area; shrink the font if the text runs long ──
   const SIGN_H=560; const limit=H-M-SIGN_H;
@@ -5123,14 +5275,14 @@ async function kasBuildDoc(sigBlob, idBlob, meta){
   sy=wrap(t.signH+' — '+strip(t.signP), M, sy, W-2*M, 19, 'bold 14px sans-serif', '#111')+8;
   const colW=(W-2*M-40)/2, boxH=150, lx=M, rx=M+colW+40;
   // left: host signature
-  x.strokeStyle='#94a3b8'; x.strokeRect(lx, sy, colW, boxH);
+  rr(lx, sy, colW, boxH, 10); x.fillStyle='#fffbeb'; x.fill(); x.strokeStyle='#f59e0b'; x.lineWidth=1.5; x.stroke(); x.lineWidth=1;
   try{ const sig=await createImageBitmap(sigBlob); const k=Math.min((colW-20)/sig.width, (boxH-16)/sig.height); const dw=Math.round(sig.width*k), dh=Math.round(sig.height*k); x.drawImage(sig, lx+Math.round((colW-dw)/2), sy+Math.round((boxH-dh)/2), dw, dh); }catch(_){}
   x.strokeStyle='#111'; x.beginPath(); x.moveTo(lx, sy+boxH+34); x.lineTo(lx+colW, sy+boxH+34); x.stroke();
   x.font='bold 15px sans-serif'; x.fillStyle='#111'; x.fillText(meta.owner_name, lx, sy+boxH+28);
   x.font='12px sans-serif'; x.fillStyle='#374151'; x.fillText(t.host+' · '+L.sigHost, lx, sy+boxH+52);
   x.fillText(t.date+': '+meta.signed_label, lx, sy+boxH+70);
   // right: Spawn's representative
-  x.strokeStyle='#e5e7eb'; x.strokeRect(rx, sy, colW, boxH);
+  rr(rx, sy, colW, boxH, 10); x.fillStyle='#f8fafc'; x.fill(); x.strokeStyle='#cbd5e1'; x.stroke();
   x.font='12px sans-serif'; x.fillStyle='#6b7280'; wrap(L.byLogin+' "'+meta.collector+'", '+t.rep+'. '+(meta.gps?('GPS '+meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m.'):''), rx+12, sy+26, colW-24, 17, '12.5px sans-serif', '#374151');
   x.strokeStyle='#111'; x.beginPath(); x.moveTo(rx, sy+boxH+34); x.lineTo(rx+colW, sy+boxH+34); x.stroke();
   x.font='bold 15px sans-serif'; x.fillStyle='#111'; x.fillText(meta.collector, rx, sy+boxH+28);
@@ -5143,7 +5295,7 @@ async function kasBuildDoc(sigBlob, idBlob, meta){
   else { x.strokeStyle='#e5e7eb'; x.strokeRect(lx, sy+10, axW, Math.min(axH-16,120)); wrap(L.annexNone, lx+12, sy+40, axW-24, 17, '12.5px sans-serif', '#6b7280'); }
   x.font='bold 12px sans-serif'; x.fillStyle='#6b7280'; x.fillText(L.verify, rx, sy);
   let vy=sy+22; const vrow=(k,v)=>{ x.font='bold 11.5px sans-serif'; x.fillStyle='#6b7280'; x.fillText(k, rx, vy); vy=wrap(v, rx+215, vy, colW-215, 15, '11.5px monospace', '#111'); vy+=4; };
-  vrow(L.vText, KAS_VERSION+' ('+meta.lang+')'); vrow(L.vHash, meta.text_sha256||'—'); vrow(L.vSlides, meta.slides_seen===false?'no':'yes'); vrow(L.vGps, meta.gps?(meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m'):'—'); vrow(L.vTime, meta.signed_at); vrow(L.vApp, 'Spawn Harvest '+APP_BUILD); vrow(L.vDev, (meta.device||'').slice(0,60));
+  vrow(L.vText, KAS_VERSION+' ('+meta.lang+')'); vrow(L.vHash, meta.text_sha256?(String(meta.text_sha256).slice(0,32)+' '+String(meta.text_sha256).slice(32)):'—'); /* hash split with a space so its 64 hex chars wrap onto two lines */ vrow(L.vSlides, meta.slides_seen===false?'no':'yes'); vrow(L.vGps, meta.gps?(meta.gps.lat.toFixed(5)+', '+meta.gps.lng.toFixed(5)+' ±'+meta.gps.acc+' m'):'—'); vrow(L.vTime, meta.signed_at); vrow(L.vApp, 'Spawn Harvest '+APP_BUILD); vrow(L.vDev, (meta.device||'').slice(0,60));
   // footer
   x.font='10.5px sans-serif'; x.fillStyle='#9ca3af'; wrap(L.foot, M, H-M+14, W-2*M, 13, '10.5px sans-serif', '#9ca3af');
   return await new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',0.86));
@@ -5177,15 +5329,15 @@ async function kasSave(){
     }
     if(sent){
       _agrOnFileRemember(vid);
-      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=null; currentItem._agreementSent=true; }
-      toast('✅ Kasabutan gipirmahan ug gipadala sa opisina'+(gps?'':' (no GPS fix)'),3200);
+      if(currentItem && currentItem.vendo_id===vid){ currentItem._agreementAt=null; currentItem._agreementNo=q.agreementNo||null; currentItem._agreementSent=true; }
+      kasDoneShow('sent',{lang:d.lang, no:q.agreementNo||null, gps:!!gps});
     } else {
       q.docKey='kas_'+vid+'_'+ts+'_doc'; q.sigKey='kas_'+vid+'_'+ts+'_sig'; if(d.photoBlob) q.idKey='kas_'+vid+'_'+ts+'_id';
       const ok1=await savePhotoOffline(q.docKey, docBlob), ok2=await savePhotoOffline(q.sigKey, sigBlob), ok3=d.photoBlob?await savePhotoOffline(q.idKey, d.photoBlob):true;
       if(!(ok1&&ok2&&ok3)) throw new Error('could not save on this phone — try again');
       await _agrQueuePush(q);
       _agrOnFileRemember(vid);
-      toast('⚡ Kasabutan na-save sa phone — mo-upload kung naa nay signal',3500);
+      kasDoneShow('queued',{lang:d.lang});
     }
     kasClose();
   }catch(e){
@@ -5210,7 +5362,8 @@ async function _kasSend(q, blobs){
   if(q.gps && q.gps.lat!=null){ body.agreement_lat=q.gps.lat; body.agreement_lng=q.gps.lng; }
   const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+q.vendoId,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(body)});
   if(!r.ok) throw new Error('save '+r.status);
-  try{ pwLog('kasabutan','signed on screen',{vendo_id:q.vendoId, doc_path:q.path, sig_path:q.sigPath, id_path:q.idPath, ...q.meta}); }catch(_){}
+  try{ const g=await fetch(SB+'/rest/v1/vendos?id=eq.'+q.vendoId+'&select=agreement_no',{headers:HDR, signal:v4Deadline(6000)}); const rows=await g.json(); if(Array.isArray(rows)&&rows[0]&&rows[0].agreement_no) q.agreementNo=rows[0].agreement_no; }catch(_){}
+  try{ pwLog('kasabutan','signed on screen',{vendo_id:q.vendoId, doc_path:q.path, sig_path:q.sigPath, id_path:q.idPath, agreement_no:q.agreementNo||null, ...q.meta}); }catch(_){}
 }
 // ── SYNC NOW + RETRY (v14.2, switch harvest_sync_retry, default off) ──
 // Before: the queue was sent only when the phone reported "back online" or the app opened, so a weak signal
@@ -5583,6 +5736,8 @@ async function submitHarvest(){
   }
   // v14.6: agreement reminder (switch harvest_agreement_remind) — coins stay on the form, Submit is tapped again after.
   try{ const _rn=_agrRemindNeeded(); if(_rn==='wait') return; if(_rn && agrRemindOpen()) return; }catch(_){}
+  // v14.15: Kasabutan required (switch harvest_agreement_required) — sign now, or skip with a reason + PIN; coins stay on the form.
+  try{ if(_agrRequiredCheck()==='block') return; }catch(_){}
   // ── V4 GPS GATE + IDENTITY GUARD (before anything is disabled or built) ──
   // No override, by decision. Coin entries stay on screen while the collector fixes it.
   let _v4Verdict = { ok: true, flag: null, distM: null, msg: null };
@@ -5924,12 +6079,47 @@ async function submitHarvest(){
 function toggleSkip(){
   const sf=document.getElementById('skip-form');
   sf.style.display=sf.style.display==='none'?'':'none';
-  if(sf.style.display!=='none') document.getElementById('skip-note').focus();
+  if(sf.style.display!=='none'){
+    skipFormRefresh();
+    const on=skipReasonsOn();
+    if(on) document.getElementById('skip-reason-sel').focus(); else document.getElementById('skip-note').focus();
+  }
+}
+// v14.15: skip reasons pick list (switch harvest_skip_reasons: on | names). Off = the v13.9 free-text box.
+function skipReasonsOn(){ return _hvOnFor('harvest_skip_reasons'); }
+function skipFormRefresh(){
+  const on=skipReasonsOn(), pick=document.getElementById('skip-pick'), sel=document.getElementById('skip-reason-sel'), amt=document.getElementById('skip-amt'), note=document.getElementById('skip-note');
+  if(pick) pick.style.display=on?'':'none';
+  if(sel) sel.value=''; if(amt){ amt.value=''; amt.style.display='none'; }
+  if(note){ note.value=''; note.placeholder = on ? 'details (required for Other) — e.g. owner said come back Saturday' : 'e.g. No one home, stall locked, coin slot broken…'; }
+}
+function skipReasonChanged(){
+  const sel=document.getElementById('skip-reason-sel'), amt=document.getElementById('skip-amt');
+  if(!sel||!amt) return;
+  amt.style.display = sel.value==='small' ? '' : 'none';
+  if(sel.value==='small') setTimeout(()=>amt.focus(),50);
+}
+const SKIP_LABELS={small:'Small amount', nobody:'No one home / locked', broken:'Broken', notfound:'Not found', other:'Other'};
+// Builds the note stored in harvest_group_items.collector_note: "SKIP: Small amount ₱100 — details (2027-01-02)".
+// The prefix, the amount and the date are what the next round's card and the office read back.
+function skipBuildNote(sel, amt, txt, day){
+  const n=parseInt(amt,10);
+  return 'SKIP: '+(SKIP_LABELS[sel]||sel)+(sel==='small'&&n>=0?' ₱'+n:'')+(txt?' — '+txt:'')+' ('+day+')';
 }
 async function submitSkip(){
-  const note=document.getElementById('skip-note').value.trim();
-  if(!note){toast('Enter a reason');document.getElementById('skip-note').focus();return;}
+  let note=document.getElementById('skip-note').value.trim();
+  let _skipMeta=null;
+  if(skipReasonsOn()){
+    const sel=(document.getElementById('skip-reason-sel').value||'').trim(), amtEl=document.getElementById('skip-amt'), amt=(amtEl.value||'').trim();
+    if(!sel){toast('Pick why this vendo is skipped');document.getElementById('skip-reason-sel').focus();return;}
+    if(sel==='small' && !(parseInt(amt,10)>=0)){toast('How much is inside? Enter the amount');amtEl.focus();return;}
+    if(sel==='other' && !note){toast('Write the reason');document.getElementById('skip-note').focus();return;}
+    const day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});
+    _skipMeta={reason:sel, amount:sel==='small'?parseInt(amt,10):null, details:note||null, day};
+    note=skipBuildNote(sel, amt, note, day);
+  } else if(!note){toast('Enter a reason');document.getElementById('skip-note').focus();return;}
   const data={status:'skipped',collector_note:note};
+  if(_skipMeta){ try{ pwLog('skip','vendo skipped: '+_skipMeta.reason+(_skipMeta.amount!=null?' ₱'+_skipMeta.amount:''),{vendo_id:currentItem.vendo_id||null,item_id:currentItem.id,collector:selectedCollector||null,app_build:APP_BUILD,..._skipMeta}); }catch(_){} }
   try {
     if(navigator.onLine&&currentItem.id){
       await fetch(`${SB}/rest/v1/harvest_group_items?id=eq.${currentItem.id}`,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(data)});
