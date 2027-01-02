@@ -27,7 +27,7 @@
   const VPANELS = ['vendos', 'newvendos', 'vagents', 'spawnfi', 'vmap-top', 'spawncloud', 'suspicious', 'notsus', 'skipped'];
   const HARVEST = ['vendo_placer', 'overdue', 'newly_installed', 'name_matcher', 'audit_harvest', 'harvest_auditor', 'reconciliation', 'pullout', 'eod_harvest', 'income_checker', 'collector_performance', 'box_tracker'];
   const st = { on: false, installed: false, timer: null, busy: false, at: null, err: null, bubbles: [], more: 0, counts: {}, reply: null, q: '', results: null, searching: false,
-                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {}, keeper: null };
+                bypass: false, slide: 0, slideTimer: null, expand: null, pick: null, pickQ: '', pickRes: null, field: null, sw: {}, secOpen: {}, keeper: null, lane: null, groups: null };
   // The keeper inbox: an owner-only claude.ai page; its Send button wakes the Claude session that watches it (stage C, step 1).
   // The hash only carries "r-<last reply id>-<count>"; the keeper reads the replies themselves from the database.
   const INBOX_URL = 'https://claude.ai/artifact/52a5f9fGvrFBrzU3en73YF';
@@ -443,10 +443,104 @@
       + '<span class="vh-mu">last harvest ' + esc(x.last_harvest_date || '—') + '</span></div>').join('');
     const l = r.lanes.map(x => '<div class="vh-hit' + (x.vendo_id ? '' : ' vh-free') + '"' + (x.vendo_id ? ' data-hit="' + x.vendo_id + '" data-name="' + esc(x.sheet_name || '') + '" data-area="' + esc(x.vendo_area || '') + '"' : '') + '>'
       + '<span class="vh-hname">📶 ' + esc(laneName(x.site_name)) + '</span>'
-      + '<span class="vh-mu">' + esc(String(x.router_name || '').replace(/^spawnfi-/i, '')) + ' VLAN ' + esc(x.vlan) + ' · ' + (x.vendo_id ? 'vendo ' + esc(x.sheet_name || ('#' + x.vendo_id)) : '<span class="vh-amb">no vendo linked</span>') + '</span></div>').join('');
+      + '<span class="vh-mu">' + esc(String(x.router_name || '').replace(/^spawnfi-/i, '')) + ' VLAN ' + esc(x.vlan) + ' · ' + (x.vendo_id ? 'vendo ' + esc(x.sheet_name || ('#' + x.vendo_id)) : '<span class="vh-amb">no vendo linked</span>') + '</span>'
+      + (x.vendo_id ? '' : '<span class="vh-lane-acts vh-noopen"><button class="vh-btn vh-pri" data-lane="link" data-router="' + esc(x.router_name) + '" data-vlan="' + esc(x.vlan) + '">🔗 Link to vendo…</button><button class="vh-btn" data-lane="create" data-router="' + esc(x.router_name) + '" data-vlan="' + esc(x.vlan) + '">➕ Create vendo</button></span>')
+      + '</div>' + lanePanel(x)).join('');
     return '<div class="vh-res">' + v + l + '</div>';
   }
 
+  // ── lane → vendo (stage 1, owner 2027-01-02: "make it easy") ─────────────────────
+  // Link = the card's own spawn_card_spawnfi_set (admin password + guard against a lane linked elsewhere; Undo stays on the card).
+  // Create = spawn_log_install_v5, the Harvest tab's install function: vendo + SpawnFi lane in one transaction, prefilled from the lane.
+  const AREAS = { 'Spawnfi-Dapitan': ['DAPITAN'], 'SpawnFi-Sinaman': ['SINAMAN'], 'Spawnfi-Sindangan': ['SINDANGAN'], 'Spawnfi-Dicayas': ['DIPOLOG', 'POLANCO', 'ROXAS', 'KATIPUNAN', 'MIX AREAS'] };
+  const laneKey = x => x.router_name + '/' + x.vlan;
+  function lanePanel(x) {
+    const L = st.lane; if (!L || L.key !== laneKey(x)) return '';
+    if (L.mode === 'link') {
+      const res = L.res;
+      return '<div class="vh-lane vh-noopen"><div class="vh-lane-h"><b>Link ' + esc(laneName(x.site_name)) + '</b> <span class="vh-mu">· ' + esc(String(x.router_name).replace(/^spawnfi-/i, '')) + ' VLAN ' + esc(x.vlan) + ' → which vendo record?</span><button class="vh-x" data-lcancel="1">✕</button></div>'
+        + '<input class="vh-ltext" data-ltext="1" placeholder="Sheet name, Telegram name or owner — the old JuanFi record" value="' + esc(L.q || '') + '" autocomplete="off">'
+        + (L.busy ? '<div class="vh-mu">Searching…</div>' : res == null ? '<div class="vh-mu">Type at least 2 letters.</div>' : !res.length ? '<div class="vh-mu">No record called that. Try part of the name, or use Create vendo.</div>'
+          : res.map(v => '<button class="vh-lrow" data-lpick="' + v.id + '" data-label="' + esc(v.sheet_name || v.tg_name || ('#' + v.id)) + '"><span class="vh-lname">' + esc(v.sheet_name || '(no sheet name)') + '</span><span class="vh-mu">📟 ' + esc(v.tg_name || '—') + ' · ' + esc(v.area || '') + ' · VLAN ' + esc(v.vlan == null ? '—' : v.vlan) + (v.server_name ? ' · ' + esc(v.server_name) : '') + (v.status !== 'active' ? ' · ' + esc(v.status) : '') + '</span><span class="vh-lgo">Link ›</span></button>').join(''))
+        + '</div>';
+    }
+    const F = L.form, areas = AREAS[x.router_name] || ['DAPITAN', 'DIPOLOG', 'SINDANGAN', 'SINAMAN', 'POLANCO', 'ROXAS'];
+    const groups = (st.groups || []).filter(g => !F.area || String(g.area || '').toUpperCase() === F.area);
+    const fld = (k, label, inner) => '<label class="vh-lf"><span>' + label + '</span>' + inner + '</label>';
+    return '<div class="vh-lane vh-noopen"><div class="vh-lane-h"><b>Create vendo</b> <span class="vh-mu">· from ' + esc(String(x.router_name).replace(/^spawnfi-/i, '')) + ' VLAN ' + esc(x.vlan) + '</span><button class="vh-x" data-lcancel="1">✕</button></div>'
+      + '<div class="vh-lform">'
+      + fld('sheet', 'Sheet name', '<input data-lf="sheet" value="' + esc(F.sheet) + '">')
+      + fld('area', 'Area', '<select data-lf="area">' + areas.map(a => '<option' + (a === F.area ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select>')
+      + fld('addr', 'Address', '<input data-lf="addr" value="' + esc(F.addr) + '">')
+      + fld('group', 'Harvest group', '<select data-lf="group"><option value="">— pick the group —</option>' + groups.map(g => '<option value="' + g.id + '"' + (String(g.id) === String(F.group) ? ' selected' : '') + '>' + esc(g.group_label) + '</option>').join('') + '</select>')
+      + fld('by', 'Installed by', '<input data-lf="by" list="vh-installers" value="' + esc(F.by) + '"><datalist id="vh-installers">' + (st.installers || []).map(i => '<option value="' + esc(i) + '">').join('') + '</datalist>')
+      + fld('date', 'Install date', '<input type="date" data-lf="date" value="' + esc(F.date) + '">')
+      + fld('notes', 'Notes', '<input data-lf="notes" placeholder="e.g. old JuanFi vendo moved to SpawnFi" value="' + esc(F.notes) + '">')
+      + '</div><div class="vh-mu" style="font-size:12px">Server ' + esc(x.router_name) + ' · VLAN ' + esc(x.vlan) + ' · no Telegram · the lane is linked in the same save. Keys and GPS: on the card afterwards.</div>'
+      + '<div class="vh-row"><button class="vh-btn vh-pri" data-lsave="1"' + (L.busy ? ' disabled' : '') + '>' + (L.busy ? 'Saving…' : '✓ Create and link') + '</button><button class="vh-btn" data-lcancel="1">Cancel</button>' + (L.err ? '<span class="vh-amb">' + esc(L.err) + '</span>' : '') + '</div></div>';
+  }
+  function laneOpen(x, mode) {
+    clearTimeout(st.slideTimer);
+    const site = String(x.site_name || ''), parts = site.replace(/^SpawnFi vendo \d+ - /i, '').split(' - ');
+    st.lane = { key: laneKey(x), x, mode, q: '', res: null, busy: false, err: '',
+      form: { sheet: laneName(site), area: (AREAS[x.router_name] || [''])[0] || '', addr: nophone(parts.slice(1).join(' - ')).trim(), group: '', by: '', date: todayPH(), notes: '' } };
+    draw();
+    if (mode === 'create' && !st.groups) loadGroups();
+    const i = document.querySelector('[data-ltext]'); if (i) i.focus();
+  }
+  async function loadGroups() {
+    try {
+      const [g, ins] = await Promise.all([
+        get('harvest_groups?status=eq.active&select=id,group_label,area&order=area,group_label&limit=200'),
+        get('vendo_installs?installed_by=not.is.null&select=installed_by&order=created_at.desc&limit=150').catch(() => [])
+      ]);
+      st.groups = g || []; st.installers = Array.from(new Set((ins || []).map(r => r.installed_by).filter(Boolean)));
+    } catch (e) { st.groups = []; }
+    draw();
+  }
+  async function laneSearch(q) {
+    const L = st.lane; if (!L) return; L.q = q = String(q || '').trim();
+    if (q.length < 2) { L.res = null; draw(); return; }
+    L.busy = true; draw();
+    const like = encodeURIComponent('*' + q.replace(/[%_,()*]/g, ' ') + '*');
+    try {
+      const v = await get('vendos?status=neq.merged&or=(sheet_name.ilike.' + like + ',tg_name.ilike.' + like + ',owner_name.ilike.' + like + (/^\d+$/.test(q) ? ',vlan.eq.' + q + ',id.eq.' + q : '') + ')&select=id,sheet_name,tg_name,area,vlan,server_name,status&order=status,sheet_name&limit=8');
+      if (st.lane !== L || L.q !== q) return;
+      L.res = v || [];
+    } catch (e) { L.res = []; L.err = e.message; }
+    L.busy = false; draw();
+  }
+  async function laneLink(id, label) {
+    const L = st.lane; if (!L) return; const x = L.x;
+    const ok = await confirmBox('Link this lane?', String(x.router_name).replace(/^spawnfi-/i, '') + ' VLAN ' + x.vlan + ' (' + laneName(x.site_name) + ') → vendo ' + label + ' (#' + id + '). Its SpawnFi sales count for this vendo from now on. Undo on the vendo card.', 'Link');
+    if (!ok) return;
+    const pw = typeof window.askAdminPw === 'function' ? await window.askAdminPw('Enter admin password to link the SpawnFi lane.') : null;
+    if (pw === null) return;
+    try {
+      await rpc('spawn_card_spawnfi_set', { p_vendo_id: Number(id), p_router: x.router_name, p_vlan: Number(x.vlan), p_pw: pw });
+      toast('Linked ' + String(x.router_name).replace(/^spawnfi-/i, '') + ' VLAN ' + x.vlan + ' → ' + label);
+      st.lane = null; search(st.q);
+    } catch (e) { if (/password/i.test(e.message) && typeof window.markAdminPwWrong === 'function') window.markAdminPwWrong(); toast('Not linked: ' + e.message); }
+  }
+  async function laneCreate() {
+    const L = st.lane; if (!L || L.busy) return; const x = L.x, F = L.form;
+    const miss = !F.sheet.trim() ? 'Sheet name' : !F.area ? 'Area' : !F.group ? 'Harvest group' : !F.date ? 'Install date' : '';
+    if (miss) { L.err = miss + ' is needed.'; draw(); return; }
+    const ok = await confirmBox('Create this vendo?', F.sheet.trim() + ' · ' + F.area + ' · ' + ((st.groups || []).filter(g => String(g.id) === String(F.group)).map(g => g.group_label)[0] || '') + '. Server ' + x.router_name + ' · VLAN ' + x.vlan + ', lane linked in the same save.', 'Create');
+    if (!ok) return;
+    L.busy = true; L.err = ''; draw();
+    try {
+      const r = await rpc('spawn_log_install_v5', {
+        p_sheet_name: F.sheet.trim(), p_area: F.area, p_tg_name: null, p_no_tg: true, p_vlan: Number(x.vlan), p_group_id: Number(F.group),
+        p_installed_by: F.by.trim() || null, p_install_date: F.date, p_key_coin_original: false, p_key_coin_duplicate: false, p_key_board: false,
+        p_notes: F.notes.trim() || null, p_existing_vendo_id: null, p_server_name: x.router_name, p_address: F.addr.trim() || null,
+        p_spawnfi_router: x.router_name, p_spawnfi_vlan: Number(x.vlan), p_auto_fobs: false, p_fob_codes: {}, p_key_colors: {} });
+      const vid = r && (r.vendo_id || (r.vendo && r.vendo.id) || r.id);
+      toast('Created ' + F.sheet.trim() + (vid ? ' (#' + vid + ')' : '') + ' and linked the lane');
+      st.lane = null; search(st.q);
+      if (vid) openCard(Number(vid), F.sheet.trim(), F.area, false);
+    } catch (e) { L.busy = false; L.err = e.message; draw(); }
+  }
   function html() {
     return '<div class="vh-wrap">' + hero()
       + '<div class="vh-cols"><div class="vh-col-l">' + show() + keeperBar() + '</div>'
@@ -457,6 +551,7 @@
   function draw() {
     const host = document.getElementById('vhub-host'); if (!host) return;
     const active = document.activeElement, keep = active && active.id === 'vh-q' ? { s: active.selectionStart, e: active.selectionEnd } : null;
+    const keepL = active && (active.dataset.ltext || active.dataset.lf) ? { sel: active.dataset.ltext ? '[data-ltext]' : '[data-lf="' + active.dataset.lf + '"]', s: active.selectionStart, e: active.selectionEnd } : null;
     host.innerHTML = html();
     const q = host.querySelector('#vh-q');
     if (q) {
@@ -464,11 +559,12 @@
       q.onkeydown = e => { if (e.key === 'Enter') { clearTimeout(t); search(q.value); } if (e.key === 'Escape') { q.value = ''; search(''); } };
       if (keep) { q.focus(); try { q.setSelectionRange(keep.s, keep.e); } catch (_) {} }
     }
+    if (keepL) { const el = host.querySelector(keepL.sel); if (el) { el.focus(); try { el.setSelectionRange(keepL.s, keepL.e); } catch (_) {} } }
     host.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
     host.querySelectorAll('[data-slide]').forEach(b => b.onclick = e => { e.stopPropagation(); st.slide = Number(b.dataset.slide); st.reply = null; st.expand = null; st.pick = null; st.field = null; draw(); });
     host.querySelectorAll('[data-expand]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.expand = Number(a.dataset.expand); clearTimeout(st.slideTimer); draw(); });
     clearTimeout(st.slideTimer);
-    if (st.bubbles.length > 1 && st.reply == null && st.expand == null && st.pick == null && st.field == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
+    if (st.bubbles.length > 1 && st.reply == null && st.expand == null && st.pick == null && st.field == null && st.lane == null) st.slideTimer = setTimeout(() => { if (document.getElementById('vhub-host') && st.reply == null) { st.slide = (st.slide + 1) % st.bubbles.length; draw(); } }, 9000);
     host.querySelectorAll('[data-hit]').forEach(h => h.onclick = () => openCard(Number(h.dataset.hit), h.dataset.name, h.dataset.area, h.dataset.recon === '1'));
     host.querySelectorAll('[data-open]').forEach(el => el.onclick = e => { if (e.target.closest('.vh-noopen')) return; if (e.target.closest('button,input,a[data-open]') && !e.target.closest('a[data-open]')) return; e.preventDefault(); openAgents(st.bubbles.find(b => String(b.id) === el.dataset.open)); });
     host.querySelectorAll('[data-tap]').forEach(b => b.onclick = e => { e.stopPropagation(); tap(st.bubbles.find(x => String(x.id) === b.dataset.id), b.dataset.tap, b); });
@@ -483,6 +579,12 @@
     host.querySelectorAll('[data-fcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.field = null; draw(); });
     host.querySelectorAll('[data-fsend]').forEach(b => b.onclick = e => { e.stopPropagation(); const i = host.querySelector('[data-ftext="' + b.dataset.fsend + '"]'); sendField(st.bubbles.find(x => String(x.id) === b.dataset.fsend), i ? i.value : '', b); });
     host.querySelectorAll('[data-ftext]').forEach(i => { i.onclick = e => e.stopPropagation(); i.onkeydown = e => { if (e.key === 'Enter') host.querySelector('[data-fsend="' + i.dataset.ftext + '"]').click(); }; });
+    host.querySelectorAll('[data-lane]').forEach(b => b.onclick = e => { e.stopPropagation(); const x = (st.results && st.results.lanes || []).find(l => l.router_name === b.dataset.router && String(l.vlan) === b.dataset.vlan); if (x) laneOpen(x, b.dataset.lane); });
+    host.querySelectorAll('[data-lcancel]').forEach(b => b.onclick = e => { e.stopPropagation(); st.lane = null; draw(); });
+    host.querySelectorAll('[data-ltext]').forEach(i => { let t = null; i.onclick = e => e.stopPropagation(); i.oninput = () => { clearTimeout(t); t = setTimeout(() => laneSearch(i.value), 250); }; });
+    host.querySelectorAll('[data-lpick]').forEach(b => b.onclick = e => { e.stopPropagation(); laneLink(b.dataset.lpick, b.dataset.label); });
+    host.querySelectorAll('[data-lf]').forEach(i => { i.onclick = e => e.stopPropagation(); i.oninput = i.onchange = () => { if (!st.lane) return; st.lane.form[i.dataset.lf] = i.value; if (st.lane.err) { st.lane.err = ''; const e = i.closest('.vh-lane').querySelector('.vh-row .vh-amb'); if (e) e.remove(); } if (i.dataset.lf === 'area') { st.lane.form.group = ''; draw(); } }; });
+    host.querySelectorAll('[data-lsave]').forEach(b => b.onclick = e => { e.stopPropagation(); laneCreate(); });
     host.querySelectorAll('[data-find]').forEach(b => b.onclick = e => { e.stopPropagation(); findVendo(b.dataset.find, b.dataset.recon === '1', b); });
     host.querySelectorAll('[data-sec]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); st.secOpen[a.dataset.sec] = !st.secOpen[a.dataset.sec]; clearTimeout(st.slideTimer); draw(); });
     host.querySelectorAll('.vh-cands summary').forEach(sm => sm.onclick = e => { e.stopPropagation(); clearTimeout(st.slideTimer); });
@@ -643,6 +745,17 @@
 .vh-res{margin:-4px 0 12px;background:#fff;border:1px solid #e3e8f4;border-radius:16px;padding:6px;font-size:13px}
 .vh-res.vh-mu,.vh-res.vh-amb{padding:12px 16px}
 .vh-hit{display:grid;grid-template-columns:1.2fr 1.6fr .8fr;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;cursor:pointer}
+.vh-hit.vh-free{grid-template-columns:1.2fr 1.6fr auto;cursor:default}
+.vh-lane-acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.vh-lane{margin:2px 6px 8px;background:#f6f8fe;border:1px solid #e3e8f4;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.vh-lane-h{display:flex;align-items:center;gap:6px;font-size:13.5px}.vh-lane-h b{color:#0b1a4f}
+.vh-x{margin-left:auto;border:none;background:transparent;color:#64708c;font-size:14px;cursor:pointer;padding:2px 6px}
+.vh-ltext{width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #dfe6f5;border-radius:12px;font-family:inherit;font-size:14px;background:#fff;outline:none}.vh-ltext:focus{border-color:#1B6BE0;box-shadow:0 0 0 3px rgba(27,107,224,.12)}
+.vh-lrow{display:grid;grid-template-columns:1.1fr 1.6fr auto;gap:8px;align-items:center;width:100%;text-align:left;padding:8px 10px;border:1px solid #e3e8f4;background:#fff;border-radius:12px;font-family:inherit;cursor:pointer}.vh-lrow:hover{border-color:#1B6BE0;background:#eef4ff}
+.vh-lname{font-weight:800;color:#0b1a4f;font-size:13.5px}.vh-lgo{color:#1B6BE0;font-weight:900;font-size:12.5px;white-space:nowrap}
+.vh-lform{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}@media(max-width:700px){.vh-lform{grid-template-columns:1fr}}
+.vh-lf{display:flex;flex-direction:column;gap:3px;font-size:11.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#64708c}
+.vh-lf input,.vh-lf select{font-family:inherit;font-size:14px;font-weight:600;color:#1e293b;text-transform:none;letter-spacing:0;padding:9px 11px;border:1.5px solid #dfe6f5;border-radius:11px;background:#fff;outline:none}.vh-lf input:focus,.vh-lf select:focus{border-color:#1B6BE0;box-shadow:0 0 0 3px rgba(27,107,224,.12)}
 .vh-hit:hover{background:#f3f6fd}.vh-hit.vh-free{cursor:default}.vh-hname{font-weight:700}
 .vh-more-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;font-size:12px}
 .vh-chip{border:none;background:#fff;color:#0b1a4f;border-radius:999px;padding:6px 12px;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(11,26,79,.08)}.vh-chip:hover{background:#eaf0ff}
@@ -673,6 +786,6 @@ body.vh-on .vg-card-row{border-top:1px dashed rgba(2,90,198,.15);padding-top:8px
     document.head.appendChild(c);
   }
 
-  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost, parseReport, keeperState };
+  window.__vendosHub = { st, refresh, draw, html, search, parseLink, parsePost, parseReport, keeperState, laneOpen };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(start, 1200)); else setTimeout(start, 1200);
 })();
