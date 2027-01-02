@@ -49,6 +49,10 @@
                           open now pulls agreement_at/agreement_no for every vendo of the group with the owner/barangay fetch
                           and stores them on the cached items (_agreementAt/_agreementNo/_agreementChecked). Offline, the
                           blocker reads those; "no signal — not checked, allowed" only remains for a group never opened online.
+     v14.27 (2027-01-02): offline = online for the gates (Wendell: "how it works online must work offline, only the sync
+                          differs"). An agreement state the phone never learned no longer lets the harvest through: the
+                          Kasabutan blocker opens (sign now, or reason + PIN), same as online. The build is also written on
+                          every queued harvest and on the offline-login screen footer so a test can be traced.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1545,7 +1549,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.26';
+const APP_BUILD = 'v14.27';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -5284,7 +5288,7 @@ function _agrRequiredCheck(){
   const r=_agrReqNeeded(); if(!r) return false;
   const base={vendo_id:currentItem.vendo_id, item_id:currentItem.id, collector:selectedCollector||null, app_build:APP_BUILD, mode:_agrReqMode()};
   if(r==='wait'){ toast('⏳ Kasabutan still sending — wait for the ✅, then Submit',3000); return 'block'; }
-  if(r==='unchecked'){ try{ pwLog('agreement-required','no signal — agreement not checked (group never opened online), harvest allowed',base); }catch(_){} return false; }
+  if(r==='unchecked'){ try{ pwLog('agreement-required','agreement state unknown on this phone — asked for Kasabutan (v14.27: no longer allowed through)',base); }catch(_){} return agrReqOpen() ? 'block' : false; }
   if(r==='shadow'){ try{ pwLog('agreement-required-shadow','would require Kasabutan before submit',base); }catch(_){} return false; }
   try{ pwLog('agreement-required','asked for Kasabutan before submit',base); }catch(_){}
   return agrReqOpen() ? 'block' : false;
