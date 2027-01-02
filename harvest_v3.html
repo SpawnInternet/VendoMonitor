@@ -12,6 +12,11 @@
      v14.16 (2027-01-02): a FRESH GPS reading required at every harvest submit (switch harvest_gps_required off | shadow | on | names),
                           Get GPS on the sheet or skip with reason + PIN (logged gps-override); the v14.6 soft agreement reminder stays
                           quiet while harvest_agreement_required is on (no double prompt); start date from spawn_vendo_start_hint_v2.
+     v14.17 (2027-01-02): the GPS-required rule is VISIBLE before submit — an orange note beside the Get GPS button on the vendo
+                          screen and at the top of the coin sheet (with its own Get GPS button), green once a fresh fix is in;
+                          a vendo skipped with a reason is OVERDUE (red card, red pill, counted in the overdue numbers) this round
+                          and the next; a ⏸ Skip button sits on every pending card in the list (all under harvest_skip_reasons /
+                          harvest_gps_required, so off = v14.16).
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -834,6 +839,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <div class="card v4-gpscard">
     <button class="btn" id="v4-get-gps-btn" onclick="v4GetGps()" style="margin-bottom:8px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff">📍 Get GPS</button>
     <div id="gps-status-lbl" class="gps-status">No GPS yet — tap 📍 Get GPS</div>
+    <!-- v14.17: the GPS-required rule, visible before submit (switch harvest_gps_required) -->
+    <div id="gps-req-note" style="display:none"></div>
   </div>
   <div id="form-directions" style="display:none;background:#e0f2fe;border-radius:10px;padding:10px 14px;margin-bottom:12px;text-align:center"></div>
   <!-- v14.11: agreement pill — the collector sees at once whether this vendo has a signed Kasabutan; tap = sign / jump to the block -->
@@ -1480,7 +1487,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.16';
+const APP_BUILD = 'v14.17';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -1900,6 +1907,7 @@ function v4GetGps(){
   lbl.style.display=''; lbl.className='gps-status'; lbl.style.background='';lbl.style.borderColor='';lbl.style.color='';
   lbl.textContent='📍 Getting GPS… hold still (up to 30 s)';
   bestOfThreeGPS(lbl, null);
+  try{ _gpsNoteWatch(); }catch(_){}   // v14.17: keep the GPS-required notes in step with the reading
 }
 let offlineQueue = JSON.parse(localStorage.getItem('hq')||'[]');
 let syncLog = JSON.parse(localStorage.getItem('hs')||'[]');
@@ -2320,7 +2328,7 @@ if('serviceWorker' in navigator){
 }
 
 // ── INIT ──────────────────────────────────────────────────────────
-const APP_VERSION = 'v14.14';   // flag loader: 404 = all off (2026-11-18 review)
+const APP_VERSION = APP_BUILD;   // v14.17: one number — the login footer badge and the cache-clear detector follow APP_BUILD (it sat at v14.14 through v14.15/16, so the footer never showed the real build)
 /* v13.9: Spawn share = net × 75% rounded UP to the next peso (the office notebook rule; e.g. ₱1,874.25 → ₱1,875).
    The database applies the same rule on save (trg_harvest_share_round_up), this keeps the screen in step with it. */
 function spawnShareOf(net){ const n = Number(net) || 0; return Math.ceil(Math.round(n * 75) / 100); }
@@ -2754,7 +2762,10 @@ function _ovdIsOverdue(row, dateMap, statusMap, now){
   if(st && st!=='active') return -1;          // gone
   if(row.status==='pulled_out') return -1;    // gone
   const lhd = dateMap[row.vendo_id];
-  return lhd ? Math.floor((now - new Date(lhd+'T12:00:00'))/86400000) : 9999;
+  const days = lhd ? Math.floor((now - new Date(lhd+'T12:00:00'))/86400000) : 9999;
+  // v14.17 (switch harvest_skip_reasons): a vendo skipped with a reason is due next round whatever its last date — count it overdue
+  if(row.status==='skipped' && typeof skipReasonsOn==='function' && skipReasonsOn()) return Math.max(days, 31);
+  return days;
 }
 
 // Returns { byGroup:{id:{overdue,oldest}}, byArea:{AREA:{overdue,oldest,groups:Set}} }
@@ -3797,7 +3808,7 @@ function renderVendoList(){
   const renderItem=(item,seqIdx)=>{
     const cls=item.status==='harvested'?'done':item.status==='skipped'?'issue':item.status==='pulled_out'?'issue':'';
     const pill=item.status==='harvested'?'<span class="pill pill-green">✅ Done</span>':
-      item.status==='skipped'?'<span class="pill pill-amber">⏸ Skipped</span>':
+      item.status==='skipped'?(skipReasonsOn()&&item.vendo_id?'<span class="pill pill-red">⏸ Skipped · OVERDUE</span>':'<span class="pill pill-amber">⏸ Skipped</span>'):
       item.status==='pulled_out'?'<span class="pill pill-red">📤 Pulled out</span>':'<span class="pill pill-gray">Tap to harvest</span>';
     const _lshow=_lhdShow(item);
     const lastH=_lshow?new Date(_lshow+'T12:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'})+(_lhdBook(item)?' 📒':''):'—';
@@ -3811,9 +3822,13 @@ function renderVendoList(){
     const lhdBadge=item.status!=='harvested'?'<span class="pill '+daysBadgeCls+'" style="font-size:10px;font-weight:900;padding:2px 7px">'+_dLabel+'</span>':'';
     // v4: one colour for the whole card, from the accurate last harvest (app or BASHANG, whichever is newer)
     const _unlinked = !item.vendo_id;
-    const ageCls = item.status==='harvested' ? '' : _unlinked ? 'age-unlinked' : daysSince===null ? 'age-never' : daysSince>45 ? 'age-late' : daysSince>30 ? 'age-due' : daysSince>14 ? 'age-ok' : 'age-fresh';
+    let ageCls = item.status==='harvested' ? '' : _unlinked ? 'age-unlinked' : daysSince===null ? 'age-never' : daysSince>45 ? 'age-late' : daysSince>30 ? 'age-due' : daysSince>14 ? 'age-ok' : 'age-fresh';
+    // v14.17 (switch harvest_skip_reasons): skipped with a reason = OVERDUE, this round (status skipped) and the next (pending with _prevSkip)
+    const _skipOvd = skipReasonsOn() && !_unlinked && (item.status==='skipped' || (item.status==='pending' && !!item._prevSkip));
+    if(_skipOvd) ageCls='age-late';
     const ageChip = item.status==='harvested' ? '' :
       _unlinked ? '<span class="vi-last age-unlinked">⚠ Not linked to a vendo <small>· office must fix</small></span>' :
+      _skipOvd ? '<span class="vi-last age-late">⏳ OVERDUE — skipped '+(item.status==='skipped'?'this round':'last round')+' <small>· '+(daysSince===null?'never harvested':_dLabel+' ago')+'</small></span>' :
       _instD ? '<span class="vi-last '+ageCls+'">Never harvested <small>· installed '+_dLabel+' ago</small></span>' :
       '<span class="vi-last '+ageCls+'">'+(daysSince===null?'Never harvested':_dLabel+' ago')+' <small>· '+lastH+'</small></span>';
     const _ds = v4DateSources(item);
@@ -3837,6 +3852,10 @@ function renderVendoList(){
     const noteLine=item.collector_note&&item.status!=='harvested'?`<div style="font-size:10px;color:#92400e;margin-top:2px;background:#fef3c7;padding:2px 6px;border-radius:4px">📝 ${item.collector_note}</div>`:'';
     // v14.15: what happened last round when this vendo was skipped ("SKIP: Small amount ₱100 — … (2026-12-20)")
     const prevLine=item._prevSkip&&item.status==='pending'?`<div style="font-size:10px;color:#475569;margin-top:2px;background:#f1f5f9;border-left:3px solid #94a3b8;padding:2px 6px;border-radius:4px">↩ Last round: ${String(item._prevSkip).replace(/^SKIP:\s*/i,'')}</div>`:'';
+    // v14.17 (switch harvest_skip_reasons): skip straight from the list — opens the vendo with the skip reasons already showing
+    const skipBtn = (item.status==='pending' && item.vendo_id && skipReasonsOn())
+      ? `<button type="button" onclick="event.stopPropagation();openItemSkip(${item._origIdx})" style="display:block;margin:6px 0 0 auto;padding:5px 10px;background:#fff;border:1.5px solid #fca5a5;color:#b91c1c;border-radius:7px;font-size:11px;font-weight:800;font-family:inherit;cursor:pointer">⏸ Skip</button>`
+      : '';
     const vcodeHtml = item.vendo_code
       ? `<div style="display:inline-block;background:#025AC6;color:#fff;font-size:13px;font-weight:900;padding:3px 10px;border-radius:6px;letter-spacing:.08em;margin-bottom:4px">${item.vendo_code.toUpperCase()}</div>`
       : '';
@@ -3852,7 +3871,7 @@ function renderVendoList(){
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${contactBadge}</div>
         ${netLine}${noteLine}${prevLine}${gpsBtn}
       </div>
-      <div style="flex-shrink:0;margin-left:8px">${pill}</div>
+      <div style="flex-shrink:0;margin-left:8px;text-align:right">${pill}${skipBtn}</div>
       <div style="color:var(--muted);font-size:16px;margin-left:4px">›</div>
     </div>`;
   };
@@ -4140,6 +4159,7 @@ function openItem(idx){
   if(window._v4GpsWatch!==undefined && window._v4GpsWatch!==null){ try{ navigator.geolocation.clearWatch(window._v4GpsWatch); }catch(_){} window._v4GpsWatch=null; }
   currentItem=currentItems[idx]; currentItemIdx=idx; capturedGPS=null; _v4SheetEntered=null;
   v4RenderIdentityBox();
+  try{ gpsReqRenderNote(); }catch(_){}   // v14.17: GPS-required note beside the button
   _dupConfirmed=false;   // a fresh card must ask again before double-harvesting
   const name=currentItem.sheet_name||currentItem.tg_name||'Vendo';
   document.getElementById('form-vname').textContent=name;
@@ -4936,6 +4956,34 @@ function gpsReqGet(){
     if(Date.now()-t0 > 45000){ clearInterval(_gpsReqTimer); if(!_gpsFresh()) _gpsReqStatus('⏱ No fix in 45 s — step outside and tap Get GPS again, or skip with PIN'); }
   },500);
 }
+// v14.17: the rule shown where the collector looks — beside the GPS button and at the top of the coin sheet.
+// Orange while a fresh fix is missing, green once it is in, hidden when the switch is off or shadow.
+let _gpsNoteTimer=null;
+function gpsReqRenderNote(){
+  const mode=(typeof _gpsReqMode==='function' && currentItem)?_gpsReqMode():'off';
+  const fresh=mode!=='off' && _gpsFresh();
+  const body = mode==='off' || mode==='shadow' && !fresh ? '' :
+    fresh ? '<div style="background:#dcfce7;border:1.5px solid #86efac;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:800;color:#166534">✅ Fresh GPS captured today (±'+capturedGPS.acc+' m) — you can submit</div>' :
+    '<div style="background:#fff7ed;border:2px solid #fb923c;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:900;color:#9a3412">📍 GPS REQUIRED TODAY — tap Get GPS beside the vendo before you submit.'+
+      '<div style="font-size:11px;font-weight:600;margin-top:3px;color:#b45309">Kinahanglan ang GPS karon, bisan naa nay daan. Kung dili gyud makuha: rason + imong PIN.</div>'+
+      '<div class="gps-note-live" style="font-size:11px;font-weight:700;margin-top:4px;color:#0B1E63"></div></div>';
+  [['gps-req-note',false],['csheet-gps-note',true]].forEach(([id,inSheet])=>{
+    const e=document.getElementById(id); if(!e) return;
+    if(!body){ e.style.display='none'; e.innerHTML=''; return; }
+    e.innerHTML = body + (inSheet && !fresh ? '<button type="button" class="btn" style="width:100%;margin-top:6px;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:12px" onclick="gpsReqGetFromSheet()">📍 Get GPS now — stand at the vendo</button>' : '');
+    e.style.display=''; e.style.marginTop=inSheet?'0':'8px'; e.style.marginBottom=inSheet?'14px':'0';
+  });
+}
+function gpsReqGetFromSheet(){ try{ v4GetGps(); }catch(_){} }
+function _gpsNoteWatch(){
+  clearInterval(_gpsNoteTimer); const t0=Date.now();
+  _gpsNoteTimer=setInterval(()=>{
+    gpsReqRenderNote();
+    const lbl=document.getElementById('gps-status-lbl'); const lt=lbl?lbl.textContent:'';
+    document.querySelectorAll('.gps-note-live').forEach(el=>{ el.textContent = /Getting GPS/.test(lt) ? lt : (/denied|blocked|Cannot|not supported/i.test(lt) ? '⚠️ '+lt : ''); });
+    if(_gpsFresh() || Date.now()-t0>45000) clearInterval(_gpsNoteTimer);
+  },500);
+}
 function gpsReqSkipReveal(){ const w=document.getElementById('gps-req-skip-wrap'); w.style.display=''; setTimeout(()=>{ const s=document.getElementById('gps-req-reason'); if(s) s.focus(); },60); }
 async function gpsReqSubmit(){
   const reason=(document.getElementById('gps-req-reason').value||'').trim(), note=(document.getElementById('gps-req-note').value||'').trim(), pin=(document.getElementById('gps-req-pin').value||'').trim();
@@ -5609,6 +5657,7 @@ function openCollectionSheet(){
   // Reset to step 1
   document.getElementById('csheet-step1').style.display='block';
   document.getElementById('csheet-step2').style.display='none';
+  try{ gpsReqRenderNote(); }catch(_){}   // v14.17: GPS-required note at the top of the coin sheet
   // Show vendo code badge
   const vcode = (currentItem && currentItem.vendo_code) ? currentItem.vendo_code.toUpperCase() : '';
   const badge = document.getElementById('csheet-vcode-badge');
@@ -6185,6 +6234,11 @@ async function submitHarvest(){
 }
 
 // ── SKIP ─────────────────────────────────────────────────────────
+// v14.17: from the list's ⏸ Skip button — open the vendo and reveal the skip reasons at once
+function openItemSkip(idx){
+  openItem(idx);
+  setTimeout(()=>{ const sf=document.getElementById('skip-form'); if(!sf) return; if(sf.style.display==='none') toggleSkip(); try{ sf.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){} },150);
+}
 function toggleSkip(){
   const sf=document.getElementById('skip-form');
   sf.style.display=sf.style.display==='none'?'':'none';
@@ -8334,6 +8388,8 @@ async function submitEodSession(){
           <button onclick="closeCollectionSheet()" style="background:none;border:none;font-size:22px;color:var(--muted);cursor:pointer;line-height:1">✕</button>
         </div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:16px">Coin count from vendo machine (after deductions)</div>
+        <!-- v14.17: GPS-required note inside the coin sheet, before the collector types the coins -->
+        <div id="csheet-gps-note" style="display:none"></div>
 
         <!-- NET COINS — primary input -->
         <div style="margin-bottom:16px">
