@@ -64,7 +64,7 @@
     try {
       const [chat, cards, vendos, tg, groups, lanes, lanesFree, fresh] = await Promise.all([
         get('v_hq_chat_v2?role=eq.agent&kind=in.(report,question)&select=id,employee_id,employee,at,day,kind,text,options,status,topic&order=at.desc&limit=30').catch(() => []),
-        get('v_hq_agent_cards_v1?select=msg_id&limit=300').catch(() => []),
+        get('v_hq_agent_cards_v1?select=msg_id&limit=300').catch(() => null),
         count('vendos?status=eq.active'),
         count('vendos?status=eq.active&tg_name=not.is.null'),
         count('harvest_groups?status=eq.active'),
@@ -75,7 +75,7 @@
       const today = todayPH();
       const live = (chat || []).filter(b => b.kind === 'question' ? b.status === 'open' : String(b.day) === today);
       st.bubbles = live.slice(0, 3); st.more = Math.max(0, live.length - st.bubbles.length);
-      st.counts = { vendos, tg, groups, lanes, lanesFree, fresh, agents: (cards || []).length };
+      st.counts = { vendos, tg, groups, lanes, lanesFree, fresh, agents: cards ? cards.length : null };
       st.at = hhmm(); st.err = null;
     } catch (e) { st.err = e.message; console.warn('[hub] read', e.message); }
     st.busy = false;
@@ -239,7 +239,7 @@
       + tile('spawnfi', '📶', 'SpawnFi vendos', c.lanes, c.lanesFree ? c.lanesFree + ' lane' + (c.lanesFree === 1 ? '' : 's') + ' with no vendo' : 'every lane has a vendo', c.lanesFree ? 'amb' : 'ok')
       + tile('vendos', '📟', 'Telegram vendos', c.tg, c.vendos != null && c.tg != null ? (c.vendos - c.tg) + ' with no Telegram' : '')
       + tile('newvendos', '🆕', 'New installs', c.fresh, 'last 7 days')
-      + tile('vagents', '🤖', 'Agents', c.agents, c.agents ? 'to decide' : 'nothing waiting', c.agents ? 'acc' : 'ok')
+      + tile('vagents', '🤖', 'Agents', c.agents, c.agents == null ? '' : c.agents ? 'to decide' : 'nothing waiting', c.agents ? 'acc' : 'ok')
       + '</div>';
   }
 
@@ -355,7 +355,8 @@
 .vh-res.vh-mu,.vh-res.vh-amb{padding:12px 16px}
 .vh-hit{display:grid;grid-template-columns:1.2fr 1.6fr .8fr;gap:8px;align-items:center;padding:8px 12px;border-radius:10px;cursor:pointer}
 .vh-hit:hover{background:#f3f6fd}.vh-hit.vh-free{cursor:default}.vh-hname{font-weight:700}
-.vh-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.vh-tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+@media (max-width:1000px){.vh-tiles{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}}
 .vh-tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;background:#fff;border:1px solid #e3e8f4;border-radius:18px;padding:14px 16px;cursor:pointer;font-family:inherit;text-align:left;color:#0b1a4f;transition:transform .12s,box-shadow .12s}
 .vh-tile:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(11,26,79,.10);border-color:#c9d4ea}
 .vh-ic{font-size:22px}.vh-tt{font-size:13px;font-weight:700;color:#334155;margin-top:4px}
