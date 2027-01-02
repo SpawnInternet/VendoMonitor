@@ -9,6 +9,9 @@
      v14.15 (2027-01-02): saved confirmation sheet after signing (online + offline); Kasabutan required before submit with PIN override
                           (switch harvest_agreement_required off | shadow | on | names); skip reason pick list with the amount inside
                           (switch harvest_skip_reasons) and the last skip shown on the card next round; prettier signed document.
+     v14.16 (2027-01-02): a FRESH GPS reading required at every harvest submit (switch harvest_gps_required off | shadow | on | names),
+                          Get GPS on the sheet or skip with reason + PIN (logged gps-override); the v14.6 soft agreement reminder stays
+                          quiet while harvest_agreement_required is on (no double prompt); start date from spawn_vendo_start_hint_v2.
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1120,6 +1123,33 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     </div>
   </div>
 </div>
+<!-- v14.16: GPS REQUIRED before submit (switch harvest_gps_required: off | shadow | on | names). A fresh reading at the vendo, even when
+     GPS is already on file; or skip with a reason + the collector's own PIN (logged). Wendell 2027-01-02. -->
+<div class="confirm-overlay" id="gps-req-overlay">
+  <div class="confirm-sheet">
+    <div class="confirm-handle"></div>
+    <div class="confirm-title">📍 GPS required before submit</div>
+    <div class="confirm-sub">Stand next to the vendo and get a fresh GPS reading. Your coin entries are kept.<br><span style="color:#92400e">Tindog tapad sa vendo ug kuhaa ang GPS una mo-submit.</span></div>
+    <div id="gps-req-status" style="background:#eef3fd;border:1.5px solid #c7d6f5;border-radius:12px;padding:10px 12px;font-size:13px;font-weight:700;color:#0B1E63;margin-bottom:10px;min-height:40px">No fresh GPS yet</div>
+    <button class="btn" type="button" id="gps-req-get" style="width:100%;background:linear-gradient(90deg,#0E47C4,#7A2A9E);color:#fff;font-weight:800;padding:14px;margin-bottom:8px" onclick="gpsReqGet()">📍 Get GPS now — stand at the vendo</button>
+    <button class="btn btn-gray" type="button" style="width:100%" onclick="gpsReqSkipReveal()">Cannot get GPS — skip with PIN…</button>
+    <div id="gps-req-skip-wrap" style="display:none;margin-top:12px;background:#fff7ed;border:1.5px dashed #fb923c;border-radius:12px;padding:12px">
+      <div style="font-size:12px;font-weight:700;color:#9a3412;margin-bottom:6px">Why no GPS today? The office sees this.</div>
+      <select id="gps-req-reason" class="text-input" style="width:100%;margin-bottom:8px">
+        <option value="">— pick a reason —</option>
+        <option value="no_fix">No fix after retries (trees, roof, weak GPS)</option>
+        <option value="indoor">Vendo is inside a building</option>
+        <option value="phone_gps">Phone GPS off or broken</option>
+        <option value="other">Other (write below)</option>
+      </select>
+      <input id="gps-req-note" class="text-input" type="text" placeholder="details (required for Other)" autocomplete="off" style="width:100%;margin-bottom:8px">
+      <input id="gps-req-pin" class="text-input" type="password" inputmode="numeric" maxlength="4" placeholder="Your 4-digit PIN" autocomplete="off" style="width:100%;margin-bottom:8px;letter-spacing:.3em;text-align:center">
+      <div id="gps-req-err" style="display:none;color:#b91c1c;font-size:12px;font-weight:700;margin-bottom:8px"></div>
+      <button class="btn" type="button" id="gps-req-go" style="width:100%;background:#fff;border:1.5px solid #fca5a5;color:#b91c1c;font-weight:800" onclick="gpsReqSubmit()">Submit harvest without GPS</button>
+    </div>
+    <button class="btn btn-gray" type="button" style="width:100%;margin-top:10px" onclick="gpsReqClose()">Back</button>
+  </div>
+</div>
 <!-- v14.6: agreement reminder before submit (switch harvest_agreement_remind, default off). Shown once per vendo open,
      only when the server said "no agreement photo yet" and nothing is waiting on the phone. -->
 <div class="confirm-overlay" id="agr-remind-overlay">
@@ -1450,7 +1480,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.15';
+const APP_BUILD = 'v14.16';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -4799,6 +4829,7 @@ let _agrRemindSkipped = null;   // vendo_id the collector continued without, thi
 let _agrRemindSubDefault = '';
 function _agrRemindNeeded(){
   if(!_agrRemindOn() || !currentItem || !currentItem.vendo_id) return false;
+  if(typeof _agrReqMode==='function' && _agrReqMode()!=='off') return false;   // v14.16: the required gate asks instead (no double prompt)
   if(_agrRemindSkipped === currentItem.vendo_id) return false;
   if(currentItem._agreementAt || currentItem._agreementSent) return false;
   const vid=currentItem.vendo_id;
@@ -4862,6 +4893,67 @@ function kasDoneShow(kind, info){
   try{ if(navigator.vibrate) navigator.vibrate(sent?[40,40,40]:[80]); }catch(_){}
 }
 function kasDoneClose(){ const o=document.getElementById('kas-done-overlay'); if(o) o.classList.remove('show'); }
+// ── GPS REQUIRED before submit (v14.16, switch harvest_gps_required: off | shadow | on | names) ──
+// Wendell (2027-01-02): "GPS is required to submit a harvest; if not, add a reason or override with PIN like the agreement."
+// The v4 guard asks for GPS only when the vendo has none on file; this asks for a FRESH reading every time (15-minute freshness,
+// same verdict rules). Device GPS works without signal, so there is no offline exemption; offline only the PIN check is skipped.
+function _gpsReqMode(){
+  const v=(typeof hvFlag==='function')?hvFlag('harvest_gps_required'):'';
+  if(v==='on'||v==='shadow') return v;
+  return _hvOnFor('harvest_gps_required') ? 'on' : 'off';
+}
+let _gpsReqOverride=null, _gpsReqTimer=null;
+function _gpsFresh(){ return !!(currentItem && capturedGPS && capturedGPS.itemId===currentItem.id && v4GpsVerdict(capturedGPS, currentItem, Date.now(), V4_GPS_WEAK_TRIES).ok); }
+function _gpsRequiredCheck(){
+  const mode=_gpsReqMode(); if(mode==='off'||!currentItem) return false;
+  if(_gpsFresh() || _gpsReqOverride===currentItem.vendo_id) return false;
+  const base={vendo_id:currentItem.vendo_id||null, item_id:currentItem.id, collector:selectedCollector||null, app_build:APP_BUILD, mode, gps_on_file:v4HasGpsOnFile(currentItem)};
+  if(mode==='shadow'){ try{ pwLog('gps-required-shadow','would require a fresh GPS reading before submit',base); }catch(_){} return false; }
+  try{ pwLog('gps-required','asked for a fresh GPS reading before submit',base); }catch(_){}
+  return gpsReqOpen() ? 'block' : false;
+}
+function gpsReqOpen(){
+  const o=document.getElementById('gps-req-overlay'); if(!o) return false;
+  document.getElementById('gps-req-skip-wrap').style.display='none';
+  ['gps-req-reason','gps-req-note','gps-req-pin'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  document.getElementById('gps-req-err').style.display='none';
+  const go=document.getElementById('gps-req-go'); go.disabled=false; go.textContent='Submit harvest without GPS';
+  _gpsReqStatus('No fresh GPS yet' + (v4HasGpsOnFile(currentItem) ? ' — this vendo has an old GPS on file; a fresh one is needed today' : ''));
+  o.classList.add('show'); return true;
+}
+function _gpsReqStatus(t){ const e=document.getElementById('gps-req-status'); if(e) e.textContent=t; }
+function gpsReqClose(){ clearInterval(_gpsReqTimer); const o=document.getElementById('gps-req-overlay'); if(o) o.classList.remove('show'); }
+function gpsReqGet(){
+  try{ v4GetGps(); }catch(_){}
+  clearInterval(_gpsReqTimer); const t0=Date.now();
+  _gpsReqTimer=setInterval(()=>{
+    if(!document.getElementById('gps-req-overlay').classList.contains('show')){ clearInterval(_gpsReqTimer); return; }
+    if(_gpsFresh()){ clearInterval(_gpsReqTimer); _gpsReqStatus('✅ GPS captured (±'+capturedGPS.acc+' m) — submitting'); setTimeout(()=>{ gpsReqClose(); submitHarvest(); },500); return; }
+    const lbl=document.getElementById('gps-status-lbl'); const lt=lbl?lbl.textContent:'';
+    if(capturedGPS && currentItem && capturedGPS.itemId===currentItem.id){ const v=v4GpsVerdict(capturedGPS, currentItem, Date.now(), V4_GPS_WEAK_TRIES); if(!v.ok){ _gpsReqStatus(v.msg||'GPS not good enough — try again outside'); } }
+    else if(/Getting GPS/.test(lt)) _gpsReqStatus(lt);
+    else if(/denied|blocked|not available|unavailable|failed|error/i.test(lt)) _gpsReqStatus('⚠️ '+lt);
+    if(Date.now()-t0 > 45000){ clearInterval(_gpsReqTimer); if(!_gpsFresh()) _gpsReqStatus('⏱ No fix in 45 s — step outside and tap Get GPS again, or skip with PIN'); }
+  },500);
+}
+function gpsReqSkipReveal(){ const w=document.getElementById('gps-req-skip-wrap'); w.style.display=''; setTimeout(()=>{ const s=document.getElementById('gps-req-reason'); if(s) s.focus(); },60); }
+async function gpsReqSubmit(){
+  const reason=(document.getElementById('gps-req-reason').value||'').trim(), note=(document.getElementById('gps-req-note').value||'').trim(), pin=(document.getElementById('gps-req-pin').value||'').trim();
+  const err=document.getElementById('gps-req-err'); const fail=m=>{ err.textContent=m; err.style.display=''; };
+  if(!reason) return fail('Pick a reason first.');
+  if(reason==='other' && !note) return fail('Write the reason.');
+  if(!/^\d{4}$/.test(pin)) return fail('Enter your 4-digit PIN.');
+  const go=document.getElementById('gps-req-go'); go.disabled=true; go.textContent='Checking PIN…';
+  let pinOk=false, pinChecked=true;
+  if(navigator.onLine){ try{ pinOk=await pulloutValidatePin(pin); }catch(_){ pinOk=false; } }
+  else { pinChecked=false; pinOk=true; }   // offline: the PIN cannot be checked — allowed, flagged pin_checked:false in the log
+  if(!pinOk){ go.disabled=false; go.textContent='Submit harvest without GPS'; return fail('Wrong PIN. Try again, or get the GPS.'); }
+  const vid=currentItem&&currentItem.vendo_id;
+  try{ pwLog('gps-override','harvest submitted without a fresh GPS: '+reason,{vendo_id:vid, item_id:currentItem&&currentItem.id, collector:selectedCollector||null, reason, details:note||null, pin_checked:pinChecked, gps_on_file:v4HasGpsOnFile(currentItem), app_build:APP_BUILD}); }catch(_){}
+  _gpsReqOverride=vid;
+  gpsReqClose();
+  submitHarvest();
+}
 // ── KASABUTAN REQUIRED before submit (v14.15, switch harvest_agreement_required: off | shadow | on | names) ──
 // Wendell (2027-01-02): "the agreement and the GPS should be mandatory to complete the harvest; override only with a PIN."
 // GPS is already required by harvest_v4_guard = on (no override, by decision). This adds the Kasabutan:
@@ -4930,7 +5022,7 @@ async function agrReqSubmit(){
 // collector-as-signatory trigger, the reminder and Vendo Monitor all keep working. The raw signature PNG and the raw
 // ID photo go beside it. The signing facts (text version, language, start date, photo mode, owner name/phone, slides
 // all seen) are logged to pwa_logs until the signings table (Stage 1 of docs/kasabutan-esign-plan.md) exists.
-// v14.11 (Wendell's first phone test): agreement pill on the card, red "NO AGREEMENT YET" / green "OK Agreement" button,
+// v14.11 (Wendell's first phone test): agreement pill on the card, red "NO AGREEMENT YET" / green "Agreement Record" button,
 // slides instead of one long scroll (legal: every term is shown, Back always works, the record says all slides were
 // passed), full-screen signature pad with smoothed strokes and a no-doodle check, collector instructions + valid-ID list.
 const KAS_VERSION = 'KAS-V1';
@@ -5012,7 +5104,7 @@ function kasPillFromStatus(text, color){
   const p=document.getElementById('kas-pill'); if(!p) return;
   const b=p.querySelector('button'); if(!b) return;
   let bg='#6b7280', label='📄 Agreement: checking…';
-  if(/^✅/.test(text)){ bg='#15803d'; const m=text.match(/Agreement\s+([A-Z-]+\d+)/); label='✅ OK Agreement'+(m?' · '+m[1]:''); }
+  if(/^✅/.test(text)){ bg='#15803d'; const m=text.match(/Agreement\s+([A-Z-]+\d+)/); label='✅ Agreement Record'+(m?' · '+m[1]:''); }
   else if(/^⚠️/.test(text)){ bg='#b91c1c'; label='⚠️ NO AGREEMENT YET — i-tap'; }
   else if(/^⏳/.test(text)){ bg='#b45309'; label='⏳ Agreement na-save sa phone'; }
   else if(/^📤/.test(text)){ bg='#1d4ed8'; label='📤 Agreement: sending…'; }
@@ -5034,7 +5126,7 @@ function kasEntryRefresh(){
   const vid=currentItem&&currentItem.vendo_id;
   const queued=(offlineQueue||[]).some(q=>(q.type==='agreement'||q.type==='agreement_sign') && q.vendoId===vid);
   const has=!!(currentItem && (currentItem._agreementAt || currentItem._agreementSent)) || queued;
-  if(has){ b.textContent='✅ OK Agreement'+(currentItem&&currentItem._agreementNo?' · '+currentItem._agreementNo:'')+' — pirmahan usab kung nausab'; b.style.background='#f0fdf4'; b.style.color='#15803d'; b.style.border='1.5px solid #86efac'; }
+  if(has){ b.textContent='✅ Agreement Record'+(currentItem&&currentItem._agreementNo?' · '+currentItem._agreementNo:'')+' — pirmahan usab kung nausab'; b.style.background='#f0fdf4'; b.style.color='#15803d'; b.style.border='1.5px solid #86efac'; }
   else { b.textContent='⚠️ NO AGREEMENT YET — Pirmahan sa screen'; b.style.background='linear-gradient(90deg,#b91c1c,#dc2626)'; b.style.color='#fff'; b.style.border='0'; }
 }
 function kasPaperToggle(){ _kasPaper=!_kasPaper; kasEntryRefresh(); }
@@ -5753,6 +5845,8 @@ async function submitHarvest(){
   try{ const _rn=_agrRemindNeeded(); if(_rn==='wait') return; if(_rn && agrRemindOpen()) return; }catch(_){}
   // v14.15: Kasabutan required (switch harvest_agreement_required) — sign now, or skip with a reason + PIN; coins stay on the form.
   try{ if(_agrRequiredCheck()==='block') return; }catch(_){}
+  // v14.16: fresh GPS required (switch harvest_gps_required) — Get GPS on the sheet, or skip with a reason + PIN; coins stay on the form.
+  try{ if(_gpsRequiredCheck()==='block') return; }catch(_){}
   // ── V4 GPS GATE + IDENTITY GUARD (before anything is disabled or built) ──
   // No override, by decision. Coin entries stay on screen while the collector fixes it.
   let _v4Verdict = { ok: true, flag: null, distM: null, msg: null };
