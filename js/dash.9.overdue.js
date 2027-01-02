@@ -79,12 +79,19 @@ function _ovdRtCell(r){
   return chip + flag + dis;
 }
 // the router comment is the operator's name as typed on the MikroTik — show it when it adds info
+// (2027-01-02) It is the MikroTik comment on this VLAN, NOT the Telegram name. When no word of the vendo's names is in it,
+// say so: the VLAN most likely belongs to someone else now (or the record's VLAN is stale) — the thing to check.
+function _ovdRtSame(r){
+  const n = r.rt && r.rt.name ? String(r.rt.name) : ''; if(!n) return true;
+  if(r.rt && r.rt.mismatch != null) return !r.rt.mismatch;            // v2 list decides
+  const hay = n.toLowerCase(); const words = ((r.name||'')+' '+(r.tg||'')+' '+(r.owner||'')).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+  return words.some(w => hay.indexOf(w) >= 0);
+}
 function _ovdRtName(r){
-  const n = r.rt && r.rt.name ? String(r.rt.name).trim() : '';
+  const n = r.rt && r.rt.name ? String(r.rt.name).trim().replace(/\s+/g,' ') : '';
   if(!n) return '';
-  const a = (r.name||'').toLowerCase().replace(/[^a-z0-9]/g,''), b = n.toLowerCase().replace(/[^a-z0-9]/g,'');
-  const same = a && b && (a.indexOf(b.slice(0,6))>=0 || b.indexOf(a.slice(0,6))>=0);
-  return `<div style="font-size:10.5px;color:${same?'#9ca3af':'#b45309'};margin-top:2px;" title="Router comment on VLAN ${r.vlan}">📡 ${_ovdEsc(n)}</div>`;
+  if(_ovdRtSame(r)) return `<div style="font-size:10.5px;color:#9ca3af;margin-top:2px;" title="The MikroTik comment on VLAN ${r.vlan}">📡 ${_ovdEsc(n)}</div>`;
+  return `<div style="font-size:10.5px;color:#b45309;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:2px 6px;margin-top:3px;max-width:360px;" title="The MikroTik comment on VLAN ${r.vlan} (${_ovdEsc((r.rt&&r.rt.server)||'router')}) names someone else. Either this VLAN now belongs to another vendo, or this record's VLAN is old. Not the Telegram name.">📡 <b>router says:</b> ${_ovdEsc(n)} · <span style="font-weight:700;">not this name — check VLAN ${r.vlan}</span></div>`;
 }
 // two dots: ● app  ● book — filled when that source has the latest harvest
 function _ovdDots(s){
@@ -391,12 +398,17 @@ async function _ovdFetchCacheFile(){
     return j;
   }catch(_){ clearTimeout(kill); return null; }
 }
+// (2027-01-02) v2 first: router picked by the vendo's real server (not VLAN alone), plus varea and rt.mismatch.
+// Falls back to v1 until the gateway allows v2 (spawn-gw-admin v113).
 async function _ovdFetchListLive(){
-  const r = await fetch(`${_SB}/rest/v1/rpc/spawn_overdue_list_v1`, {method:'POST', headers:_HDR, body:'{}'});
-  const j = await r.json().catch(()=>null);
-  if(!j || !Array.isArray(j.rows)){ const why=(j&&(j.message||j.hint||j.error))||('HTTP '+r.status); throw new Error('spawn_overdue_list_v1: '+why); }
-  j._source = 'live'; j._age = 0;
-  return j;
+  let lastWhy = '';
+  for(const fn of ['spawn_overdue_list_v2','spawn_overdue_list_v1']){
+    const r = await fetch(`${_SB}/rest/v1/rpc/${fn}`, {method:'POST', headers:_HDR, body:'{}'});
+    const j = await r.json().catch(()=>null);
+    if(j && Array.isArray(j.rows)){ j._source = 'live'; j._age = 0; j._fn = fn; return j; }
+    lastWhy = fn+': '+((j&&(j.message||j.hint||j.error))||('HTTP '+r.status));
+  }
+  throw new Error(lastWhy);
 }
 function _ovdAskRebuild(){
   const TOKEN = window.__ADMIN_GW_TOKEN; if(!TOKEN) return;
@@ -416,6 +428,7 @@ function _ovdComputeFromList(list, thresh){
   list.rows.forEach(x => {
     const days = Number(x.days);
     const area = (x.area||'').toUpperCase();
+    if(x.rt && !x.rt.server && ['DAPITAN','DIPOLOG','POLANCO','MINAOG'].indexOf(area) < 0) x.rt = null;   // v1 list: VLAN-only match on the wrong router
     (x.groups||[]).forEach(g => {
       const gb = touch(g); gb.total++;
       if(gb.members.indexOf(x.vendo_id)<0){ gb.members.push(x.vendo_id); const b=_ovdNormBgy(x.barangay||x.address)||'(no address)'; gb.bgy[b]=(gb.bgy[b]||0)+1; }
@@ -431,7 +444,7 @@ function _ovdComputeFromList(list, thresh){
     if(days<=thresh) return;
     rows.push({
       vendo_id:x.vendo_id, code:x.code||'', name:x.name||('vendo #'+x.vendo_id), tg:x.tg||'', owner:x.owner||'',
-      area, barangay:x.barangay||x.address||'', vlan:x.vlan==null?'':x.vlan,
+      area, varea:(x.varea||'').toUpperCase(), barangay:x.barangay||x.address||'', vlan:x.vlan==null?'':x.vlan,
       lhd:x.lhd||'', inst:x.inst||'', note:x.note||'', src:x.src||'', appd:x.appd||'', bookd:x.bookd||'',
       days, online:x.online===true, contact:'', rt:x.rt||null, keys:x.keys||null, instRt:x.inst_rt===true,
       lat:x.lat??null, lng:x.lng??null, photo:x.photo||null,
@@ -685,7 +698,7 @@ function ovdRenderTable(){
         ${_ovdRtName(r)}
         ${r.note?`<div style="font-size:10.5px;color:#92400e;background:#fef3c7;border-radius:5px;padding:2px 6px;margin-top:3px;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${_ovdEsc(r.note)}">📝 ${_ovdEsc(r.note)}</div>`:''}
       </td>
-      <td style="padding:9px 8px;font-size:11.5px;color:#374151;">${_ovdTitle(r.area)}${r.barangay?'<div style="font-size:10.5px;color:#9ca3af;">'+_ovdEsc(r.barangay)+'</div>':''}</td>
+      <td style="padding:9px 8px;font-size:11.5px;color:#374151;">${_ovdTitle(r.area)}${r.varea && r.varea!==r.area ? '<div style="font-size:10.5px;color:#b45309;font-weight:700;" title="The vendo record says '+_ovdEsc(r.varea)+'; the harvest group is '+_ovdEsc(r.area)+'">vendo: '+_ovdEsc(_ovdTitle(r.varea))+'</div>' : ''}${r.barangay?'<div style="font-size:10.5px;color:#9ca3af;">'+_ovdEsc(r.barangay)+'</div>':''}</td>
       <td style="padding:9px 8px;font-size:11.5px;color:#374151;">${_ovdEsc(r.groups.join(', '))}</td>
       <td style="padding:9px 8px;font-size:11.5px;color:#6b7280;text-align:center;">${r.vlan===''?'—':r.vlan}</td>
       <td style="padding:9px 8px;font-size:11.5px;color:#374151;" title="App: ${r.appd||'none'} · Book: ${r.bookd||'none'}">${_lhdCell}</td>
