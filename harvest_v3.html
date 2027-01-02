@@ -21,6 +21,8 @@
                           vendo taken through the camera (GPS is sampled with the snap); a bare Get GPS tap no longer satisfies the
                           rule. Wendell: "the harvest must be a picture, not just standing." The sheet, the notes and the camera
                           button all say so; the override with reason + PIN stays.
+     v14.19 (2027-01-02): Kasabutan save — the document, signature and ID uploads go up at the same time (they went one after
+                          the other) and the button shows 1/3, 2/3 while they do. Wendell: "the saving of the agreement takes time".
      v14.0 · v13.9 + the Harvest v4 features (2026-11-18). Every new behaviour is behind a spawn_settings
      switch read through spawn_harvest_flags(): harvest_login_v2, harvest_card_colors, harvest_search,
      harvest_save_v2, harvest_v4_guard (off | shadow | on). All off = v13.9 behaviour. -->
@@ -1491,7 +1493,7 @@ const HDR = {'apikey':'gw','Authorization':'Bearer gw','Content-Type':'applicati
                           (overdue counts + route card age), so it is due 30 days after install (v14.9)
      harvest_v4_guard     shadow → log what the GPS/identity guard would block, block nothing
                           on  → enforce (fill-in sheet; no owner details, no harvest)       */
-const APP_BUILD = 'v14.18';
+const APP_BUILD = 'v14.19';
 const HV_PUBLISHABLE_KEY = 'sb_publishable_6J1xIrlkpHf6jir4DtUh4g_xX7Fm9ln';   // public key, same one hq/index.html ships
 const HV_FLAGS_URL = SB + '/rest/v1/rpc/spawn_harvest_flags';
 let _hvFlags = null;
@@ -5554,9 +5556,15 @@ async function _kasSend(q, blobs){
     const up=await fetch(SB+'/storage/v1/object/'+AGREEMENT_BUCKET+'/'+path,{method:'POST',headers:{...HDR,'Content-Type':type},body:blob});
     if(!up.ok) throw new Error('upload '+up.status);
   };
-  if(!q.path){ if(!blobs.doc) throw new Error('document missing'); const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_kas.jpg'; await put(p, blobs.doc, 'image/jpeg'); q.path=p; }
-  if(!q.sigPath && blobs.sig){ const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_sig.png'; await put(p, blobs.sig, 'image/png'); q.sigPath=p; }
-  if(!q.idPath && q.hasId && blobs.id){ const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_id.jpg'; await put(p, blobs.id, 'image/jpeg'); q.idPath=p; }
+  // v14.19: the three files go up together; each path is written the moment its upload lands, so a retry after a
+  // half-failure (offline queue) re-sends only what is missing — same rule as before, just not one after the other.
+  const jobs=[];
+  if(!q.path){ if(!blobs.doc) throw new Error('document missing'); const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_kas.jpg'; jobs.push(put(p, blobs.doc, 'image/jpeg').then(()=>{ q.path=p; })); }
+  if(!q.sigPath && blobs.sig){ const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_sig.png'; jobs.push(put(p, blobs.sig, 'image/png').then(()=>{ q.sigPath=p; })); }
+  if(!q.idPath && q.hasId && blobs.id){ const p='vendo_'+q.vendoId+'/'+day+'_'+q.ts+'_id.jpg'; jobs.push(put(p, blobs.id, 'image/jpeg').then(()=>{ q.idPath=p; })); }
+  { let done=0; const st=document.getElementById('kas-p-status'); const total=jobs.length;
+    if(st && total) st.textContent='📤 0/'+total+'…';
+    await Promise.all(jobs.map(j=>j.then(()=>{ done++; if(st) st.textContent='📤 '+done+'/'+total+'…'; }))); }
   const body={agreement_path:q.path, agreement_at:new Date(q.ts).toISOString(), agreement_by:q.by||'collector'};
   if(q.gps && q.gps.lat!=null){ body.agreement_lat=q.gps.lat; body.agreement_lng=q.gps.lng; }
   const r=await fetch(SB+'/rest/v1/vendos?id=eq.'+q.vendoId,{method:'PATCH',headers:{...HDR,'Prefer':'return=minimal'},body:JSON.stringify(body)});
