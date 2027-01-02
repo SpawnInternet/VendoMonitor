@@ -1533,7 +1533,16 @@ async function v4BarangayList(area){
   return list;
 }
 // v14: the guard follows spawn_settings harvest_v4_guard — off | shadow | on.
-function v4GuardMode(){ const v = hvFlag('harvest_v4_guard'); return (v === 'on' || v === 'shadow') ? v : 'off'; }
+// v14.15: the value may also be a token list, e.g. 'shadow rendell' = shadow for everyone, ON for login Rendell (canary).
+// Exact 'on' / 'shadow' keep their old meaning. Older builds read a token list as off until the value is set back.
+function v4GuardMode(){
+  const v = hvFlag('harvest_v4_guard'); if (v === 'on' || v === 'shadow') return v;
+  if (!v || v === 'off') return 'off';
+  const tok = String(v).split(/[,\s]+/).filter(Boolean);
+  const me = String(selectedCollector||'').toLowerCase().replace(/^(collect|jobs):/,'');
+  if (tok.indexOf('on') !== -1 || (me && tok.indexOf(me) !== -1)) return 'on';
+  return tok.indexOf('shadow') !== -1 ? 'shadow' : 'off';
+}
 async function v4GuardOn(){ return v4GuardMode() === 'on'; }
 // Pull owner_name + barangay for the open group's vendos (tolerant: before the
 // migration, vendos.barangay does not exist, so retry without it).
